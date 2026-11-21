@@ -26,7 +26,7 @@ Not yet implemented:
 - Live Claude/Gemini requests and intelligent model routing.
 - PC automation and screen understanding.
 - Natural-language file actions and duplicate management.
-- Windows installer, signing, and target-device performance validation.
+- Installer build pipeline; code signing and target-device performance validation are still pending.
 
 No paid AI API calls are made by the current foundation.
 
@@ -66,12 +66,12 @@ pyinstaller NOVA.spec
 
 Output: `dist\NOVA\NOVA.exe`.
 
-GitHub Actions runs tests and builds a Windows executable on pushes and pull requests. Download the `NOVA-windows-x64` artifact from a successful workflow run. A proper installer will follow after the executable has been tested on the target Dynabook.
+GitHub Actions runs tests, builds the Windows app, and creates a per-user installer on pushes and pull requests. Download the `NOVA-Setup-x64` artifact from a successful workflow run. The installer is currently unsigned and must be tested on the target Dynabook before it is treated as a release.
 
 ## Security and privacy
 
 - The scanner and indexer do not modify source files.
-- Document parsing is local and optional; no document content is sent to a network service by these modules.
+- Document parsing is local; the Windows build bundles PDF/DOCX/PPTX/XLSX parsers. No document content is sent to a network service by these modules.
 - Do not commit `.env` or provider credentials.
 - Provider API use must be explicitly configured and may incur charges.
 - Destructive file actions and system changes will require explicit confirmation before implementation.
