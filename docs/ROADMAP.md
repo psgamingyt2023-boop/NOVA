@@ -19,7 +19,7 @@ Status: desktop and file-intelligence foundation implemented; AI chat/provider a
 
 ## Phase 2 — Voice and activation
 
-- [ ] Global keyboard shortcut with a clear, configurable default.
+- [x] Global keyboard shortcut Ctrl+Alt+Space using Windows RegisterHotKey (no general keyboard hook).
 - [ ] “Hey NOVA” wake phrase with a lightweight local detector.
 - [ ] Microphone permission and visible listening state.
 - [ ] Speech-to-text and text-to-speech with Hinglish support.
