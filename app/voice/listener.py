@@ -13,7 +13,7 @@ from PySide6.QtCore import QThread, Signal
 
 def is_stop_phrase(phrase):
     normalized = " ".join(str(phrase).lower().split())
-    return bool(re.search(r"\\b(?:nova\\s+stop|stop\\s+nova)\\b", normalized))
+    return bool(re.search(r"\b(?:nova\s+stop|stop\s+nova)\b", normalized))
 
 
 class VoiceListener(QThread):
