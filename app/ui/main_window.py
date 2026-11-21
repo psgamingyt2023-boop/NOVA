@@ -3,11 +3,11 @@ import json
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QUrl, QStandardPaths, QSettings, Signal
-from PySide6.QtGui import QDesktopServices, QFont
+from PySide6.QtGui import QDesktopServices, QFont, QPixmap
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton,
     QFrame, QTabWidget, QFileDialog, QListWidget, QListWidgetItem,
-    QProgressBar, QCheckBox, QTextBrowser, QMessageBox, QPlainTextEdit, QComboBox,
+    QProgressBar, QCheckBox, QTextBrowser, QMessageBox, QPlainTextEdit, QComboBox, QDialog, QSpinBox,
 )
 
 from app.file_intelligence.indexer import search_index, list_files_by_extension
@@ -17,6 +17,7 @@ from app.intelligence.providers import provider_status
 from app.intelligence.worker import AIRequestWorker
 from app.platform.windows_actions import open_allowed_target, parse_local_command
 from app.platform.diagnostics import get_system_report
+from app.platform.desktop_automation import (open_website, type_into_active_window, send_hotkey, click_screen, capture_screen, list_visible_windows, activate_window)
 from app.voice.listener import VoiceListener
 from app.voice.speaker import SpeechWorker
 
@@ -78,6 +79,7 @@ class MainWindow(QWidget):
         self.tabs.addTab(self._build_chat_tab(), "Assistant")
         self.tabs.addTab(self._build_files_tab(), "File intelligence")
         self.tabs.addTab(self._build_tools_tab(), "PC tools")
+        self.tabs.addTab(self._build_automation_tab(), "Automation")
         self.tabs.addTab(self._build_voice_tab(), "Voice")
         outer.addWidget(self.tabs, 1)
         self.status = QLabel("Ready · local tools available")
@@ -472,6 +474,149 @@ class MainWindow(QWidget):
             self.status.setText("System diagnostics refreshed · read-only")
         except Exception as error:
             self.diagnostics_view.setPlainText("Could not read diagnostics: " + str(error))
+
+    def _build_automation_tab(self):
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        heading = QLabel("Windows desktop automation")
+        heading.setFont(QFont("Segoe UI", 19, QFont.Weight.DemiBold))
+        note = QLabel("Open websites, inspect visible windows, focus apps, type text, send shortcuts, click screen positions and capture the screen. Each keyboard or mouse action asks for confirmation. Move the mouse to the top-left corner to trigger the fail-safe.")
+        note.setObjectName("muted")
+        note.setWordWrap(True)
+        layout.addWidget(heading)
+        layout.addWidget(note)
+        browser_row = QHBoxLayout()
+        self.website_input = QLineEdit()
+        self.website_input.setPlaceholderText("Website address, e.g. https://www.wikipedia.org")
+        open_site = QPushButton("Open website")
+        open_site.clicked.connect(self.open_automation_website)
+        browser_row.addWidget(self.website_input, 1)
+        browser_row.addWidget(open_site)
+        layout.addLayout(browser_row)
+        window_row = QHBoxLayout()
+        self.window_picker = QComboBox()
+        refresh_windows = QPushButton("Refresh open windows")
+        refresh_windows.clicked.connect(self.refresh_window_list)
+        focus_window = QPushButton("Focus selected window")
+        focus_window.clicked.connect(self.focus_selected_window)
+        window_row.addWidget(self.window_picker, 1)
+        window_row.addWidget(refresh_windows)
+        window_row.addWidget(focus_window)
+        layout.addLayout(window_row)
+        layout.addWidget(QLabel("Type text into the currently focused app"))
+        self.automation_text = QPlainTextEdit()
+        self.automation_text.setMaximumHeight(90)
+        self.automation_text.setPlaceholderText("Text to type after you confirm the action...")
+        layout.addWidget(self.automation_text)
+        type_row = QHBoxLayout()
+        type_button = QPushButton("Review and type")
+        type_button.clicked.connect(self.type_automation_text)
+        self.shortcut_picker = QComboBox()
+        self.shortcut_picker.addItems(["ctrl+a","ctrl+c","ctrl+v","ctrl+x","ctrl+z","ctrl+y","ctrl+s","ctrl+f","ctrl+t","ctrl+w","ctrl+n","ctrl+l","ctrl+shift+esc","alt+tab","shift+tab","win+e","win+d","enter","esc","tab","space"])
+        shortcut_button = QPushButton("Send shortcut")
+        shortcut_button.clicked.connect(self.send_automation_shortcut)
+        type_row.addWidget(type_button)
+        type_row.addWidget(self.shortcut_picker, 1)
+        type_row.addWidget(shortcut_button)
+        layout.addLayout(type_row)
+        click_row = QHBoxLayout()
+        click_row.addWidget(QLabel("Screen X"))
+        self.click_x = QSpinBox()
+        self.click_x.setRange(0, 10000)
+        click_row.addWidget(self.click_x)
+        click_row.addWidget(QLabel("Screen Y"))
+        self.click_y = QSpinBox()
+        self.click_y.setRange(0, 10000)
+        click_row.addWidget(self.click_y)
+        click_button = QPushButton("Review and click")
+        click_button.clicked.connect(self.click_automation_position)
+        screenshot_button = QPushButton("Capture screen")
+        screenshot_button.clicked.connect(self.show_desktop_capture)
+        click_row.addWidget(click_button)
+        click_row.addWidget(screenshot_button)
+        layout.addLayout(click_row)
+        layout.addStretch()
+        return page
+
+    def open_automation_website(self):
+        address = self.website_input.text().strip()
+        if not address:
+            return
+        if QMessageBox.question(self, "Open website", f"Sir, open this address?\\n\\n{address}", QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel, QMessageBox.StandardButton.Cancel) != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            self.status.setText(open_website(address))
+        except Exception as error:
+            QMessageBox.warning(self, "Website could not be opened", str(error))
+
+    def refresh_window_list(self):
+        try:
+            titles = list_visible_windows()
+            self.window_picker.clear()
+            self.window_picker.addItems(titles)
+            self.status.setText(f"Found {len(titles)} visible windows.")
+        except Exception as error:
+            QMessageBox.warning(self, "Window inspection unavailable", str(error))
+
+    def focus_selected_window(self):
+        title = self.window_picker.currentText().strip()
+        if not title:
+            return
+        if QMessageBox.question(self, "Focus application", f"Bring this window to the front?\\n\\n{title}", QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel, QMessageBox.StandardButton.Cancel) != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            self.status.setText(activate_window(title))
+        except Exception as error:
+            QMessageBox.warning(self, "Could not focus window", str(error))
+
+    def type_automation_text(self):
+        value = self.automation_text.toPlainText()
+        if not value.strip():
+            return
+        if QMessageBox.warning(self, "Confirm keyboard input", "NOVA will type this exact text into whichever app currently has keyboard focus. Click the intended field first. Do not use this for passwords or secrets.\\n\\n" + value[:1000], QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel, QMessageBox.StandardButton.Cancel) != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            self.status.setText(type_into_active_window(value))
+        except Exception as error:
+            QMessageBox.warning(self, "Typing failed", str(error))
+
+    def send_automation_shortcut(self):
+        shortcut = self.shortcut_picker.currentText()
+        if QMessageBox.question(self, "Confirm keyboard shortcut", f"Send {shortcut} to the focused application?", QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel, QMessageBox.StandardButton.Cancel) != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            self.status.setText(send_hotkey(shortcut))
+        except Exception as error:
+            QMessageBox.warning(self, "Shortcut failed", str(error))
+
+    def click_automation_position(self):
+        x, y = self.click_x.value(), self.click_y.value()
+        if QMessageBox.question(self, "Confirm screen click", f"Click screen position X={x}, Y={y}?", QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel, QMessageBox.StandardButton.Cancel) != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            self.status.setText(click_screen(x, y))
+        except Exception as error:
+            QMessageBox.warning(self, "Click failed", str(error))
+
+    def show_desktop_capture(self):
+        if QMessageBox.question(self, "Capture screen", "Capture the desktop locally? It is displayed in NOVA and is not uploaded.", QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel, QMessageBox.StandardButton.Cancel) != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            from PIL.ImageQt import ImageQt
+            dialog = QDialog(self)
+            dialog.setWindowTitle("NOVA · Desktop capture")
+            dialog.resize(1000, 700)
+            box = QVBoxLayout(dialog)
+            preview = QLabel()
+            preview.setPixmap(QPixmap.fromImage(ImageQt(capture_screen())).scaled(960, 640, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
+            preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            box.addWidget(preview)
+            close_button = QPushButton("Close")
+            close_button.clicked.connect(dialog.accept)
+            box.addWidget(close_button)
+            dialog.exec()
+        except Exception as error:
+            QMessageBox.warning(self, "Screen capture unavailable", str(error))
 
     def _build_voice_tab(self):
         page = QWidget()
