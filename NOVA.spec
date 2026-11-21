@@ -5,7 +5,7 @@ binaries = []
 hiddenimports = collect_submodules("PySide6")
 
 # These packages are imported lazily by the local document parser.
-for package in ("fitz", "docx", "pptx", "openpyxl"):
+for package in ("fitz", "docx", "pptx", "openpyxl", "vosk", "sounddevice", "pyttsx3", "psutil"):
     package_datas, package_binaries, package_hiddenimports = collect_all(package)
     datas += package_datas
     binaries += package_binaries
