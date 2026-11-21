@@ -1,43 +1,64 @@
-"""Read-only duplicate detection using file size pre-filtering and SHA-256."""
+"""Read-only duplicate detection using disk-backed size grouping and SHA-256."""
 from collections import defaultdict
 import hashlib
+import os
+import sqlite3
+import tempfile
 
 
 def find_duplicates(records, stop_event=None, chunk_size=1024 * 1024):
-    """Return hash -> paths for duplicate files.
-
-    Only files sharing a size are hashed. Files are read in bounded chunks;
-    no source file is changed. Unreadable files are skipped.
-    """
-    by_size = defaultdict(list)
-    for record in records:
-        if stop_event is not None and stop_event.is_set():
-            return {}
-        if record.size_bytes > 0:
-            by_size[record.size_bytes].append(record.path)
-
+    """Return hash -> duplicate paths, using bounded file reads and disk-backed inventory."""
+    fd, database_path = tempfile.mkstemp(prefix="nova-duplicates-", suffix=".sqlite3")
+    os.close(fd)
+    connection = sqlite3.connect(database_path)
     duplicates = {}
-    for paths in by_size.values():
-        if len(paths) < 2:
-            continue
-        by_hash = defaultdict(list)
-        for path in paths:
+    try:
+        connection.execute(
+            "CREATE TABLE candidates (size INTEGER NOT NULL, path TEXT NOT NULL)"
+        )
+        connection.execute("CREATE INDEX candidates_size ON candidates(size)")
+        for record in records:
             if stop_event is not None and stop_event.is_set():
-                return duplicates
-            digest = hashlib.sha256()
-            try:
-                with open(path, "rb") as stream:
-                    while True:
-                        if stop_event is not None and stop_event.is_set():
-                            return duplicates
-                        chunk = stream.read(chunk_size)
-                        if not chunk:
-                            break
-                        digest.update(chunk)
-                by_hash[digest.hexdigest()].append(path)
-            except OSError:
-                continue
-        for file_hash, matching_paths in by_hash.items():
-            if len(matching_paths) > 1:
-                duplicates[file_hash] = matching_paths
-    return duplicates
+                return {}
+            if record.size_bytes > 0:
+                connection.execute(
+                    "INSERT INTO candidates(size,path) VALUES(?,?)",
+                    (record.size_bytes, record.path),
+                )
+        connection.commit()
+        sizes = connection.execute(
+            "SELECT size FROM candidates GROUP BY size HAVING COUNT(*) > 1"
+        ).fetchall()
+        for (size,) in sizes:
+            if stop_event is not None and stop_event.is_set():
+                break
+            by_hash = defaultdict(list)
+            cursor = connection.execute(
+                "SELECT path FROM candidates WHERE size=?", (size,)
+            )
+            for (path,) in cursor:
+                if stop_event is not None and stop_event.is_set():
+                    break
+                digest = hashlib.sha256()
+                try:
+                    with open(path, "rb") as stream:
+                        while True:
+                            if stop_event is not None and stop_event.is_set():
+                                return duplicates
+                            chunk = stream.read(chunk_size)
+                            if not chunk:
+                                break
+                            digest.update(chunk)
+                    by_hash[digest.hexdigest()].append(path)
+                except OSError:
+                    continue
+            for file_hash, paths in by_hash.items():
+                if len(paths) > 1:
+                    duplicates[file_hash] = paths
+        return duplicates
+    finally:
+        connection.close()
+        try:
+            os.remove(database_path)
+        except OSError:
+            pass
