@@ -7,6 +7,7 @@ from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
 from app.ui.main_window import MainWindow
 from app.ui.orb_window import OrbWindow
+from app.platform.windows_startup import is_startup_enabled, set_startup_enabled
 
 
 def make_tray_icon() -> QIcon:
@@ -53,16 +54,41 @@ def main() -> int:
     open_action = QAction("Open NOVA", menu)
     orb_action = QAction("Show floating orb", menu)
     hide_action = QAction("Hide NOVA", menu)
+    startup_action = QAction("Start NOVA with Windows", menu)
+    startup_action.setCheckable(True)
+    startup_action.setChecked(is_startup_enabled())
+    startup_action.setEnabled(sys.platform == "win32")
     quit_action = QAction("Exit NOVA", menu)
 
     open_action.triggered.connect(window.show_and_raise)
     orb_action.triggered.connect(orb.show_animated)
+    orb.activated.connect(window.show_and_raise)
+
+    def update_startup(enabled):
+        try:
+            set_startup_enabled(enabled)
+            tray.showMessage(
+                "NOVA",
+                "NOVA will start quietly when you sign in."
+                if enabled else "NOVA will no longer start automatically.",
+                QSystemTrayIcon.MessageIcon.Information,
+                2500,
+            )
+        except OSError as error:
+            startup_action.blockSignals(True)
+            startup_action.setChecked(not enabled)
+            startup_action.blockSignals(False)
+            tray.showMessage("NOVA startup setting", str(error),
+                             QSystemTrayIcon.MessageIcon.Warning, 4000)
+
+    startup_action.toggled.connect(update_startup)
     hide_action.triggered.connect(lambda: (window.hide(), orb.hide()))
     quit_action.triggered.connect(app.quit)
 
     menu.addAction(open_action)
     menu.addAction(orb_action)
     menu.addAction(hide_action)
+    menu.addAction(startup_action)
     menu.addSeparator()
     menu.addAction(quit_action)
     tray.setContextMenu(menu)
