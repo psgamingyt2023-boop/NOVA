@@ -19,6 +19,7 @@ Implemented in the repository:
 - Optional local speech output using an installed female Windows SAPI voice when available; female selection now reports an error rather than silently falling back to a different voice.
 - Persisted female voice preference and spoken-reply setting (spoken replies default on).
 - Voice command “NOVA stop” / “stop NOVA” is recognised outside the normal wake-command window; a Stop button also suppresses the result of an in-flight AI request.
+- Cooperative task supervisor foundation with stop/pause events and fail-closed Windows idle-time detection; it still needs wiring into a real multi-step agent loop.
 - Optional offline “Hey NOVA” wake phrase using Vosk and microphone input; microphone listening is off by default and audio is not uploaded by this feature.
 - Windows CI workflow for tests, PyInstaller packaging and Inno Setup installer generation.
 
