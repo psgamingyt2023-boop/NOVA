@@ -68,7 +68,7 @@ def ask_claude(prompt, history=None):
         "https://api.anthropic.com/v1/messages",
         {"x-api-key": key, "anthropic-version": "2023-06-01"},
         {
-            "model": os.getenv("NOVA_CLAUDE_MODEL", "claude-3-5-haiku-latest"),
+            "model": os.getenv("NOVA_CLAUDE_MODEL", "claude-haiku-4-5-20251001"),
             "max_tokens": 1200,
             "system": SYSTEM_PERSONALITY,
             "messages": messages,
@@ -96,9 +96,9 @@ def ask_gemini(prompt, history=None):
     contents.append({"role": "user", "parts": [{"text": prompt[:12000]}]})
     result = _post_json(
         "https://generativelanguage.googleapis.com/v1beta/models/"
-        + os.getenv("NOVA_GEMINI_MODEL", "gemini-2.0-flash")
-        + ":generateContent?key=" + key,
-        {},
+        + os.getenv("NOVA_GEMINI_MODEL", "gemini-2.5-flash")
+        + ":generateContent",
+        {"x-goog-api-key": key},
         {
             "systemInstruction": {"parts": [{"text": SYSTEM_PERSONALITY}]},
             "contents": contents,
