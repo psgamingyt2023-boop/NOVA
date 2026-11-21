@@ -35,7 +35,11 @@ class MainWindow(QWidget):
         self.ai_worker = None
         self.voice_worker = None
         self.speech_worker = None
-        self.chat_history = json.loads(self.settings.value("chat/history", "[]"))
+        try:
+            saved_history = json.loads(self.settings.value("chat/history", "[]"))
+            self.chat_history = [item for item in saved_history if item.get("role") in ("user", "assistant") and isinstance(item.get("content"), str)][-12:]
+        except (TypeError, ValueError, AttributeError):
+            self.chat_history = []
         self.voice_model_path = self.settings.value("voice/model_path", "", str)
         self._build_ui()
         self._restore_chat()
