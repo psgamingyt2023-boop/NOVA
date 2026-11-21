@@ -11,6 +11,7 @@ from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 from app.ui.main_window import MainWindow
 from app.ui.orb_window import OrbWindow
 from app.platform.windows_startup import is_startup_enabled, set_startup_enabled
+from app.platform.windows_hotkey import WindowsHotkey
 
 
 def make_tray_icon() -> QIcon:
@@ -60,6 +61,16 @@ def main() -> int:
     tray = QSystemTrayIcon(make_tray_icon(), app)
     tray.setToolTip("NOVA — Ready")
 
+    hotkey = None
+    if sys.platform == "win32":
+        hotkey = WindowsHotkey(app)
+        hotkey.activated.connect(orb.show_animated)
+        hotkey.failed.connect(
+            lambda message: tray.showMessage("NOVA shortcut", message,
+                QSystemTrayIcon.MessageIcon.Warning, 4500)
+        )
+        hotkey.start()
+
     menu = QMenu()
     open_action = QAction("Open NOVA", menu)
     orb_action = QAction("Show floating orb", menu)
@@ -97,6 +108,9 @@ def main() -> int:
 
     menu.addAction(open_action)
     menu.addAction(orb_action)
+    shortcut_action = QAction("Shortcut: Ctrl+Alt+Space", menu)
+    shortcut_action.setEnabled(False)
+    menu.addAction(shortcut_action)
     menu.addAction(hide_action)
     menu.addAction(startup_action)
     menu.addSeparator()
@@ -107,6 +121,8 @@ def main() -> int:
         if reason == QSystemTrayIcon.ActivationReason.Trigger else None
     )
     tray.show()
+    if hotkey is not None:
+        app.aboutToQuit.connect(hotkey.stop)
     app.aboutToQuit.connect(window.stop_background_tasks)
 
     if args.show:
