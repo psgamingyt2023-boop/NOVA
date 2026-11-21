@@ -12,6 +12,7 @@ from app.ui.main_window import MainWindow
 from app.ui.orb_window import OrbWindow
 from app.platform.windows_startup import is_startup_enabled, set_startup_enabled
 from app.platform.windows_hotkey import WindowsHotkey
+from app.core.logging_setup import configure_logging
 
 
 def make_tray_icon() -> QIcon:
@@ -33,6 +34,7 @@ def make_tray_icon() -> QIcon:
 
 
 def main() -> int:
+    configure_logging()
     # Use a stable per-user config path so tray/startup launches find credentials
     # regardless of the working directory. A project-local .env remains useful
     # for source development.
