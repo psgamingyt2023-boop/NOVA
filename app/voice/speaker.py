@@ -12,10 +12,17 @@ class SpeechWorker(QThread):
     def run(self):
         try:
             import pyttsx3
+            try:
+                import pythoncom
+                pythoncom.CoInitialize()
+            except ImportError:
+                pythoncom = None
             engine = pyttsx3.init()
             engine.setProperty("rate", 178)
             engine.say(self.text)
             engine.runAndWait()
             engine.stop()
+            if pythoncom is not None:
+                pythoncom.CoUninitialize()
         except Exception as error:
             self.failed.emit(str(error))
