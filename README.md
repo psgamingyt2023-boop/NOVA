@@ -105,3 +105,7 @@ GitHub Actions runs tests, builds the Windows app and creates a per-user install
 - Code signing is not configured.
 
 See docs/ROADMAP.md for release acceptance checks.
+
+### Agent execution foundation
+
+NOVA now includes a structured, interruptible agent executor foundation in `app/agent/executor.py`. It accepts registered action IDs and typed arguments rather than model-generated shell strings, checks the cooperative stop/user-idle gate between steps, and requires an explicit approval callback for sensitive actions. This is an execution safety foundation, not yet a complete autonomous planner or general-purpose computer-use agent. No arbitrary shell executor is exposed.
