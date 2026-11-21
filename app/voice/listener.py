@@ -55,6 +55,11 @@ class VoiceListener(QThread):
                         phrase = " ".join(phrase.split())
                         if not phrase:
                             continue
+                        # Emergency stop is recognised even outside the post-wake window.
+                        if re.search(r"\b(?:nova\s+stop|stop\s+nova)\b", phrase):
+                            self.command_recognized.emit("nova stop")
+                            awake_until = 0.0
+                            continue
                         match = re.search(r"\bhey nova\b", phrase)
                         if match:
                             self.wake_detected.emit()
