@@ -1,0 +1,5 @@
+# Optional offline voice stack. A Vosk English model must be selected separately.
+vosk>=0.3.45,<1
+sounddevice>=0.4.6,<1
+pyttsx3>=2.90,<3
+pywin32>=306; platform_system == "Windows"
