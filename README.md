@@ -4,82 +4,99 @@ NOVA is a native Windows desktop assistant built with Python and PySide6.
 
 ## Current implementation status
 
-This repository is an active development build, not a finished release.
+This is an active development build. A successful CI installer is not yet a hardware-verified release.
 
-Implemented:
-- Native PySide6 desktop shell with a floating orb.
-- Tray-first startup; the full window stays hidden until opened.
-- Windows global shortcut **Ctrl+Alt+Space** using RegisterHotKey, not a general keyboard hook.
-- Optional per-user Windows sign-in startup setting.
-- Background local file indexing and SQLite full-text search.
-- Local extraction for TXT, Markdown, CSV, LOG, PDF, DOCX, PPTX and XLSX.
-- Read-only duplicate detection using size filtering and streaming SHA-256.
-- Claude/Gemini chat adapters, prompt routing, and recent conversation context.
-- AI requests disabled by default; session opt-in and confirmation for each request.
-- Windows CI pipeline for tests, portable app build and per-user installer.
+Implemented in the repository:
+- Native PySide6 desktop shell, floating orb, system-tray controls and quiet tray-first launch.
+- Windows global shortcut Ctrl+Alt+Space and optional per-user sign-in startup.
+- Orb click opens the main window; hidden orb animation stops while hidden.
+- Claude/Gemini chat routing, recent conversation context, local .env credentials, explicit session opt-in and confirmation before each network request.
+- Incremental local file indexing with SQLite full-text search and TXT, Markdown, CSV, LOG, PDF, DOCX, PPTX and XLSX extraction.
+- Read-only duplicate detection with size grouping, disk-backed inventory and streaming SHA-256 reads.
+- Safe allowlisted launch of selected Windows apps and known folders; no arbitrary model-generated shell execution.
+- On-demand, read-only system and battery diagnostics (where Windows exposes the information).
+- Optional local speech output with best-effort selection of an installed female Windows voice.
+- Optional offline “Hey NOVA” wake phrase using Vosk and microphone input; microphone listening is off by default and audio is not uploaded by this feature.
+- Windows CI workflow for tests, PyInstaller packaging and Inno Setup installer generation.
 
-Still to do:
-- “Hey NOVA” wake-word detection and speech recognition/TTS.
-- Windows PC automation and screen understanding.
-- Natural-language file actions and safe duplicate management.
-- Code signing and target-Dynabook performance validation.
+## Voice setup
 
-See [docs/ROADMAP.md](docs/ROADMAP.md) for the detailed roadmap.
+Voice is optional and disabled by default. In the Voice tab:
+1. Download and extract a compatible English Vosk model from the official Vosk model list: https://alphacephei.com/vosk/models
+2. Select the extracted model folder in NOVA.
+3. Enable offline “Hey NOVA” listening only when you want the microphone active.
+4. Enable spoken replies and choose Female voice (best available) to let NOVA select a matching installed Windows SAPI voice when one is available.
+
+The female selection is best-effort: available voices depend on Windows language/voice packs installed on the device. It cannot use or clone ChatGPT's in-app voice. Vosk recognition quality for Hinglish depends on the selected model; a standard English model may not understand every Hindi-English phrase. No Vosk model is bundled, so the installer remains smaller and the user chooses the model.
 
 ## Requirements
 
 - Windows 10/11, 64-bit
-- Python 3.11 or 3.12
+- Python 3.11 or 3.12 for source development
 
 ## Run from source
 
-```powershell
-py -3.12 -m venv .venv
-.venv\Scripts\Activate.ps1
-python -m pip install --upgrade pip
-pip install -r requirements.txt
-python main.py
-```
+    py -3.12 -m venv .venv
+    .venv\Scripts\Activate.ps1
+    python -m pip install --upgrade pip
+    pip install -r requirements.txt
+    python main.py
 
-NOVA starts in the system tray. Use the tray menu to open the main window or show the orb. Use `python main.py --show` to open the main window immediately.
+NOVA starts in the system tray. Use the tray menu to open the main window or show the orb. Use python main.py --show to open the main window immediately.
+
+For optional document parsers and voice features when running from source:
+
+    pip install -r requirements-content.txt
+    pip install -r requirements-voice.txt
 
 ## File intelligence
 
-Open the **File intelligence** tab, choose a folder, and select **Index folder**. Indexing runs in the background and can be stopped between files. Search the resulting local SQLite index in the same tab, or run **Find duplicates** to compare same-size candidates by SHA-256. Double-click a file result to open it.
+Open File intelligence, choose a folder, and select Index folder. Indexing runs in the background and can be stopped between files. Search the local SQLite index by filename or extracted document text; type “show PDFs”, “show DOCX”, “show PPTX”, or “show XLSX” to list indexed files of that type. Select Find duplicates to compare same-size candidates by SHA-256. Double-click a result to open it.
 
-The indexer reads source files only; it does not move, rename, or delete them. PDF/DOCX/PPTX/XLSX extraction is bundled in the Windows build. For a source run, install the optional parsers:
+The indexer and duplicate scanner do not move, rename, or delete source files. Large files above the extraction limit are still indexed by metadata but their contents are not extracted. A completed scan can take time depending on disk speed and folder size.
 
-```powershell
-pip install -r requirements-content.txt
-```
+## Windows tools
+
+The PC tools tab can open an explicit allowlist of common Windows apps and known folders. Diagnostics run only when requested and are read-only. NOVA does not execute arbitrary commands generated by an AI model. File deletion, moving, overwriting, software installation, browser form submission and system-setting changes are not implemented as automatic actions; future support must use clear confirmations and narrowly scoped permissions.
 
 ## Optional AI chat setup
 
 AI chat is disabled until you configure a provider key. Do not share API keys with anyone or commit them to Git.
 
-For an installed Windows copy, create this file:
+For an installed Windows copy, create:
 
-`%APPDATA%\NOVA\.env`
+    %APPDATA%\NOVA\.env
 
-For running from source, you can instead create a `.env` file beside `main.py`. Use the variable names in `.env.example` and add only the provider key you intend to use. NOVA reads the keys locally; it does not send a request until you enable AI in the Assistant tab and confirm that individual message.
+For running from source, create .env beside main.py. Use the variable names in .env.example. NOVA reads keys locally and sends no request until you enable AI in the Assistant tab and confirm that individual message. Local files and microphone audio are not automatically attached.
 
-The providers may charge for API usage. Check current pricing and get permission from the account holder before configuring a paid key. The default router sends coding/deep-reasoning prompts to Claude and everyday prompts to Gemini. If only one provider key is configured, NOVA uses that available provider.
+Providers may charge for API usage. Check current pricing and get permission from the account holder before configuring a paid key. The router prefers Claude for coding/deep-reasoning prompts and Gemini for everyday prompts. If only one provider is configured, NOVA uses that available provider.
 
 ## Build executable (Windows)
 
-```powershell
-pip install -r requirements-build.txt
-pyinstaller NOVA.spec
-```
+    pip install -r requirements-build.txt
+    pyinstaller NOVA.spec
 
-Output: `dist\NOVA\NOVA.exe`.
+Output: dist\NOVA\NOVA.exe.
 
-GitHub Actions runs tests, builds the Windows app, and creates a per-user installer on pushes and pull requests. Download the `NOVA-Setup-x64` artifact from a successful workflow run. The installer is unsigned and must be tested on the target Dynabook before it is treated as a release.
+GitHub Actions runs tests, builds the Windows app and creates a per-user installer. Download the NOVA-Setup-x64 artifact from a successful workflow run. The installer is unsigned. It must be installed and tested on the target Dynabook Portégé X30L-J before being treated as release-ready.
 
-## Security and privacy
+## Privacy and safety
 
-- File scanning, indexing, and duplicate detection do not modify source files.
-- Document parsing is local; document contents are not automatically sent to AI.
-- Do not commit `.env` or provider credentials.
-- AI requests require a local key, session opt-in, and per-message confirmation.
-- Destructive file actions and system changes are not implemented yet; they will require explicit confirmation.
+- Voice listening is opt-in, visibly indicated in the Voice tab, and local-only; no microphone audio is sent to cloud providers by the wake listener.
+- Local file parsing and indexing do not send document contents to AI.
+- AI requests require a locally configured key, session opt-in and per-message confirmation; provider charges may apply.
+- Credentials stay in a local .env file and must never be committed.
+- File indexing and duplicate detection are read-only.
+- PC actions are allowlisted. No arbitrary shell commands are executed from AI-generated text.
+- Destructive or system-changing actions require explicit confirmation before any future implementation can perform them.
+
+## Known limitations before release
+
+- The wake detector needs a separately downloaded Vosk model; recognition quality and wake-word false-positive rate need testing on the target microphone.
+- Female speech depends on an installed Windows female voice. Hinglish voice recognition varies by model and language pack.
+- The current local voice layer is a foundation, not a complete conversational voice loop: non-local voice requests are placed in the chat box for review before sending.
+- Browser automation, screen understanding, natural-language move/copy/delete workflows, configurable hotkeys and advanced PC control remain future work.
+- Real idle CPU/RAM, startup latency, battery impact, large-folder performance and installer/uninstaller behaviour must be measured on the actual Dynabook.
+- Code signing is not configured.
+
+See docs/ROADMAP.md for release acceptance checks.
