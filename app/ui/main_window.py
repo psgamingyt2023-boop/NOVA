@@ -717,6 +717,7 @@ class MainWindow(QWidget):
         if self.voice_worker and self.voice_worker.isRunning():
             return
         self.voice_worker = VoiceListener(self.voice_model_path, self)
+        self.voice_worker.finished.connect(self.on_voice_finished)
         self.voice_worker.status_changed.connect(self.voice_status.setText)
         self.voice_worker.wake_detected.connect(self.voice_wake.emit)
         self.voice_worker.command_recognized.connect(self.on_voice_command)
