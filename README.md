@@ -11,6 +11,7 @@ Implemented:
 - Floating orb with an entrance animation; its animation timer stops while hidden.
 - Tray-first lifecycle: NOVA starts hidden in the system tray by default.
 - Tray actions to open the app, show the orb, hide NOVA, or exit.
+- Windows global shortcut Ctrl+Alt+Space opens the orb using RegisterHotKey (no general keystroke hook).
 - Explicit opt-in Windows sign-in startup toggle in the tray menu (per-user registry entry).
 - Clicking the floating orb opens the full NOVA window.
 - Generated tray icon (no external image dependency).
