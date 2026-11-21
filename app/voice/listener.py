@@ -1,0 +1,69 @@
+"""Opt-in offline Hey NOVA listener using Vosk + sounddevice.
+
+No audio is uploaded. Listening runs only while the user enables it and a local
+Vosk model is configured. A small model is not bundled with the installer.
+"""
+import json
+import os
+import re
+import time
+
+from PySide6.QtCore import QThread, Signal
+
+
+class VoiceListener(QThread):
+    wake_detected = Signal()
+    command_recognized = Signal(str)
+    status_changed = Signal(str)
+    failed = Signal(str)
+
+    def __init__(self, model_path, parent=None):
+        super().__init__(parent)
+        self.model_path = model_path
+        self._stop = False
+
+    def stop(self):
+        self._stop = True
+
+    def run(self):
+        try:
+            import sounddevice as sd
+            from vosk import KaldiRecognizer, Model
+            if not os.path.isdir(self.model_path):
+                raise RuntimeError("Select a valid local Vosk model folder first.")
+            self.status_changed.emit("Loading offline speech model...")
+            model = Model(self.model_path)
+            recognizer = KaldiRecognizer(model, 16000)
+            self.status_changed.emit("Listening locally for 'Hey NOVA'…")
+            awake_until = 0.0
+            with sd.RawInputStream(
+                samplerate=16000, blocksize=8000, dtype="int16",
+                channels=1,
+            ) as stream:
+                while not self._stop:
+                    data, overflowed = stream.read(4000)
+                    if overflowed:
+                        continue
+                    if recognizer.AcceptWaveform(bytes(data)):
+                        result = json.loads(recognizer.Result())
+                        phrase = re.sub(r"[^a-z0-9 ]", " ", result.get("text", "").lower())
+                        phrase = " ".join(phrase.split())
+                        if not phrase:
+                            continue
+                        match = re.search(r"\bhey nova\b", phrase)
+                        if match:
+                            self.wake_detected.emit()
+                            remainder = phrase[match.end():].strip()
+                            awake_until = time.monotonic() + 8.0
+                            if remainder:
+                                self.command_recognized.emit(remainder)
+                                awake_until = 0.0
+                        elif time.monotonic() <= awake_until:
+                            self.command_recognized.emit(phrase)
+                            awake_until = 0.0
+        except Exception as error:
+            self.failed.emit(
+                "Offline voice is unavailable: " + str(error)
+            )
+        finally:
+            self.status_changed.emit("Voice listening stopped.")
