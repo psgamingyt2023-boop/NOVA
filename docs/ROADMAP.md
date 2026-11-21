@@ -29,6 +29,9 @@ This roadmap distinguishes implemented foundations from features that still requ
 - [x] Microphone listening disabled by default and controlled by a visible setting.
 - [x] No cloud audio streaming in the wake listener.
 - [x] Optional local Windows SAPI speech output.
+- [x] Persisted preference for an installed female Windows voice; no silent fallback to a different voice when female is selected.
+- [x] Spoken-reply preference persists and defaults on.
+- [x] Recognise “NOVA stop” / “stop NOVA” independently of the wake window.
 - [x] Best-effort preference for an installed female voice.
 - [ ] Ship a small, licensed, tested speech model or provide a verified model download/setup flow.
 - [ ] Validate wake phrase detection, false positives, microphone selection and cancellation on Dynabook.
@@ -46,6 +49,11 @@ This roadmap distinguishes implemented foundations from features that still requ
 - [x] Explicit local screen capture preview; no automatic upload.
 - [ ] Configurable keyboard shortcut.
 - [ ] AI-directed multi-step computer use: inspect a user-approved screenshot, create a bounded action plan, show the plan, and execute confirmed steps.
+- [ ] Reliable global emergency stop for every active agent, browser, coding, install and file task; current stop suppresses chat results but does not interrupt an in-flight HTTP request.
+- [ ] Pause automation when real user keyboard/mouse input is detected and resume only when the user explicitly allows it.
+- [ ] Long-running coding agent with workspace confinement, iterative code generation, tests, builds, progress checkpoints and recovery after interruption.
+- [ ] Package installation and app deployment with package/source review, explicit per-install confirmation and rollback guidance.
+- [ ] Shopping/order preparation only; require explicit adult/user approval for every purchase and final checkout.
 - [ ] Browser DOM automation with confirmation before form submission, downloads or purchases.
 - [ ] AI screen understanding only when explicitly requested, with clear capture indicator.
 - [ ] Natural-language file search and preview across indexed content.
