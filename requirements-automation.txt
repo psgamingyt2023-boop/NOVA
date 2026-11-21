@@ -1,0 +1,4 @@
+# Optional Windows desktop automation stack
+pyautogui>=0.9.54,<1
+pywinauto>=0.6.9,<1
+Pillow>=10,<13
