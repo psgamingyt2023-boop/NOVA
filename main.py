@@ -1,5 +1,7 @@
 import argparse
+import os
 import sys
+from pathlib import Path
 from dotenv import load_dotenv
 
 from PySide6.QtCore import Qt
@@ -30,7 +32,13 @@ def make_tray_icon() -> QIcon:
 
 
 def main() -> int:
-    load_dotenv()
+    # Use a stable per-user config path so tray/startup launches find credentials
+    # regardless of the working directory. A project-local .env remains useful
+    # for source development.
+    if sys.platform == "win32":
+        roaming = Path(os.getenv("APPDATA", Path.home() / "AppData" / "Roaming"))
+        load_dotenv(roaming / "NOVA" / ".env")
+    load_dotenv(Path(__file__).resolve().parent / ".env")
     parser = argparse.ArgumentParser(description="NOVA desktop assistant")
     parser.add_argument("--show", action="store_true",
                         help="Open the main window immediately")
