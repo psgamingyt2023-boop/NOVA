@@ -661,7 +661,10 @@ class MainWindow(QWidget):
         self.voice_enabled.toggled.connect(self.toggle_voice)
         layout.addWidget(self.voice_enabled)
         self.speak_replies = QCheckBox("Speak NOVA's replies using local Windows speech")
-        self.speak_replies.setChecked(False)
+        self.speak_replies.setChecked(self.settings.value("voice/speak_replies", True, bool))
+        self.speak_replies.toggled.connect(
+            lambda enabled: self.settings.setValue("voice/speak_replies", enabled)
+        )
         layout.addWidget(self.speak_replies)
         voice_row = QHBoxLayout()
         voice_row.addWidget(QLabel("Speech voice"))
