@@ -109,3 +109,25 @@ def search_index(database_path, query, limit=100):
         ]
     finally:
         connection.close()
+
+
+def list_files_by_extension(database_path, extension, limit=500):
+    """List indexed files of a type, newest modified first."""
+    normalized = extension.lower()
+    if not normalized.startswith("."):
+        normalized = "." + normalized
+    connection = _connect(database_path)
+    try:
+        rows = connection.execute(
+            """SELECT path, name, extension, size_bytes
+               FROM files WHERE extension=?
+               ORDER BY modified_ns DESC LIMIT ?""",
+            (normalized, max(1, min(int(limit), 2000))),
+        ).fetchall()
+        return [
+            {"path": row[0], "name": row[1], "extension": row[2],
+             "size_bytes": row[3]}
+            for row in rows
+        ]
+    finally:
+        connection.close()
