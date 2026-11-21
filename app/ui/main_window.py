@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QStandardPaths
+from PySide6.QtCore import Qt, QUrl, QStandardPaths
 from PySide6.QtGui import QDesktopServices, QFont
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton,
@@ -88,8 +88,8 @@ class MainWindow(QWidget):
         heading = QLabel("Search your files")
         heading.setFont(QFont("Segoe UI", 19, QFont.Weight.DemiBold))
         description = QLabel(
-            "Build a private, local index of a folder. Source files are read-only; "
-            "nothing is uploaded."
+            "Build a private, local index of a folder. TXT/MD/CSV/LOG work by default; "
+            "PDF/DOCX/PPTX/XLSX need the optional parser package. Nothing is uploaded."
         )
         description.setObjectName("muted")
         description.setWordWrap(True)
@@ -221,7 +221,7 @@ class MainWindow(QWidget):
         path = item.data(Qt.ItemDataRole.UserRole)
         if path:
             QDesktopServices.openUrl(
-                __import__("PySide6.QtCore", fromlist=["QUrl"]).QUrl.fromLocalFile(path)
+                QUrl.fromLocalFile(path)
             )
 
     def stop_background_tasks(self):
