@@ -50,6 +50,7 @@ This roadmap distinguishes implemented foundations from features that still requ
 - [ ] Configurable keyboard shortcut.
 - [ ] AI-directed multi-step computer use: inspect a user-approved screenshot, create a bounded action plan, show the plan, and execute confirmed steps.
 - [ ] Reliable global emergency stop for every active agent, browser, coding, install and file task; current stop suppresses chat results but does not interrupt an in-flight HTTP request.
+- [x] Add cooperative stop/pause and fail-closed Windows user-idle detection foundation (must be wired into the agent action loop and hardware-tested).
 - [ ] Pause automation when real user keyboard/mouse input is detected and resume only when the user explicitly allows it.
 - [ ] Long-running coding agent with workspace confinement, iterative code generation, tests, builds, progress checkpoints and recovery after interruption.
 - [ ] Package installation and app deployment with package/source review, explicit per-install confirmation and rollback guidance.
