@@ -15,6 +15,7 @@ Implemented:
 - Incremental, read-only file metadata scanner.
 - Optional local SQLite file index with incremental updates and full-text search.
 - Optional local extraction for TXT, Markdown, CSV, LOG, PDF, DOCX, PPTX and XLSX.
+- Read-only duplicate detection that filters by size before streaming SHA-256 hashes.
 
 Not yet implemented:
 - Actual “Hey NOVA” wake-word detection and speech recognition/TTS.
