@@ -1,50 +1,64 @@
+import html
+import json
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QUrl, QStandardPaths
+from PySide6.QtCore import Qt, QUrl, QStandardPaths, QSettings, Signal
 from PySide6.QtGui import QDesktopServices, QFont
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton,
-    QFrame, QTabWidget, QFileDialog, QListWidget, QProgressBar,
-    QCheckBox, QTextBrowser, QMessageBox,
+    QFrame, QTabWidget, QFileDialog, QListWidget, QListWidgetItem,
+    QProgressBar, QCheckBox, QTextBrowser, QMessageBox, QPlainTextEdit,
 )
 
-from app.file_intelligence.indexer import search_index
+from app.file_intelligence.indexer import search_index, list_files_by_extension
 from app.file_intelligence.worker import FileIndexWorker
 from app.file_intelligence.duplicate_worker import DuplicateWorker
 from app.intelligence.providers import provider_status
 from app.intelligence.worker import AIRequestWorker
-import html
+from app.platform.windows_actions import open_allowed_target, parse_local_command
+from app.platform.diagnostics import get_system_report
+from app.voice.listener import VoiceListener
+from app.voice.speaker import SpeechWorker
 
 
 class MainWindow(QWidget):
+    voice_wake = Signal()
+
     def __init__(self):
         super().__init__()
         self.setWindowTitle("NOVA")
-        self.resize(980, 680)
-        self.setMinimumSize(760, 540)
-        self.selected_folder = None
+        self.resize(1040, 740)
+        self.setMinimumSize(800, 600)
+        self.settings = QSettings("NOVA", "NOVA")
+        self.selected_folder = self.settings.value("files/folder", "", str) or None
         self.worker = None
         self.ai_worker = None
-        self.chat_history = []
+        self.voice_worker = None
+        self.speech_worker = None
+        self.chat_history = json.loads(self.settings.value("chat/history", "[]"))
+        self.voice_model_path = self.settings.value("voice/model_path", "", str)
+        self._build_ui()
+        self._restore_chat()
 
+    def _build_ui(self):
         self.setStyleSheet("""
             QWidget { background: #050811; color: #EAF2FF; }
             QFrame#panel { background: #0A1221; border: 1px solid #182A45; border-radius: 18px; }
             QLabel#muted { color: #8298B8; }
-            QLineEdit { background: #0D192B; border: 1px solid #213B60; border-radius: 12px; padding: 12px; color: #F2F7FF; }
+            QLineEdit, QPlainTextEdit { background: #0D192B; border: 1px solid #213B60; border-radius: 12px; padding: 11px; color: #F2F7FF; }
             QPushButton { background: #123D78; border: 1px solid #286BC0; border-radius: 11px; padding: 10px 16px; }
             QPushButton:hover { background: #18549D; }
             QPushButton:disabled { color: #6B7B91; background: #101A29; border-color: #1B2A40; }
             QTabWidget::pane { border: 1px solid #182A45; border-radius: 14px; background: #0A1221; }
-            QTabBar::tab { background: #0A1221; color: #8298B8; padding: 10px 18px; margin-right: 5px; border-radius: 8px; }
+            QTabBar::tab { background: #0A1221; color: #8298B8; padding: 10px 17px; margin-right: 5px; border-radius: 8px; }
             QTabBar::tab:selected { color: #EAF2FF; background: #123D78; }
-            QListWidget { background: #08111F; border: 1px solid #1B2A40; border-radius: 10px; padding: 8px; }
+            QListWidget, QTextBrowser { background: #08111F; border: 1px solid #1B2A40; border-radius: 10px; padding: 8px; }
             QProgressBar { background: #0D192B; border: 1px solid #213B60; border-radius: 6px; height: 10px; text-align: center; }
             QProgressBar::chunk { background: #348FE8; border-radius: 5px; }
+            QCheckBox { spacing: 8px; }
         """)
-
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(28, 24, 28, 24)
+        outer.setContentsMargins(26, 22, 26, 22)
         header = QHBoxLayout()
         title = QLabel("N O V A")
         title.setFont(QFont("Segoe UI", 22, QFont.Weight.DemiBold))
@@ -59,9 +73,10 @@ class MainWindow(QWidget):
         self.tabs.addTab(self._build_home_tab(), "Overview")
         self.tabs.addTab(self._build_chat_tab(), "Assistant")
         self.tabs.addTab(self._build_files_tab(), "File intelligence")
+        self.tabs.addTab(self._build_tools_tab(), "PC tools")
+        self.tabs.addTab(self._build_voice_tab(), "Voice")
         outer.addWidget(self.tabs, 1)
-
-        self.status = QLabel("NOVA foundation · local tools available")
+        self.status = QLabel("Ready · local tools available")
         self.status.setObjectName("muted")
         outer.addWidget(self.status)
 
@@ -73,18 +88,22 @@ class MainWindow(QWidget):
         content = QVBoxLayout(panel)
         content.setAlignment(Qt.AlignmentFlag.AlignCenter)
         welcome = QLabel("Good to see you, Sir.")
-        welcome.setFont(QFont("Segoe UI", 25, QFont.Weight.Medium))
+        welcome.setFont(QFont("Segoe UI", 26, QFont.Weight.Medium))
         welcome.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        note = QLabel("Your desktop assistant foundation is online.")
+        note = QLabel("NOVA is ready for your instructions.")
         note.setObjectName("muted")
         note.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        detail = QLabel("Chat is available with opt-in AI providers. Voice activation and PC control are next.")
+        detail = QLabel(
+            "Private local file search · safe Windows shortcuts · optional offline voice · "
+            "Claude/Gemini chat"
+        )
         detail.setObjectName("muted")
+        detail.setWordWrap(True)
         detail.setAlignment(Qt.AlignmentFlag.AlignCenter)
         content.addStretch()
         content.addWidget(welcome)
         content.addWidget(note)
-        content.addSpacing(8)
+        content.addSpacing(12)
         content.addWidget(detail)
         content.addStretch()
         layout.addWidget(panel, 1)
@@ -96,45 +115,37 @@ class MainWindow(QWidget):
         heading = QLabel("Talk to NOVA")
         heading.setFont(QFont("Segoe UI", 19, QFont.Weight.DemiBold))
         note = QLabel(
-            "Claude handles coding and deeper reasoning; Gemini handles everyday prompts. "
-            "AI requests are off until you explicitly enable them."
+            "Claude is preferred for coding and deeper reasoning; Gemini for everyday requests. "
+            "AI is disabled until you opt in."
         )
         note.setObjectName("muted")
         note.setWordWrap(True)
         layout.addWidget(heading)
         layout.addWidget(note)
-
         self.chat_view = QTextBrowser()
         self.chat_view.setOpenExternalLinks(False)
-        self.chat_view.setStyleSheet(
-            "QTextBrowser { background:#08111F; border:1px solid #1B2A40; "
-            "border-radius:12px; padding:12px; }"
-        )
         layout.addWidget(self.chat_view, 1)
-
         self.ai_opt_in = QCheckBox(
             "Enable AI requests for this session (provider usage may incur charges)"
         )
         self.ai_opt_in.setChecked(False)
         layout.addWidget(self.ai_opt_in)
-
         provider = provider_status()
-        configured = []
-        if provider["claude_configured"]:
-            configured.append("Claude key detected")
-        if provider["gemini_configured"]:
-            configured.append("Gemini key detected")
+        configured = [
+            name for name, ok in (
+                ("Claude", provider["claude_configured"]),
+                ("Gemini", provider["gemini_configured"]),
+            ) if ok
+        ]
         self.provider_label = QLabel(
-            " · ".join(configured) if configured else
-            "No provider keys detected. Add keys to a local .env file to enable AI."
+            "Configured: " + ", ".join(configured) if configured
+            else "No provider keys detected. Configure a local .env file."
         )
         self.provider_label.setObjectName("muted")
-        self.provider_label.setWordWrap(True)
         layout.addWidget(self.provider_label)
-
         row = QHBoxLayout()
         self.chat_input = QLineEdit()
-        self.chat_input.setPlaceholderText("Message NOVA...")
+        self.chat_input.setPlaceholderText("Message NOVA or try 'open notepad'...")
         self.chat_input.returnPressed.connect(self.send_chat)
         self.send_button = QPushButton("Send")
         self.send_button.clicked.connect(self.send_chat)
@@ -143,9 +154,16 @@ class MainWindow(QWidget):
         layout.addLayout(row)
         return page
 
+    def _restore_chat(self):
+        for item in self.chat_history[-12:]:
+            self._append_chat("Sir" if item["role"] == "user" else "NOVA", item["content"])
+
+    def _save_chat(self):
+        self.settings.setValue("chat/history", json.dumps(self.chat_history[-12:]))
+
     def _append_chat(self, speaker, message):
-        safe_speaker = html.escape(speaker)
-        safe_message = html.escape(message).replace("\n", "<br>")
+        safe_speaker = html.escape(str(speaker))
+        safe_message = html.escape(str(message)).replace("\n", "<br>")
         self.chat_view.append(
             f'<p><span style="color:#70BFFF"><b>{safe_speaker}</b></span><br>'
             f'<span style="color:#EAF2FF">{safe_message}</span></p>'
@@ -154,6 +172,17 @@ class MainWindow(QWidget):
     def send_chat(self):
         prompt = self.chat_input.text().strip()
         if not prompt or (self.ai_worker and self.ai_worker.isRunning()):
+            return
+        local_target = parse_local_command(prompt)
+        if local_target:
+            try:
+                result = open_allowed_target(local_target)
+                self._append_chat("Sir", prompt)
+                self._append_chat("NOVA", result)
+                self.chat_input.clear()
+                self.status.setText(result)
+            except Exception as error:
+                QMessageBox.warning(self, "PC action failed", str(error))
             return
         if not self.ai_opt_in.isChecked():
             QMessageBox.information(
@@ -171,9 +200,8 @@ class MainWindow(QWidget):
             return
         answer = QMessageBox.question(
             self, "Confirm AI request",
-            "Send this message to NOVA's configured AI provider? "
-            "Your provider may charge for API usage. Only this message and recent "
-            "chat context will be sent; local files are not attached automatically.",
+            "Send this message and recent chat context to the configured AI provider? "
+            "API charges may apply. Local files and microphone audio are not attached.",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
             QMessageBox.StandardButton.Cancel,
         )
@@ -182,6 +210,7 @@ class MainWindow(QWidget):
         self.chat_input.clear()
         self._append_chat("Sir", prompt)
         self.chat_history.append({"role": "user", "content": prompt})
+        self._save_chat()
         self.send_button.setEnabled(False)
         self.chat_input.setEnabled(False)
         self.status.setText("NOVA is thinking...")
@@ -192,10 +221,14 @@ class MainWindow(QWidget):
         self.ai_worker.start()
 
     def on_ai_completed(self, provider, answer):
-        self._append_chat("NOVA · " + provider.title(), answer or "(No text response)")
+        answer = answer or "(No text response)"
+        self._append_chat("NOVA · " + provider.title(), answer)
         self.chat_history.append({"role": "assistant", "content": answer})
         self.chat_history = self.chat_history[-12:]
+        self._save_chat()
         self.status.setText("Ready · last response from " + provider.title())
+        if self.speak_replies.isChecked():
+            self.speak(answer)
 
     def on_ai_failed(self, message):
         self._append_chat("NOVA", "I couldn't complete that request: " + message)
@@ -213,16 +246,15 @@ class MainWindow(QWidget):
         heading = QLabel("Search your files")
         heading.setFont(QFont("Segoe UI", 19, QFont.Weight.DemiBold))
         description = QLabel(
-            "Build a private, local index of a folder. TXT/MD/CSV/LOG work by default; "
-            "PDF/DOCX/PPTX/XLSX need the optional parser package. Nothing is uploaded."
+            "Index a folder once, then search names and supported document text locally. "
+            "Try 'show PDFs' or 'show DOCX'. Scans never move or delete source files."
         )
         description.setObjectName("muted")
         description.setWordWrap(True)
         layout.addWidget(heading)
         layout.addWidget(description)
-
         folder_row = QHBoxLayout()
-        self.folder_label = QLabel("No folder selected")
+        self.folder_label = QLabel(self.selected_folder or "No folder selected")
         self.folder_label.setObjectName("muted")
         self.folder_label.setWordWrap(True)
         choose = QPushButton("Choose folder")
@@ -230,7 +262,6 @@ class MainWindow(QWidget):
         folder_row.addWidget(self.folder_label, 1)
         folder_row.addWidget(choose)
         layout.addLayout(folder_row)
-
         actions = QHBoxLayout()
         self.index_button = QPushButton("Index folder")
         self.index_button.clicked.connect(self.start_indexing)
@@ -244,7 +275,6 @@ class MainWindow(QWidget):
         actions.addWidget(self.stop_button)
         actions.addStretch()
         layout.addLayout(actions)
-
         self.progress = QProgressBar()
         self.progress.setRange(0, 0)
         self.progress.hide()
@@ -252,21 +282,19 @@ class MainWindow(QWidget):
         self.index_status = QLabel("Indexing has not started.")
         self.index_status.setObjectName("muted")
         layout.addWidget(self.index_status)
-
         search_row = QHBoxLayout()
         self.search_input = QLineEdit()
-        self.search_input.setPlaceholderText("Search file names and document text...")
+        self.search_input.setPlaceholderText("Search text, or type 'show PDFs'...")
         self.search_input.returnPressed.connect(self.search_files)
         search_button = QPushButton("Search")
         search_button.clicked.connect(self.search_files)
         search_row.addWidget(self.search_input, 1)
         search_row.addWidget(search_button)
         layout.addLayout(search_row)
-
         self.results = QListWidget()
         self.results.itemDoubleClicked.connect(self.open_result)
         layout.addWidget(self.results, 1)
-        hint = QLabel("Tip: double-click a result to open it. Indexing may take time on large folders.")
+        hint = QLabel("Double-click a file to open it. Indexing is incremental and can be cancelled.")
         hint.setObjectName("muted")
         layout.addWidget(hint)
         return page
@@ -283,17 +311,14 @@ class MainWindow(QWidget):
         folder = QFileDialog.getExistingDirectory(self, "Choose a folder to index")
         if folder:
             self.selected_folder = folder
+            self.settings.setValue("files/folder", folder)
             self.folder_label.setText(folder)
-            self.index_status.setText("Ready to index. Existing unchanged files will be skipped.")
+            self.index_status.setText("Ready. Unchanged files will be skipped on the next scan.")
 
     def start_indexing(self):
         if not self.selected_folder or (self.worker and self.worker.isRunning()):
             return
-        self.index_button.setEnabled(False)
-        self.duplicate_button.setEnabled(False)
-        self.stop_button.setEnabled(True)
-        self.progress.show()
-        self.index_status.setText("Scanning files incrementally. You can stop between files.")
+        self._start_worker_ui("Indexing files incrementally...")
         self.worker = FileIndexWorker(self.selected_folder, self._database_path(), self)
         self.worker.progress.connect(self.on_index_progress)
         self.worker.completed.connect(self.on_index_completed)
@@ -304,33 +329,33 @@ class MainWindow(QWidget):
     def start_duplicate_scan(self):
         if not self.selected_folder or (self.worker and self.worker.isRunning()):
             return
-        self.index_button.setEnabled(False)
-        self.duplicate_button.setEnabled(False)
-        self.stop_button.setEnabled(True)
-        self.progress.show()
-        self.index_status.setText("Checking file sizes, then hashing matching-size files...")
+        self._start_worker_ui("Checking file sizes, then hashing matching-size files...")
         self.worker = DuplicateWorker(self.selected_folder, self)
         self.worker.completed.connect(self.on_duplicates_completed)
         self.worker.failed.connect(self.on_index_failed)
         self.worker.finished.connect(self.on_worker_finished)
         self.worker.start()
 
+    def _start_worker_ui(self, message):
+        self.index_button.setEnabled(False)
+        self.duplicate_button.setEnabled(False)
+        self.stop_button.setEnabled(True)
+        self.progress.show()
+        self.index_status.setText(message)
+
     def on_duplicates_completed(self, groups):
         self.results.clear()
         for number, (file_hash, paths) in enumerate(groups.items(), start=1):
-            self.results.addItem(
+            header = QListWidgetItem(
                 f"Duplicate set {number} · {len(paths)} files · SHA-256 {file_hash[:12]}"
             )
-            header = self.results.item(self.results.count() - 1)
             header.setFlags(Qt.ItemFlag.NoItemFlags)
+            self.results.addItem(header)
             for path in paths:
-                from PySide6.QtWidgets import QListWidgetItem
                 item = QListWidgetItem("    " + path)
                 item.setData(Qt.ItemDataRole.UserRole, path)
                 self.results.addItem(item)
-        self.index_status.setText(
-            f"Duplicate scan complete · {len(groups)} duplicate group(s) found."
-        )
+        self.index_status.setText(f"Read-only scan complete · {len(groups)} duplicate group(s).")
 
     def stop_indexing(self):
         if self.worker and self.worker.isRunning():
@@ -339,9 +364,7 @@ class MainWindow(QWidget):
             self.index_status.setText("Stopping after the current file...")
 
     def on_index_progress(self, filename, indexed, skipped):
-        self.index_status.setText(
-            f"Processed: {filename} · indexed {indexed} · unchanged {skipped}"
-        )
+        self.index_status.setText(f"Processed {filename} · updated {indexed} · unchanged {skipped}")
 
     def on_index_completed(self, result):
         self.index_status.setText(
@@ -351,7 +374,7 @@ class MainWindow(QWidget):
         self.status.setText("Local file index ready")
 
     def on_index_failed(self, message):
-        self.index_status.setText("Indexing error: " + message)
+        self.index_status.setText("Operation error: " + message)
 
     def on_worker_finished(self):
         self.index_button.setEnabled(True)
@@ -364,26 +387,182 @@ class MainWindow(QWidget):
         query = self.search_input.text().strip()
         if not query:
             return
+        import re
+        type_match = re.search(
+            r"\b(?:show|list|find)\s+(?:me\s+)?(?:all\s+)?(pdfs?|docx?|word files?|"
+            r"powerpoints?|ppts?|excels?|xlsx?|text files?|txt files?)\b",
+            query, re.IGNORECASE,
+        )
         try:
-            matches = search_index(self._database_path(), query)
+            if type_match:
+                word = type_match.group(1).lower()
+                ext = ".pdf" if word.startswith("pdf") else (
+                    ".docx" if word.startswith(("doc", "word")) else
+                    ".pptx" if word.startswith(("power", "ppt")) else
+                    ".xlsx" if word.startswith(("excel", "xlsx")) else ".txt"
+                )
+                matches = list_files_by_extension(self._database_path(), ext)
+            else:
+                matches = search_index(self._database_path(), query)
         except Exception as error:
             self.index_status.setText("Search error: " + str(error))
             return
         self.results.clear()
         for match in matches:
-            item_text = f"{match['name']}  ·  {match['path']}"
-            self.results.addItem(item_text)
-            self.results.item(self.results.count() - 1).setData(
-                Qt.ItemDataRole.UserRole, match["path"]
-            )
+            item = QListWidgetItem(f"{match['name']} · {match['path']}")
+            item.setData(Qt.ItemDataRole.UserRole, match["path"])
+            self.results.addItem(item)
         self.index_status.setText(f"{len(matches)} matching file(s) found.")
 
     def open_result(self, item):
         path = item.data(Qt.ItemDataRole.UserRole)
         if path:
-            QDesktopServices.openUrl(
-                QUrl.fromLocalFile(path)
+            QDesktopServices.openUrl(QUrl.fromLocalFile(path))
+
+    def _build_tools_tab(self):
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        title = QLabel("Windows quick actions")
+        title.setFont(QFont("Segoe UI", 19, QFont.Weight.DemiBold))
+        note = QLabel(
+            "Only allowlisted, low-risk apps and known folders can be opened. "
+            "NOVA does not execute arbitrary AI-generated shell commands."
+        )
+        note.setObjectName("muted")
+        note.setWordWrap(True)
+        layout.addWidget(title)
+        layout.addWidget(note)
+        grid = QHBoxLayout()
+        for target in ("notepad", "calculator", "paint", "task manager", "explorer", "settings"):
+            button = QPushButton(target.title())
+            button.clicked.connect(lambda checked=False, name=target: self.run_local_action(name))
+            grid.addWidget(button)
+        layout.addLayout(grid)
+        folders = QHBoxLayout()
+        for target in ("desktop", "documents", "downloads", "pictures"):
+            button = QPushButton("Open " + target.title())
+            button.clicked.connect(lambda checked=False, name=target: self.run_local_action(name))
+            folders.addWidget(button)
+        layout.addLayout(folders)
+        refresh = QPushButton("Run system diagnostics")
+        refresh.clicked.connect(self.refresh_diagnostics)
+        layout.addWidget(refresh)
+        self.diagnostics_view = QPlainTextEdit()
+        self.diagnostics_view.setReadOnly(True)
+        self.diagnostics_view.setPlaceholderText("Diagnostics are run only when you press the button.")
+        layout.addWidget(self.diagnostics_view, 1)
+        return page
+
+    def run_local_action(self, target):
+        try:
+            result = open_allowed_target(target)
+            self.status.setText(result)
+        except Exception as error:
+            QMessageBox.warning(self, "NOVA action", str(error))
+
+    def refresh_diagnostics(self):
+        try:
+            report = get_system_report()
+            lines = [f"{key.replace('_', ' ').title()}: {value}" for key, value in report.items()]
+            self.diagnostics_view.setPlainText("\n".join(lines))
+            self.status.setText("System diagnostics refreshed · read-only")
+        except Exception as error:
+            self.diagnostics_view.setPlainText("Could not read diagnostics: " + str(error))
+
+    def _build_voice_tab(self):
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        title = QLabel("Offline voice activation")
+        title.setFont(QFont("Segoe UI", 19, QFont.Weight.DemiBold))
+        note = QLabel(
+            "Voice stays off until you enable it. Vosk listens locally for 'Hey NOVA'; "
+            "audio is not uploaded. A separate English Vosk model folder is required."
+        )
+        note.setObjectName("muted")
+        note.setWordWrap(True)
+        layout.addWidget(title)
+        layout.addWidget(note)
+        row = QHBoxLayout()
+        self.voice_model_label = QLabel(self.voice_model_path or "No Vosk model selected")
+        self.voice_model_label.setObjectName("muted")
+        self.voice_model_label.setWordWrap(True)
+        choose = QPushButton("Select model folder")
+        choose.clicked.connect(self.choose_voice_model)
+        row.addWidget(self.voice_model_label, 1)
+        row.addWidget(choose)
+        layout.addLayout(row)
+        self.voice_enabled = QCheckBox("Enable offline 'Hey NOVA' listening")
+        self.voice_enabled.setChecked(False)
+        self.voice_enabled.toggled.connect(self.toggle_voice)
+        layout.addWidget(self.voice_enabled)
+        self.speak_replies = QCheckBox("Speak NOVA's replies using local Windows speech")
+        self.speak_replies.setChecked(False)
+        layout.addWidget(self.speak_replies)
+        self.voice_status = QLabel("Voice is off. Microphone is not in use.")
+        self.voice_status.setObjectName("muted")
+        layout.addWidget(self.voice_status)
+        test_voice = QPushButton("Test spoken response")
+        test_voice.clicked.connect(lambda: self.speak("Certainly, Sir. NOVA voice output is working."))
+        layout.addWidget(test_voice)
+        layout.addStretch()
+        return page
+
+    def choose_voice_model(self):
+        folder = QFileDialog.getExistingDirectory(self, "Choose extracted Vosk model folder")
+        if folder:
+            self.voice_model_path = folder
+            self.settings.setValue("voice/model_path", folder)
+            self.voice_model_label.setText(folder)
+
+    def toggle_voice(self, enabled):
+        if not enabled:
+            if self.voice_worker and self.voice_worker.isRunning():
+                self.voice_worker.stop()
+                self.voice_worker.wait(3000)
+            self.voice_worker = None
+            self.voice_status.setText("Voice is off. Microphone is not in use.")
+            return
+        if not self.voice_model_path or not Path(self.voice_model_path).is_dir():
+            QMessageBox.information(
+                self, "Vosk model required",
+                "Select a downloaded and extracted Vosk English model folder first."
             )
+            self.voice_enabled.setChecked(False)
+            return
+        if self.voice_worker and self.voice_worker.isRunning():
+            return
+        self.voice_worker = VoiceListener(self.voice_model_path, self)
+        self.voice_worker.status_changed.connect(self.voice_status.setText)
+        self.voice_worker.wake_detected.connect(self.voice_wake.emit)
+        self.voice_worker.command_recognized.connect(self.on_voice_command)
+        self.voice_worker.failed.connect(self.on_voice_failed)
+        self.voice_worker.start()
+
+    def on_voice_command(self, text):
+        self.tabs.setCurrentWidget(self.tabs.widget(1))
+        target = parse_local_command(text)
+        if target:
+            self._append_chat("Sir · Voice", text)
+            self.run_local_action(target)
+            self._append_chat("NOVA", f"Certainly, Sir. Opening {target.title()}.")
+            return
+        self.chat_input.setText(text)
+        self.show_and_raise()
+        self.status.setText("Voice command recognised · review and send when ready")
+
+    def on_voice_failed(self, message):
+        self.voice_status.setText(message)
+        self.voice_enabled.setChecked(False)
+        QMessageBox.warning(self, "NOVA voice", message)
+
+    def speak(self, text):
+        if self.speech_worker and self.speech_worker.isRunning():
+            return
+        self.speech_worker = SpeechWorker(text, self)
+        self.speech_worker.failed.connect(
+            lambda error: self.status.setText("Speech output unavailable: " + error)
+        )
+        self.speech_worker.start()
 
     def stop_background_tasks(self):
         if self.worker and self.worker.isRunning():
@@ -391,6 +570,11 @@ class MainWindow(QWidget):
             self.worker.wait()
         if self.ai_worker and self.ai_worker.isRunning():
             self.ai_worker.wait()
+        if self.voice_worker and self.voice_worker.isRunning():
+            self.voice_worker.stop()
+            self.voice_worker.wait(3000)
+        if self.speech_worker and self.speech_worker.isRunning():
+            self.speech_worker.wait(3000)
 
     def show_and_raise(self):
         self.show()
