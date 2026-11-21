@@ -14,6 +14,7 @@ Implemented in the repository:
 - Incremental local file indexing with SQLite full-text search and TXT, Markdown, CSV, LOG, PDF, DOCX, PPTX and XLSX extraction.
 - Read-only duplicate detection with size grouping, disk-backed inventory and streaming SHA-256 reads.
 - Safe allowlisted launch of selected Windows apps and known folders; no arbitrary model-generated shell execution.
+- Explicit desktop automation foundation: open HTTP(S) websites, inspect/focus visible windows, capture a user-requested local screenshot, type reviewed text, send an approved shortcut, and click a confirmed screen coordinate. Uses PyAutoGUI and Windows UI Automation; keyboard/mouse actions require confirmation.
 - On-demand, read-only system and battery diagnostics (where Windows exposes the information).
 - Optional local speech output with best-effort selection of an installed female Windows voice.
 - Optional offline “Hey NOVA” wake phrase using Vosk and microphone input; microphone listening is off by default and audio is not uploaded by this feature.
@@ -48,6 +49,7 @@ For optional document parsers and voice features when running from source:
 
     pip install -r requirements-content.txt
     pip install -r requirements-voice.txt
+pip install -r requirements-automation.txt
 
 ## File intelligence
 
@@ -95,7 +97,7 @@ GitHub Actions runs tests, builds the Windows app and creates a per-user install
 - The wake detector needs a separately downloaded Vosk model; recognition quality and wake-word false-positive rate need testing on the target microphone.
 - Female speech depends on an installed Windows female voice. Hinglish voice recognition varies by model and language pack.
 - The current local voice layer is a foundation, not a complete conversational voice loop: non-local voice requests are placed in the chat box for review before sending.
-- Browser automation, screen understanding, natural-language move/copy/delete workflows, configurable hotkeys and advanced PC control remain future work.
+- AI-directed multi-step desktop operation (AI interpreting screenshots and planning/reviewing actions), browser DOM automation, natural-language move/copy/delete workflows, configurable hotkeys and advanced PC control remain future work. The current Automation tab exposes user-confirmed primitives; it is not yet an autonomous computer-use agent.
 - Real idle CPU/RAM, startup latency, battery impact, large-folder performance and installer/uninstaller behaviour must be measured on the actual Dynabook.
 - Code signing is not configured.
 
