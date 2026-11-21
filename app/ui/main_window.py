@@ -394,7 +394,7 @@ class MainWindow(QWidget):
         import re
         type_match = re.search(
             r"\b(?:show|list|find)\s+(?:me\s+)?(?:all\s+)?(pdfs?|docx?|word files?|"
-            r"powerpoints?|ppts?|excels?|xlsx?|text files?|txt files?)\b",
+            r"powerpoints?|pptx?|ppts?|excels?|xlsx?|text files?|txt files?)\b",
             query, re.IGNORECASE,
         )
         try:
