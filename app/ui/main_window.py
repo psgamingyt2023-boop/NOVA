@@ -7,7 +7,7 @@ from PySide6.QtGui import QDesktopServices, QFont
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton,
     QFrame, QTabWidget, QFileDialog, QListWidget, QListWidgetItem,
-    QProgressBar, QCheckBox, QTextBrowser, QMessageBox, QPlainTextEdit,
+    QProgressBar, QCheckBox, QTextBrowser, QMessageBox, QPlainTextEdit, QComboBox,
 )
 
 from app.file_intelligence.indexer import search_index, list_files_by_extension
@@ -502,6 +502,13 @@ class MainWindow(QWidget):
         self.speak_replies = QCheckBox("Speak NOVA's replies using local Windows speech")
         self.speak_replies.setChecked(False)
         layout.addWidget(self.speak_replies)
+        voice_row = QHBoxLayout()
+        voice_row.addWidget(QLabel("Speech voice"))
+        self.voice_preference = QComboBox()
+        self.voice_preference.addItem("Female voice (best available)", "female")
+        self.voice_preference.addItem("Windows default voice", "default")
+        voice_row.addWidget(self.voice_preference, 1)
+        layout.addLayout(voice_row)
         self.voice_status = QLabel("Voice is off. Microphone is not in use.")
         self.voice_status.setObjectName("muted")
         layout.addWidget(self.voice_status)
@@ -562,7 +569,7 @@ class MainWindow(QWidget):
     def speak(self, text):
         if self.speech_worker and self.speech_worker.isRunning():
             return
-        self.speech_worker = SpeechWorker(text, self)
+        self.speech_worker = SpeechWorker(text, self.voice_preference.currentData(), self)
         self.speech_worker.failed.connect(
             lambda error: self.status.setText("Speech output unavailable: " + error)
         )
