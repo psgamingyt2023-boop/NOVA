@@ -79,7 +79,7 @@ def type_into_active_window(text):
 
 def send_hotkey(name):
     """Send a deliberately small keyboard shortcut allowlist."""
-    key = re.sub(r"\\s+", "", str(name).lower())
+    key = re.sub(r"\s+", "", str(name).lower())
     if key not in SAFE_HOTKEYS:
         raise ValueError("That shortcut is not in NOVA's approved shortcut list.")
     _pyautogui().hotkey(*SAFE_HOTKEYS[key])
