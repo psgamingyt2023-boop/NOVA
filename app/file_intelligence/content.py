@@ -71,7 +71,7 @@ def extract_text(file_path, max_chars=200_000, max_file_bytes=50 * 1024 * 1024):
             finally:
                 workbook.close()
             return "\n".join(chunks)
-    except (OSError, ValueError, RuntimeError, ImportError, Exception):
+    except Exception:
         # A damaged file or missing optional parser must not stop a folder scan.
         return ""
     return ""
