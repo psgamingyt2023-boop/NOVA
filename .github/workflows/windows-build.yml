@@ -1,0 +1,47 @@
+name: Windows build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test-and-build:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-build.txt
+
+      - name: Install runtime and build dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-build.txt pytest
+
+      - name: Run tests
+        run: python -m pytest -q
+
+      - name: Build NOVA
+        run: python -m PyInstaller --noconfirm NOVA.spec
+
+      - name: Upload Windows build
+        uses: actions/upload-artifact@v4
+        with:
+          name: NOVA-windows-x64
+          path: dist/NOVA/
+          if-no-files-found: error
+          retention-days: 14
