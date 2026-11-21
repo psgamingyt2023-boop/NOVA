@@ -78,7 +78,7 @@ class MainWindow(QWidget):
         note = QLabel("Your desktop assistant foundation is online.")
         note.setObjectName("muted")
         note.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        detail = QLabel("Voice activation and AI provider connections are still in development.")
+        detail = QLabel("Chat is available with opt-in AI providers. Voice activation and PC control are next.")
         detail.setObjectName("muted")
         detail.setAlignment(Qt.AlignmentFlag.AlignCenter)
         content.addStretch()
