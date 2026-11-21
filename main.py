@@ -1,5 +1,6 @@
 import argparse
 import sys
+from dotenv import load_dotenv
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QAction, QColor, QIcon, QPainter, QPen, QPixmap
@@ -29,6 +30,7 @@ def make_tray_icon() -> QIcon:
 
 
 def main() -> int:
+    load_dotenv()
     parser = argparse.ArgumentParser(description="NOVA desktop assistant")
     parser.add_argument("--show", action="store_true",
                         help="Open the main window immediately")
