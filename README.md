@@ -30,6 +30,8 @@ Not yet implemented:
 
 No paid AI API calls are made by the current foundation.
 
+See [docs/ROADMAP.md](docs/ROADMAP.md) for implementation status and release acceptance checks.
+
 ## Requirements
 
 - Windows 10/11, 64-bit
