@@ -538,9 +538,10 @@ class MainWindow(QWidget):
         if not enabled:
             if self.voice_worker and self.voice_worker.isRunning():
                 self.voice_worker.stop()
-                self.voice_worker.wait(3000)
-            self.voice_worker = None
-            self.voice_status.setText("Voice is off. Microphone is not in use.")
+                self.voice_status.setText("Stopping microphone listener...")
+            else:
+                self.voice_worker = None
+                self.voice_status.setText("Voice is off. Microphone is not in use.")
             return
         if not self.voice_model_path or not Path(self.voice_model_path).is_dir():
             QMessageBox.information(
@@ -557,6 +558,11 @@ class MainWindow(QWidget):
         self.voice_worker.command_recognized.connect(self.on_voice_command)
         self.voice_worker.failed.connect(self.on_voice_failed)
         self.voice_worker.start()
+
+    def on_voice_finished(self):
+        self.voice_worker = None
+        if not self.voice_enabled.isChecked():
+            self.voice_status.setText("Voice is off. Microphone is not in use.")
 
     def on_voice_command(self, text):
         self.tabs.setCurrentWidget(self.tabs.widget(1))
@@ -592,9 +598,9 @@ class MainWindow(QWidget):
             self.ai_worker.wait()
         if self.voice_worker and self.voice_worker.isRunning():
             self.voice_worker.stop()
-            self.voice_worker.wait(3000)
+            self.voice_worker.wait()
         if self.speech_worker and self.speech_worker.isRunning():
-            self.speech_worker.wait(3000)
+            self.speech_worker.wait()
 
     def show_and_raise(self):
         self.show()
