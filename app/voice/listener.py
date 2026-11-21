@@ -37,11 +37,16 @@ class VoiceListener(QThread):
             self.status_changed.emit("Listening locally for 'Hey NOVA'…")
             awake_until = 0.0
             with sd.RawInputStream(
-                samplerate=16000, blocksize=8000, dtype="int16",
-                channels=1,
+                samplerate=16000, blocksize=4000, dtype="int16",
+                channels=1, latency="low",
             ) as stream:
                 while not self._stop:
-                    data, overflowed = stream.read(4000)
+                    try:
+                        data, overflowed = stream.read(4000)
+                    except sd.PortAudioError as error:
+                        if "timed out" in str(error).lower():
+                            continue
+                        raise
                     if overflowed:
                         continue
                     if recognizer.AcceptWaveform(bytes(data)):
