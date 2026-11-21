@@ -4,7 +4,7 @@ This roadmap tracks the path from the current desktop foundation to a tested Win
 
 ## Phase 1 — Desktop foundation and local file intelligence
 
-Status: implemented in the repository; automated Windows validation is running.
+Status: desktop and file-intelligence foundation implemented; AI chat/provider adapters added; automated Windows validation is running.
 
 - [x] Native PySide6 window and dark desktop shell.
 - [x] Tray-first launch; main window stays hidden until opened.
@@ -28,12 +28,12 @@ Status: implemented in the repository; automated Windows validation is running.
 
 ## Phase 3 — Claude + Gemini intelligence
 
-- [ ] Provider adapters with timeouts, retries, and clear error handling.
-- [ ] Router: coding/deep reasoning to Claude; quick everyday requests to Gemini.
-- [ ] Conversation context and local settings.
-- [ ] API keys stored locally and excluded from Git.
-- [ ] Paid requests remain disabled until the user explicitly enables them.
-- [ ] Show which provider is being used and avoid silent unexpected charges.
+- [x] Claude and Gemini provider adapters with timeouts and clear errors.
+- [x] Router: coding/deep reasoning to Claude; everyday requests to Gemini, with configured-provider fallback.
+- [x] Conversation context for recent messages.
+- [x] API keys loaded from a local per-user .env file and excluded from Git.
+- [x] Paid requests disabled by default; session opt-in and per-request confirmation.
+- [x] Show which provider responded and warn about possible charges.
 
 ## Phase 4 — Windows assistance
 
