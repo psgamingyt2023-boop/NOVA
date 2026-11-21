@@ -6,11 +6,13 @@ from PySide6.QtWidgets import QWidget
 
 
 class OrbCanvas(QWidget):
+    clicked = Signal()
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self.phase = 0
         self.timer = QTimer(self)
-        self.timer.setInterval(50)
+        self.timer.setInterval(16)
         self.timer.timeout.connect(self.advance)
 
     def start_animation(self):
@@ -23,6 +25,11 @@ class OrbCanvas(QWidget):
     def advance(self):
         self.phase = (self.phase + 1) % 360
         self.update()
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.clicked.emit()
+        super().mousePressEvent(event)
 
     def paintEvent(self, event):
         painter = QPainter(self)
@@ -63,6 +70,7 @@ class OrbWindow(QWidget):
         self.setFixedSize(260, 190)
         self.canvas = OrbCanvas(self)
         self.canvas.setGeometry(0, 0, 260, 190)
+        self.canvas.clicked.connect(self._activate)
         self.animation = None
 
     def show_animated(self):
@@ -85,10 +93,13 @@ class OrbWindow(QWidget):
         self.animation.setEasingCurve(QEasingCurve.Type.OutCubic)
         self.animation.start()
 
+    def _activate(self):
+        self.hide()
+        self.activated.emit()
+
     def mousePressEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
-            self.hide()
-            self.activated.emit()
+            self._activate()
         super().mousePressEvent(event)
 
     def hideEvent(self, event):
