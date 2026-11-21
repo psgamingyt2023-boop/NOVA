@@ -145,7 +145,7 @@ class MainWindow(QWidget):
 
     def _append_chat(self, speaker, message):
         safe_speaker = html.escape(speaker)
-        safe_message = html.escape(message).replace("\\n", "<br>")
+        safe_message = html.escape(message).replace("\n", "<br>")
         self.chat_view.append(
             f'<p><span style="color:#70BFFF"><b>{safe_speaker}</b></span><br>'
             f'<span style="color:#EAF2FF">{safe_message}</span></p>'
