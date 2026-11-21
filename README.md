@@ -109,3 +109,7 @@ See docs/ROADMAP.md for release acceptance checks.
 ### Agent execution foundation
 
 NOVA now includes a structured, interruptible agent executor foundation in `app/agent/executor.py`. It accepts registered action IDs and typed arguments rather than model-generated shell strings, checks the cooperative stop/user-idle gate between steps, and requires an explicit approval callback for sensitive actions. This is an execution safety foundation, not yet a complete autonomous planner or general-purpose computer-use agent. No arbitrary shell executor is exposed.
+
+### Android device diagnostics
+
+The read-only ADB helper in `app/platform/android_device.py` can enumerate attached devices and read model, manufacturer, Android release, SDK, build fingerprint and security patch properties. It uses fixed ADB argument lists and refuses unauthorized devices. It does not run arbitrary shell text or perform firmware/update operations. A future update workflow must verify the exact device variant and official package, back up user data, and obtain explicit approval before any change.
