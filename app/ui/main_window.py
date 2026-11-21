@@ -507,6 +507,15 @@ class MainWindow(QWidget):
         self.voice_preference = QComboBox()
         self.voice_preference.addItem("Female voice (best available)", "female")
         self.voice_preference.addItem("Windows default voice", "default")
+        saved_voice = self.settings.value("voice/output_preference", "female", str)
+        saved_index = self.voice_preference.findData(saved_voice)
+        if saved_index >= 0:
+            self.voice_preference.setCurrentIndex(saved_index)
+        self.voice_preference.currentIndexChanged.connect(
+            lambda _index: self.settings.setValue(
+                "voice/output_preference", self.voice_preference.currentData()
+            )
+        )
         voice_row.addWidget(self.voice_preference, 1)
         layout.addLayout(voice_row)
         self.voice_status = QLabel("Voice is off. Microphone is not in use.")
