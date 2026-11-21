@@ -155,8 +155,12 @@ class MainWindow(QWidget):
         self.chat_input.returnPressed.connect(self.send_chat)
         self.send_button = QPushButton("Send")
         self.send_button.clicked.connect(self.send_chat)
+        self.stop_ai_button = QPushButton("Stop")
+        self.stop_ai_button.setEnabled(False)
+        self.stop_ai_button.clicked.connect(self.stop_current_work)
         row.addWidget(self.chat_input, 1)
         row.addWidget(self.send_button)
+        row.addWidget(self.stop_ai_button)
         layout.addLayout(row)
         return page
 
@@ -218,6 +222,7 @@ class MainWindow(QWidget):
         self.chat_history.append({"role": "user", "content": prompt})
         self._save_chat()
         self.send_button.setEnabled(False)
+        self.stop_ai_button.setEnabled(True)
         self.chat_input.setEnabled(False)
         self.status.setText("NOVA is thinking...")
         self.ai_worker = AIRequestWorker(prompt, self.chat_history[:-1], self)
@@ -242,9 +247,20 @@ class MainWindow(QWidget):
 
     def on_ai_finished(self):
         self.send_button.setEnabled(True)
+        self.stop_ai_button.setEnabled(False)
         self.chat_input.setEnabled(True)
         self.chat_input.setFocus()
         self.ai_worker = None
+
+    def stop_current_work(self):
+        if self.ai_worker and self.ai_worker.isRunning():
+            self.ai_worker.cancel()
+            self.status.setText(
+                "Stop requested. The current network request may finish before its worker exits; "
+                "its response will be discarded."
+            )
+        else:
+            self.status.setText("No active AI task to stop.")
 
     def _build_files_tab(self):
         page = QWidget()
@@ -710,6 +726,13 @@ class MainWindow(QWidget):
             self.voice_status.setText("Voice is off. Microphone is not in use.")
 
     def on_voice_command(self, text):
+        normalized = " ".join(str(text).lower().split())
+        if normalized in ("nova stop", "stop nova", "stop"):
+            self.stop_current_work()
+            self._append_chat("NOVA", "Certainly, Sir. Stop requested.")
+            if self.speak_replies.isChecked():
+                self.speak("Certainly, Sir. Stop requested.")
+            return
         self.tabs.setCurrentWidget(self.tabs.widget(1))
         target = parse_local_command(text)
         if target:
@@ -740,6 +763,7 @@ class MainWindow(QWidget):
             self.worker.cancel()
             self.worker.wait()
         if self.ai_worker and self.ai_worker.isRunning():
+            self.ai_worker.cancel()
             self.ai_worker.wait()
         if self.voice_worker and self.voice_worker.isRunning():
             self.voice_worker.stop()
