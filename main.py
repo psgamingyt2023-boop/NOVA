@@ -97,6 +97,7 @@ def main() -> int:
         if reason == QSystemTrayIcon.ActivationReason.Trigger else None
     )
     tray.show()
+    app.aboutToQuit.connect(window.stop_background_tasks)
 
     if args.show:
         window.show_and_raise()
