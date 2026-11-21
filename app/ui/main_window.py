@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (
 
 from app.file_intelligence.indexer import search_index
 from app.file_intelligence.worker import FileIndexWorker
+from app.file_intelligence.duplicate_worker import DuplicateWorker
 
 
 class MainWindow(QWidget):
@@ -109,10 +110,13 @@ class MainWindow(QWidget):
         actions = QHBoxLayout()
         self.index_button = QPushButton("Index folder")
         self.index_button.clicked.connect(self.start_indexing)
+        self.duplicate_button = QPushButton("Find duplicates")
+        self.duplicate_button.clicked.connect(self.start_duplicate_scan)
         self.stop_button = QPushButton("Stop")
         self.stop_button.setEnabled(False)
         self.stop_button.clicked.connect(self.stop_indexing)
         actions.addWidget(self.index_button)
+        actions.addWidget(self.duplicate_button)
         actions.addWidget(self.stop_button)
         actions.addStretch()
         layout.addLayout(actions)
@@ -162,6 +166,7 @@ class MainWindow(QWidget):
         if not self.selected_folder or (self.worker and self.worker.isRunning()):
             return
         self.index_button.setEnabled(False)
+        self.duplicate_button.setEnabled(False)
         self.stop_button.setEnabled(True)
         self.progress.show()
         self.index_status.setText("Scanning files incrementally. You can stop between files.")
@@ -171,6 +176,37 @@ class MainWindow(QWidget):
         self.worker.failed.connect(self.on_index_failed)
         self.worker.finished.connect(self.on_worker_finished)
         self.worker.start()
+
+    def start_duplicate_scan(self):
+        if not self.selected_folder or (self.worker and self.worker.isRunning()):
+            return
+        self.index_button.setEnabled(False)
+        self.duplicate_button.setEnabled(False)
+        self.stop_button.setEnabled(True)
+        self.progress.show()
+        self.index_status.setText("Checking file sizes, then hashing matching-size files...")
+        self.worker = DuplicateWorker(self.selected_folder, self)
+        self.worker.completed.connect(self.on_duplicates_completed)
+        self.worker.failed.connect(self.on_index_failed)
+        self.worker.finished.connect(self.on_worker_finished)
+        self.worker.start()
+
+    def on_duplicates_completed(self, groups):
+        self.results.clear()
+        for number, (file_hash, paths) in enumerate(groups.items(), start=1):
+            self.results.addItem(
+                f"Duplicate set {number} · {len(paths)} files · SHA-256 {file_hash[:12]}"
+            )
+            header = self.results.item(self.results.count() - 1)
+            header.setFlags(Qt.ItemFlag.NoItemFlags)
+            for path in paths:
+                from PySide6.QtWidgets import QListWidgetItem
+                item = QListWidgetItem("    " + path)
+                item.setData(Qt.ItemDataRole.UserRole, path)
+                self.results.addItem(item)
+        self.index_status.setText(
+            f"Duplicate scan complete · {len(groups)} duplicate group(s) found."
+        )
 
     def stop_indexing(self):
         if self.worker and self.worker.isRunning():
@@ -195,6 +231,7 @@ class MainWindow(QWidget):
 
     def on_worker_finished(self):
         self.index_button.setEnabled(True)
+        self.duplicate_button.setEnabled(True)
         self.stop_button.setEnabled(False)
         self.progress.hide()
         self.worker = None
