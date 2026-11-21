@@ -13,7 +13,7 @@ APP_COMMANDS = {
     "paint": ["mspaint.exe"],
     "task manager": ["taskmgr.exe"],
     "explorer": ["explorer.exe"],
-    "settings": ["cmd.exe", "/c", "start", "ms-settings:"],
+    "settings": ["explorer.exe", "ms-settings:"],
 }
 FOLDER_NAMES = {
     "desktop": "Desktop",
@@ -35,8 +35,8 @@ def open_allowed_target(target):
         return f"Opening {key.title()}."
     if key in FOLDER_NAMES:
         path = Path.home() / FOLDER_NAMES[key]
-        if not path.exists():
-            path.mkdir(parents=True, exist_ok=True)
+        if not path.is_dir():
+            raise FileNotFoundError(f"The {key} folder does not exist: {path}")
         os.startfile(str(path))
         return f"Opening your {key} folder."
     raise ValueError(
