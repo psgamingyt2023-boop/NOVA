@@ -23,12 +23,13 @@ Implemented:
 
 Not yet implemented:
 - Actual “Hey NOVA” wake-word detection and speech recognition/TTS.
-- Live Claude/Gemini requests and intelligent model routing.
+- Voice activation and speech recognition/TTS.
+- Windows PC automation and screen understanding.
 - PC automation and screen understanding.
 - Natural-language file actions and duplicate management.
-- Installer build pipeline; code signing and target-device performance validation are still pending.
+- Code signing and target-device performance validation are still pending.
 
-No paid AI API calls are made by the current foundation.
+AI chat is implemented with Claude/Gemini routing. Requests are disabled by default and require both a session opt-in and a confirmation for each message; provider charges may apply.
 
 See [docs/ROADMAP.md](docs/ROADMAP.md) for implementation status and release acceptance checks.
 
@@ -59,6 +60,18 @@ pip install -r requirements-content.txt
 
 Open the **File intelligence** tab, choose a folder, and select **Index folder**. Indexing runs in the background and can be stopped between files. Search the resulting local SQLite index in the same tab, or run **Find duplicates** to compare same-size candidates by SHA-256; double-click a file result to open it. The indexer reads source files only; it does not move, rename, or delete them. PDF/DOCX/PPTX/XLSX parsing requires the optional dependencies above. Keep the SQLite database outside the folder being indexed.
 
+## Optional AI chat setup
+
+AI chat is disabled until you configure a provider key. Do not share your API keys with anyone or commit them to Git.
+
+For an installed Windows copy, create this file:
+
+`%APPDATA%\\NOVA\\.env`
+
+For running from source, you can instead create a `.env` file beside `main.py`. Use the variable names in `.env.example`. Add only the provider key you intend to use. NOVA reads the keys locally; it does not send a request until you enable AI in the Assistant tab and confirm that individual message. API providers may charge for use, so check pricing and get permission from the account holder before adding a paid key.
+
+The default router sends coding/deep-reasoning prompts to Claude and everyday prompts to Gemini. If only one provider key is configured, NOVA uses that available provider.
+
 ## Build executable (Windows)
 
 ```powershell
@@ -75,5 +88,5 @@ GitHub Actions runs tests, builds the Windows app, and creates a per-user instal
 - The scanner and indexer do not modify source files.
 - Document parsing is local; the Windows build bundles PDF/DOCX/PPTX/XLSX parsers. No document content is sent to a network service by these modules.
 - Do not commit `.env` or provider credentials.
-- Provider API use must be explicitly configured and may incur charges.
+- Provider API use requires a local key, session opt-in, and per-message confirmation; providers may charge.
 - Destructive file actions and system changes will require explicit confirmation before implementation.
