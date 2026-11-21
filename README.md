@@ -16,7 +16,9 @@ Implemented in the repository:
 - Safe allowlisted launch of selected Windows apps and known folders; no arbitrary model-generated shell execution.
 - Explicit desktop automation foundation: open HTTP(S) websites, inspect/focus visible windows, capture a user-requested local screenshot, type reviewed text, send an approved shortcut, and click a confirmed screen coordinate. Uses PyAutoGUI and Windows UI Automation; keyboard/mouse actions require confirmation.
 - On-demand, read-only system and battery diagnostics (where Windows exposes the information).
-- Optional local speech output with best-effort selection of an installed female Windows voice.
+- Optional local speech output using an installed female Windows SAPI voice when available; female selection now reports an error rather than silently falling back to a different voice.
+- Persisted female voice preference and spoken-reply setting (spoken replies default on).
+- Voice command “NOVA stop” / “stop NOVA” is recognised outside the normal wake-command window; a Stop button also suppresses the result of an in-flight AI request.
 - Optional offline “Hey NOVA” wake phrase using Vosk and microphone input; microphone listening is off by default and audio is not uploaded by this feature.
 - Windows CI workflow for tests, PyInstaller packaging and Inno Setup installer generation.
 
@@ -97,7 +99,7 @@ GitHub Actions runs tests, builds the Windows app and creates a per-user install
 - The wake detector needs a separately downloaded Vosk model; recognition quality and wake-word false-positive rate need testing on the target microphone.
 - Female speech depends on an installed Windows female voice. Hinglish voice recognition varies by model and language pack.
 - The current local voice layer is a foundation, not a complete conversational voice loop: non-local voice requests are placed in the chat box for review before sending.
-- AI-directed multi-step desktop operation (AI interpreting screenshots and planning/reviewing actions), browser DOM automation, natural-language move/copy/delete workflows, configurable hotkeys and advanced PC control remain future work. The current Automation tab exposes user-confirmed primitives; it is not yet an autonomous computer-use agent.
+- A true autonomous multi-step computer-use/coding agent is not implemented yet. The current Stop control can suppress a chat response, but cannot interrupt an in-flight provider HTTP request or cancel a long-running computer-use plan. AI-directed screenshot interpretation, planning and execution, idle-input pause/resume, browser DOM automation, iterative code generation/testing/building, safe package installation, natural-language move/copy/delete workflows and advanced PC control remain future work. The current Automation tab exposes user-confirmed primitives; it is not yet an autonomous computer-use agent.
 - Real idle CPU/RAM, startup latency, battery impact, large-folder performance and installer/uninstaller behaviour must be measured on the actual Dynabook.
 - Code signing is not configured.
 
