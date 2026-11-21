@@ -84,6 +84,7 @@ def main() -> int:
     open_action.triggered.connect(window.show_and_raise)
     orb_action.triggered.connect(orb.show_animated)
     orb.activated.connect(window.show_and_raise)
+    window.voice_wake.connect(orb.show_animated)
 
     def update_startup(enabled):
         try:
