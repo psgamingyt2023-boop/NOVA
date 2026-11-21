@@ -16,6 +16,7 @@ Implemented:
 - Generated tray icon (no external image dependency).
 - Incremental, read-only file metadata scanner.
 - Optional local SQLite file index with incremental updates and full-text search.
+- Interactive background indexing and local search tab in the desktop app.
 - Optional local extraction for TXT, Markdown, CSV, LOG, PDF, DOCX, PPTX and XLSX.
 - Read-only duplicate detection that filters by size before streaming SHA-256 hashes.
 
@@ -53,7 +54,7 @@ Install the optional parsers only if you want local document-content extraction:
 pip install -r requirements-content.txt
 ```
 
-Use `app.file_intelligence.indexer.index_folder(root, database_path)` to build or update a local SQLite index, then `search_index(database_path, "your search")` to find matching files. The indexer reads source files only; it does not move, rename, or delete them. Keep the SQLite database outside the folder being indexed.
+Open the **File intelligence** tab, choose a folder, and select **Index folder**. Indexing runs in the background and can be stopped between files. Search the resulting local SQLite index in the same tab; double-click a result to open it. The indexer reads source files only; it does not move, rename, or delete them. PDF/DOCX/PPTX/XLSX parsing requires the optional dependencies above. Keep the SQLite database outside the folder being indexed.
 
 ## Build executable (Windows)
 
