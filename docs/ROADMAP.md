@@ -41,9 +41,13 @@ This roadmap distinguishes implemented foundations from features that still requ
 - [x] Allowlisted launch of selected apps and known folders.
 - [x] On-demand read-only system and battery diagnostics.
 - [x] Explicit no-arbitrary-shell boundary.
+- [x] Confirmed desktop input primitives: typed text, approved keyboard shortcuts, screen-coordinate clicks with bounds checks and PyAutoGUI fail-safe.
+- [x] HTTP(S)-only browser launch and visible-window listing/focus through Windows UI Automation.
+- [x] Explicit local screen capture preview; no automatic upload.
 - [ ] Configurable keyboard shortcut.
-- [ ] Browser assistance with confirmation before form submission, downloads or purchases.
-- [ ] Screen understanding only when explicitly requested, with clear capture indicator.
+- [ ] AI-directed multi-step computer use: inspect a user-approved screenshot, create a bounded action plan, show the plan, and execute confirmed steps.
+- [ ] Browser DOM automation with confirmation before form submission, downloads or purchases.
+- [ ] AI screen understanding only when explicitly requested, with clear capture indicator.
 - [ ] Natural-language file search and preview across indexed content.
 - [ ] Copy/move workflows with preview and confirmation.
 - [ ] Duplicate cleanup with candidate review and confirmation; never auto-delete.
