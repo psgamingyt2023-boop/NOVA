@@ -31,6 +31,7 @@ jobs:
             requirements.txt
             requirements-build.txt
             requirements-content.txt
+            requirements-voice.txt
 
       - name: Install runtime and build dependencies
         run: |
