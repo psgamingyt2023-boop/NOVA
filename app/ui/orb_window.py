@@ -1,6 +1,6 @@
 import math
 
-from PySide6.QtCore import QEasingCurve, QPoint, QPropertyAnimation, Qt, QTimer
+from PySide6.QtCore import QEasingCurve, QPoint, QPropertyAnimation, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QPainter, QPen, QRadialGradient
 from PySide6.QtWidgets import QWidget
 
@@ -50,6 +50,8 @@ class OrbCanvas(QWidget):
 
 
 class OrbWindow(QWidget):
+    activated = Signal()
+
     def __init__(self):
         super().__init__()
         self.setWindowFlags(
@@ -82,6 +84,12 @@ class OrbWindow(QWidget):
         self.animation.setEndValue(target)
         self.animation.setEasingCurve(QEasingCurve.Type.OutCubic)
         self.animation.start()
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.hide()
+            self.activated.emit()
+        super().mousePressEvent(event)
 
     def hideEvent(self, event):
         self.canvas.stop_animation()
