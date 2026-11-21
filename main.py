@@ -1,36 +1,84 @@
+import argparse
 import sys
+
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QAction, QColor, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
-from PySide6.QtGui import QAction, QIcon
+
 from app.ui.main_window import MainWindow
 from app.ui.orb_window import OrbWindow
 
-def main():
-    app = QApplication(sys.argv)
+
+def make_tray_icon() -> QIcon:
+    """Create a crisp NOVA icon without shipping a separate image asset."""
+    pixmap = QPixmap(64, 64)
+    pixmap.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    painter.setPen(QPen(QColor("#62B8FF"), 4))
+    painter.setBrush(QColor("#0A1730"))
+    painter.drawEllipse(5, 5, 54, 54)
+    painter.setPen(QPen(QColor("#D7F1FF"), 2))
+    painter.drawEllipse(18, 18, 28, 28)
+    painter.setPen(Qt.PenStyle.NoPen)
+    painter.setBrush(QColor("#62B8FF"))
+    painter.drawEllipse(28, 28, 8, 8)
+    painter.end()
+    return QIcon(pixmap)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="NOVA desktop assistant")
+    parser.add_argument("--show", action="store_true",
+                        help="Open the main window immediately")
+    parser.add_argument("--orb", action="store_true",
+                        help="Show the floating orb immediately")
+    args = parser.parse_args()
+
+    app = QApplication(sys.argv[:1])
     app.setApplicationName("NOVA")
     app.setOrganizationName("NOVA")
     app.setQuitOnLastWindowClosed(False)
+
+    if not QSystemTrayIcon.isSystemTrayAvailable():
+        # A hidden app with no tray would be impossible to reach.
+        args.show = True
+
     window = MainWindow()
     orb = OrbWindow()
-    tray = QSystemTrayIcon(QIcon(), app)
+    tray = QSystemTrayIcon(make_tray_icon(), app)
     tray.setToolTip("NOVA — Ready")
+
     menu = QMenu()
-    open_action = QAction("Open NOVA")
-    orb_action = QAction("Show floating orb")
-    quit_action = QAction("Exit NOVA")
+    open_action = QAction("Open NOVA", menu)
+    orb_action = QAction("Show floating orb", menu)
+    hide_action = QAction("Hide NOVA", menu)
+    quit_action = QAction("Exit NOVA", menu)
+
     open_action.triggered.connect(window.show_and_raise)
     orb_action.triggered.connect(orb.show_animated)
+    hide_action.triggered.connect(lambda: (window.hide(), orb.hide()))
     quit_action.triggered.connect(app.quit)
+
     menu.addAction(open_action)
     menu.addAction(orb_action)
+    menu.addAction(hide_action)
     menu.addSeparator()
     menu.addAction(quit_action)
     tray.setContextMenu(menu)
-    tray.activated.connect(lambda reason: window.show_and_raise()
-        if reason == QSystemTrayIcon.ActivationReason.Trigger else None)
-    if QSystemTrayIcon.isSystemTrayAvailable():
-        tray.show()
-    window.show()
+    tray.activated.connect(
+        lambda reason: window.show_and_raise()
+        if reason == QSystemTrayIcon.ActivationReason.Trigger else None
+    )
+    tray.show()
+
+    if args.show:
+        window.show_and_raise()
+    elif args.orb:
+        orb.show_animated()
+
     return app.exec()
+
 
 if __name__ == "__main__":
     raise SystemExit(main())
