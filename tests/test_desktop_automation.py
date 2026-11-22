@@ -51,3 +51,18 @@ def test_click_rejects_coordinates_outside_screen(monkeypatch):
     monkeypatch.setattr(automation, "_pyautogui", lambda: FakeAutomation())
     with pytest.raises(ValueError):
         automation.click_screen(1200, 800)
+
+
+
+def test_parse_automation_commands_is_explicit_and_bounded():
+    assert automation.parse_automation_command("open website example.com") == (
+        "open_website", {"address": "example.com"}
+    )
+    assert automation.parse_automation_command("show open windows") == (
+        "list_windows", {}
+    )
+    assert automation.parse_automation_command('focus window "NOVA"') == (
+        "focus_window", {"title": "NOVA"}
+    )
+    assert automation.parse_automation_command("delete all files") is None
+    assert automation.parse_automation_command("run powershell whoami") is None
