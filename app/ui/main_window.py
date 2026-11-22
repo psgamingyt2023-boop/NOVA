@@ -357,6 +357,9 @@ class MainWindow(QWidget):
 
     def stop_current_work(self):
         stopped = False
+        if self.agent_planning_worker and self.agent_planning_worker.isRunning():
+            self.agent_planning_worker.cancel()
+            stopped = True
         if self.ai_worker and self.ai_worker.isRunning():
             self.ai_worker.cancel()
             stopped = True
@@ -398,6 +401,7 @@ class MainWindow(QWidget):
         ) != QMessageBox.StandardButton.Yes:
             return
         self.task_plan_button.setEnabled(False)
+        self.stop_ai_button.setEnabled(True)
         self.status.setText("NOVA is preparing a safe task plan...")
         self.agent_planning_worker = AgentPlanningWorker(task, self)
         self.agent_planning_worker.planned.connect(self.on_agent_plan_ready)
@@ -409,7 +413,8 @@ class MainWindow(QWidget):
         lines = [f"Summary: {plan.summary}", "", f"Provider: {provider.title()}", "", "Proposed steps:"]
         for index, step in enumerate(plan.steps, start=1):
             approval = " · requires your approval" if step.requires_approval else ""
-            lines.append(f"{index}. {step.description}{approval}")
+            parameters = json.dumps(dict(step.arguments), ensure_ascii=False)
+            lines.append(f"{index}. {step.description} [{step.action}: {parameters}]{approval}")
         lines.extend(["", "Only the actions shown above can run. Continue?"])
         answer = QMessageBox.question(
             self, "Review NOVA task plan", "\n".join(lines),
@@ -434,6 +439,8 @@ class MainWindow(QWidget):
     def on_agent_planning_finished(self):
         self.agent_planning_worker = None
         self.task_plan_button.setEnabled(True)
+        if not (self.agent_execution_worker and self.agent_execution_worker.isRunning()):
+            self.stop_ai_button.setEnabled(False)
 
     def on_agent_step_progress(self, index, total, description):
         self.status.setText(f"Task step {index}/{total}: {description}")
@@ -448,6 +455,7 @@ class MainWindow(QWidget):
     def on_agent_execution_finished(self):
         self.agent_execution_worker = None
         self.agent_supervisor = None
+        self.stop_ai_button.setEnabled(False)
         self.status.setText("Ready · local tools available")
 
     def _build_files_tab(self):
