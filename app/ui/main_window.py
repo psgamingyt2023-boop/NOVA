@@ -405,6 +405,7 @@ class MainWindow(QWidget):
         ) != QMessageBox.StandardButton.Yes:
             return
         self.task_plan_button.setEnabled(False)
+        self.agent_stop_button.setEnabled(True)
         self.stop_ai_button.setEnabled(True)
         self.status.setText("NOVA is preparing a safe task plan...")
         self.agent_planning_worker = AgentPlanningWorker(task, self)
@@ -445,6 +446,7 @@ class MainWindow(QWidget):
         self.task_plan_button.setEnabled(True)
         if not ((self.agent_execution_worker and self.agent_execution_worker.isRunning()) or (self.ai_worker and self.ai_worker.isRunning())):
             self.stop_ai_button.setEnabled(False)
+            self.agent_stop_button.setEnabled(False)
 
     def on_agent_step_progress(self, index, total, description):
         self.status.setText(f"Task step {index}/{total}: {description}")
@@ -453,6 +455,13 @@ class MainWindow(QWidget):
         details = result.message or result.status.replace("_", " ").title()
         if result.completed:
             details += f"\nCompleted steps: {len(result.completed)}"
+        for item in result.completed:
+            if item.get("action") == "list_windows":
+                windows = item.get("result") or []
+                details += "\nVisible windows:\n" + (
+                    "\n".join(f"• {title}" for title in windows[:30])
+                    if windows else "(none found)"
+                )
         self.status.setText("Task " + result.status.replace("_", " "))
         self._append_chat("NOVA", f"Sir, task status: {result.status}. {details}")
 
@@ -461,6 +470,7 @@ class MainWindow(QWidget):
         self.agent_supervisor = None
         if not (self.ai_worker and self.ai_worker.isRunning()):
             self.stop_ai_button.setEnabled(False)
+        self.agent_stop_button.setEnabled(False)
         self.status.setText("Ready · local tools available")
 
     def _build_files_tab(self):
@@ -707,8 +717,12 @@ class MainWindow(QWidget):
         self.task_plan_input.setPlaceholderText("Describe a simple PC task for NOVA to plan and review...")
         self.task_plan_button = QPushButton("Plan and review task")
         self.task_plan_button.clicked.connect(self.plan_pc_task)
+        self.agent_stop_button = QPushButton("Stop task")
+        self.agent_stop_button.setEnabled(False)
+        self.agent_stop_button.clicked.connect(self.stop_current_work)
         task_row.addWidget(self.task_plan_input, 1)
         task_row.addWidget(self.task_plan_button)
+        task_row.addWidget(self.agent_stop_button)
         layout.addLayout(task_row)
         task_note = QLabel("AI-generated plans are limited to allowlisted app launches and visible-window actions. NOVA shows the complete plan and asks before execution.")
         task_note.setObjectName("muted")
