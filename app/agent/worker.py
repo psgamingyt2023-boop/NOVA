@@ -4,9 +4,8 @@ from threading import Event
 
 from app.agent.actions import build_action_registry
 from app.agent.executor import AgentExecutor
-from app.agent.planner import plan_with_ai
 from app.agent.task_supervisor import TaskSupervisor
-from app.intelligence.providers import ask_ai
+from app.intelligence.core import NOVAEngine
 
 
 class AgentPlanningWorker(QThread):
@@ -25,9 +24,7 @@ class AgentPlanningWorker(QThread):
         try:
             if self._cancelled.is_set():
                 return
-            provider, plan = plan_with_ai(
-                self.task, lambda prompt: ask_ai(prompt, history=[])
-            )
+            provider, plan = NOVAEngine().plan_task(self.task)
             if self._cancelled.is_set():
                 return
             if not self._cancelled.is_set():
