@@ -181,7 +181,7 @@ def ask_gemini(prompt, history=None):
 def ask_ai(prompt, history=None):
     """Prefer the no-key local model; cloud providers are optional fallbacks."""
     local = ollama_status()
-    if local["available"]:
+    if local["available"] and local["model_available"]:
         return "ollama", ask_ollama(prompt, history)
     status = provider_status()
     preferred = choose_provider(prompt)
