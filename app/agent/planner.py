@@ -56,8 +56,8 @@ def parse_plan(response: str) -> AgentPlan:
         raise PlanValidationError("A plan must contain only 'summary' and 'steps'.")
     summary = payload["summary"]
     raw_steps = payload["steps"]
-    if not isinstance(summary, str) or not summary.strip() or len(summary) > 500:
-        raise PlanValidationError("The plan needs a short summary.")
+    if not isinstance(summary, str) or not summary.strip() or len(summary) > 500 or any(ord(char) < 32 for char in summary):
+        raise PlanValidationError("The plan needs a short, single-line summary.")
     if not isinstance(raw_steps, list) or not raw_steps:
         raise PlanValidationError("The plan must contain at least one step.")
     if len(raw_steps) > MAX_PLANNED_STEPS:
@@ -75,8 +75,9 @@ def parse_plan(response: str) -> AgentPlan:
         policy = ACTION_POLICIES[action]
         if not isinstance(arguments, dict) or set(arguments) != policy["required"]:
             raise PlanValidationError(f"Step {index} has invalid arguments for {action}.")
-        if not isinstance(description, str) or not description.strip() or len(description) > MAX_DESCRIPTION_CHARS:
-            raise PlanValidationError(f"Step {index} needs a short description.")
+        if not isinstance(description, str) or not description.strip() or len(description) > MAX_DESCRIPTION_CHARS or any(ord(char) < 32 for char in description):
+            raise PlanValidationError(f"Step {index} needs a short, single-line description.")
+        description = " ".join(description.split())
 
         if action == "open_app":
             target = arguments["target"]
@@ -126,4 +127,13 @@ def plan_with_ai(task: str, request_ai: Callable[[str], tuple[str, str]]) -> tup
     """Request a plan through an injected, already-authorized AI call."""
     prompt = build_planner_prompt(task)
     provider, response = request_ai(prompt)
-    return provider, parse_plan(response)
+    plan = parse_plan(response)
+    # A focus target must be explicitly named by the user; the model cannot
+    # invent a title or guess which window the user meant.
+    task_folded = task.casefold()
+    for step in plan.steps:
+        if step.action == "focus_window" and step.arguments["title"].casefold() not in task_folded:
+            raise PlanValidationError(
+                "To focus a window, include its exact visible title in your task."
+            )
+    return provider, plan
