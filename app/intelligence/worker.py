@@ -1,7 +1,7 @@
 from PySide6.QtCore import QThread, Signal
 from threading import Event
 
-from .providers import ask_ai
+from .core import NOVAEngine
 
 
 class AIRequestWorker(QThread):
@@ -22,7 +22,7 @@ class AIRequestWorker(QThread):
         try:
             if self._cancelled.is_set():
                 return
-            provider, answer = ask_ai(self.prompt, self.history)
+            provider, answer = NOVAEngine().respond(self.prompt, self.history)
             if not self._cancelled.is_set():
                 self.completed.emit(provider, answer)
         except Exception as error:
