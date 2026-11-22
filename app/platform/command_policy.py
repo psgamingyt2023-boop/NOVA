@@ -28,14 +28,14 @@ _COMMAND_ARGV = {
 READ_ONLY_COMMANDS = tuple(_COMMAND_ARGV)
 
 _DANGEROUS = re.compile(
-    r"\\b(format|diskpart|bcdedit|bootrec|reg\\s+(?:delete|add)|"
+    r"\b(format|diskpart|bcdedit|bootrec|reg\s+(?:delete|add)|"
     r"shutdown|restart-computer|stop-computer|"
     r"remove-item|del|erase|rmdir|rd|"
     r"disable-(?:computerrestore|windowsoptionalfeature|netadapter|service)|"
     r"set-executionpolicy|"
     r"clear-disk|initialize-disk|remove-partition|"
-    r"cipher\\s+/w|"
-    r"takeown|icacls)\\b",
+    r"cipher\s+/w|"
+    r"takeown|icacls)\b",
     re.IGNORECASE,
 )
 
