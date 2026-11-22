@@ -14,6 +14,7 @@ from app.file_intelligence.indexer import search_index, list_files_by_extension
 from app.file_intelligence.worker import FileIndexWorker
 from app.file_intelligence.duplicate_worker import DuplicateWorker
 from app.intelligence.providers import provider_status
+from app.intelligence.core import NOVAEngine
 from app.core.memory_store import MemoryStore, suggest_memory, infer_category
 from app.intelligence.worker import AIRequestWorker
 from app.platform.windows_actions import open_allowed_target, parse_local_command
@@ -109,8 +110,7 @@ class MainWindow(QWidget):
         note.setObjectName("muted")
         note.setAlignment(Qt.AlignmentFlag.AlignCenter)
         detail = QLabel(
-            "Private local file search · safe Windows shortcuts · optional offline voice · "
-            "Claude/Gemini chat"
+            "NOVA Core · private local file search · safe Windows tools · optional offline voice"
         )
         detail.setObjectName("muted")
         detail.setWordWrap(True)
@@ -130,8 +130,8 @@ class MainWindow(QWidget):
         heading = QLabel("Talk to NOVA")
         heading.setFont(QFont("Segoe UI", 19, QFont.Weight.DemiBold))
         note = QLabel(
-            "Claude is preferred for coding and deeper reasoning; Gemini for everyday requests. "
-            "AI is disabled until you opt in."
+            "NOVA handles intent, local actions, planning and permissions. Optional reasoning engines "
+            "are used behind the scenes only when a request needs them."
         )
         note.setObjectName("muted")
         note.setWordWrap(True)
@@ -153,8 +153,8 @@ class MainWindow(QWidget):
             ) if ok
         ]
         self.provider_label = QLabel(
-            "Configured: " + ", ".join(configured) if configured
-            else "No provider keys detected. Configure a local .env file."
+            "NOVA Core ready · optional reasoning engines connected" if configured
+            else "NOVA Core ready · local capabilities available; optional reasoning engines not configured"
         )
         self.provider_label.setObjectName("muted")
         layout.addWidget(self.provider_label)
@@ -311,8 +311,9 @@ class MainWindow(QWidget):
             return
         answer = QMessageBox.question(
             self, "Confirm AI request",
-            "Send this message, recent chat context and any relevant saved memories to the configured AI provider? "
-            "API charges may apply. Local files and microphone audio are not attached.",
+            "Allow NOVA to use its configured optional reasoning engines for this request? "
+            "API charges may apply. Recent chat context and relevant saved memories may be sent; "
+            "local files and microphone audio are not attached.",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
             QMessageBox.StandardButton.Cancel,
         )
@@ -336,11 +337,11 @@ class MainWindow(QWidget):
 
     def on_ai_completed(self, provider, answer):
         answer = answer or "(No text response)"
-        self._append_chat("NOVA · " + provider.title(), answer)
+        self._append_chat("NOVA", answer)
         self.chat_history.append({"role": "assistant", "content": answer})
         self.chat_history = self.chat_history[-12:]
         self._save_chat()
-        self.status.setText("Ready · last response from " + provider.title())
+        self.status.setText("Ready · NOVA Core response")
         if self.speak_replies.isChecked():
             self.speak(answer)
 
@@ -415,7 +416,7 @@ class MainWindow(QWidget):
         self.agent_planning_worker.start()
 
     def on_agent_plan_ready(self, provider, plan):
-        lines = [f"Summary: {plan.summary}", "", f"Provider: {provider.title()}", "", "Proposed steps:"]
+        lines = [f"Summary: {plan.summary}", "", "NOVA-reviewed proposed steps:"]
         for index, step in enumerate(plan.steps, start=1):
             approval = " · requires your approval" if step.requires_approval else ""
             parameters = json.dumps(dict(step.arguments), ensure_ascii=False)
