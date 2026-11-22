@@ -223,6 +223,20 @@ class MainWindow(QWidget):
                 self.status.setText("All local memories cleared.")
             self.chat_input.clear()
             return
+        candidate = suggest_memory(prompt) if self.memory_suggestions.isChecked() else None
+        if candidate:
+            remember_answer = QMessageBox.question(
+                self, "Remember this?",
+                f"Sir, should NOVA save this detail locally for future conversations?\n\n{candidate}",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if remember_answer == QMessageBox.StandardButton.Yes:
+                try:
+                    self.memory_store.add(candidate, infer_category(prompt))
+                    self.refresh_memories()
+                except ValueError as error:
+                    QMessageBox.warning(self, "Memory not saved", str(error))
         local_target = parse_local_command(prompt)
         if local_target:
             try:
@@ -248,20 +262,6 @@ class MainWindow(QWidget):
                 "NOVA has not sent anything."
             )
             return
-        candidate = suggest_memory(prompt) if self.memory_suggestions.isChecked() else None
-        if candidate:
-            remember_answer = QMessageBox.question(
-                self, "Remember this?",
-                f"Sir, should NOVA save this detail locally for future conversations?\n\n{candidate}",
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                QMessageBox.StandardButton.No,
-            )
-            if remember_answer == QMessageBox.StandardButton.Yes:
-                try:
-                    self.memory_store.add(candidate, infer_category(prompt))
-                    self.refresh_memories()
-                except ValueError as error:
-                    QMessageBox.warning(self, "Memory not saved", str(error))
         answer = QMessageBox.question(
             self, "Confirm AI request",
             "Send this message, recent chat context and any relevant saved memories to the configured AI provider? "
