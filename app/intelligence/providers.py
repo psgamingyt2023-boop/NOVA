@@ -61,7 +61,7 @@ def choose_provider(prompt):
     """Choose an optional cloud specialist by task type."""
     deep = re.search(
         r"\b(code|coding|debug|program|architecture|algorithm|reason|analyse|analyze|"
-        r"compare deeply|complex|math proof|refactor|design system)\\b",
+        r"compare deeply|complex|math proof|refactor|design system)\b",
         prompt,
         flags=re.IGNORECASE,
     )
