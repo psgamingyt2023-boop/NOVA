@@ -472,6 +472,8 @@ class MainWindow(QWidget):
                     "\n".join(f"• {title}" for title in windows[:30])
                     if windows else "(none found)"
                 )
+            elif item.get("action") == "run_diagnostic":
+                details += "\nDiagnostic output:\n" + str(item.get("result") or "(no output)")[:12000]
         self.status.setText("Task " + result.status.replace("_", " "))
         self._append_chat("NOVA", f"Sir, task status: {result.status}. {details}")
 
