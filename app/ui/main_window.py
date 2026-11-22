@@ -900,6 +900,11 @@ class MainWindow(QWidget):
                 self.speak("Certainly, Sir. Stop requested.")
             return
         self.tabs.setCurrentWidget(self.tabs.widget(1))
+        if parse_automation_command(text):
+            self.chat_input.setText(text)
+            self.show_and_raise()
+            self.send_chat()
+            return
         target = parse_local_command(text)
         if target:
             self._append_chat("Sir · Voice", text)
