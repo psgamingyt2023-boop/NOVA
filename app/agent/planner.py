@@ -125,6 +125,7 @@ def build_planner_prompt(task: str) -> str:
 
 def plan_with_ai(task: str, request_ai: Callable[[str], tuple[str, str]]) -> tuple[str, AgentPlan]:
     """Request a plan through an injected, already-authorized AI call."""
+    task = str(task).strip()
     prompt = build_planner_prompt(task)
     provider, response = request_ai(prompt)
     plan = parse_plan(response)
