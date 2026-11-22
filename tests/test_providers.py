@@ -48,3 +48,25 @@ def test_claude_request_uses_system_personality(monkeypatch):
     monkeypatch.setattr(providers, "_post_json", fake_post)
     assert providers.ask_claude("Hello") == "Ready, Sir."
     assert "Address the user as Sir" in captured["system"]
+
+
+def test_ollama_is_preferred_without_api_keys(monkeypatch):
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.setattr(
+        providers, "ollama_status",
+        lambda: {"available": True, "model_available": True, "model": "qwen2.5:3b"},
+    )
+    monkeypatch.setattr(providers, "ask_ollama", lambda prompt, history=None: "Local answer, Sir.")
+    assert providers.ask_ai("Explain this") == ("ollama", "Local answer, Sir.")
+
+
+def test_ollama_status_is_reported(monkeypatch):
+    monkeypatch.setattr(
+        providers, "ollama_status",
+        lambda: {"available": True, "model_available": True, "model": "qwen2.5:3b"},
+    )
+    status = providers.provider_status()
+    assert status["ollama_available"] is True
+    assert status["ollama_model_available"] is True
+    assert status["ollama_model"] == "qwen2.5:3b"
