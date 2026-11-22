@@ -110,3 +110,16 @@ def test_planner_prompt_json_encodes_delimiter_like_user_input():
     prompt = build_planner_prompt(task)
     assert json.dumps(task, ensure_ascii=False) in prompt
     assert "<USER_TASK>" not in prompt
+
+
+def test_parser_accepts_only_an_exact_read_only_diagnostic():
+    response = _response("run_diagnostic", {"command": "ipconfig /all"})
+    plan = parse_plan(response)
+    assert plan.steps[0].arguments == {"command": "ipconfig /all"}
+    assert plan.steps[0].requires_approval is False
+
+
+def test_parser_rejects_destructive_or_chained_diagnostics():
+    for command in ("format C:", "whoami & shutdown /s", "powershell Remove-Item C:\\\\"):
+        with pytest.raises(PlanValidationError):
+            parse_plan(_response("run_diagnostic", {"command": command}))
