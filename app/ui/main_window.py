@@ -1093,7 +1093,6 @@ class MainWindow(QWidget):
         self.tabs.setCurrentWidget(self.tabs.widget(1))
         if parse_automation_command(text):
             self.chat_input.setText(text)
-            self.show_and_raise()
             self.send_chat()
             return
         target = parse_local_command(text)
@@ -1103,7 +1102,6 @@ class MainWindow(QWidget):
             self._append_chat("NOVA", f"Certainly, Sir. Opening {target.title()}.")
             return
         self.chat_input.setText(text)
-        self.show_and_raise()
         self.send_chat()
 
     def on_voice_failed(self, message):
