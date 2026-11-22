@@ -32,14 +32,24 @@ def test_empty_and_oversized_commands_are_rejected():
     assert not evaluate_command("x" * 501).allowed
 
 
-def test_only_fixed_argument_vectors_are_created():
-    assert command_argv("ipconfig /all") == ["ipconfig.exe", "/all"]
+def test_only_fixed_argument_vectors_are_created(monkeypatch, tmp_path):
+    system32 = tmp_path / "System32"
+    system32.mkdir()
+    (system32 / "ipconfig.exe").write_text("test executable")
+    monkeypatch.setenv("SystemRoot", str(tmp_path))
+    argv = command_argv("ipconfig /all")
+    assert argv[0].endswith("ipconfig.exe")
+    assert argv[1:] == ["/all"]
     assert command_argv("ipconfig /all & format C:") is None
 
 
-def test_runner_uses_shell_false_and_fixed_arguments(monkeypatch):
+def test_runner_uses_shell_false_and_fixed_arguments(monkeypatch, tmp_path):
     import app.platform.command_policy as policy
     monkeypatch.setattr(policy.sys, "platform", "win32")
+    system32 = tmp_path / "System32"
+    system32.mkdir()
+    (system32 / "hostname.exe").write_text("test executable")
+    monkeypatch.setenv("SystemRoot", str(tmp_path))
     captured = {}
     def runner(argv, **kwargs):
         captured["argv"] = argv
@@ -47,7 +57,7 @@ def test_runner_uses_shell_false_and_fixed_arguments(monkeypatch):
         return SimpleNamespace(stdout="Windows diagnostic output", stderr="", returncode=0)
     output = run_read_only_diagnostic("hostname", runner=runner)
     assert output == "Windows diagnostic output"
-    assert captured["argv"] == ["hostname.exe"]
+    assert captured["argv"][0].endswith("hostname.exe")
     assert captured["shell"] is False
     assert captured["timeout"] == 20
 
