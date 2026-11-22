@@ -14,7 +14,7 @@ from app.file_intelligence.indexer import search_index, list_files_by_extension
 from app.file_intelligence.worker import FileIndexWorker
 from app.file_intelligence.duplicate_worker import DuplicateWorker
 from app.intelligence.providers import provider_status
-from app.core.memory_store import MemoryStore, suggest_memory
+from app.core.memory_store import MemoryStore, suggest_memory, infer_category
 from app.intelligence.worker import AIRequestWorker
 from app.platform.windows_actions import open_allowed_target, parse_local_command
 from app.platform.diagnostics import get_system_report
@@ -252,13 +252,13 @@ class MainWindow(QWidget):
         if candidate:
             remember_answer = QMessageBox.question(
                 self, "Remember this?",
-                f"Sir, should NOVA save this detail locally for future conversations?\\n\\n{candidate}",
+                f"Sir, should NOVA save this detail locally for future conversations?\n\n{candidate}",
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                 QMessageBox.StandardButton.No,
             )
             if remember_answer == QMessageBox.StandardButton.Yes:
                 try:
-                    self.memory_store.add(candidate, "personal note")
+                    self.memory_store.add(candidate, infer_category(prompt))
                     self.refresh_memories()
                 except ValueError as error:
                     QMessageBox.warning(self, "Memory not saved", str(error))
@@ -280,7 +280,7 @@ class MainWindow(QWidget):
         self.chat_input.setEnabled(False)
         self.status.setText("NOVA is thinking...")
         memory_context = self.memory_store.format_context(prompt)
-        request_prompt = prompt + ("\\n\\n" + memory_context if memory_context else "")
+        request_prompt = prompt + ("\n\n" + memory_context if memory_context else "")
         self.ai_worker = AIRequestWorker(request_prompt, self.chat_history[:-1], self)
         self.ai_worker.completed.connect(self.on_ai_completed)
         self.ai_worker.failed.connect(self.on_ai_failed)
