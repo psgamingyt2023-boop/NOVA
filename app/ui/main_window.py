@@ -141,7 +141,7 @@ class MainWindow(QWidget):
         self.chat_view.setOpenExternalLinks(False)
         layout.addWidget(self.chat_view, 1)
         self.ai_opt_in = QCheckBox(
-            "Enable AI requests for this session (provider usage may incur charges)"
+            "Enable optional cloud AI fallback for this session (API usage may incur charges)"
         )
         self.ai_opt_in.setChecked(False)
         layout.addWidget(self.ai_opt_in)
@@ -152,9 +152,10 @@ class MainWindow(QWidget):
                 ("Gemini", provider["gemini_configured"]),
             ) if ok
         ]
+        local_ready = provider["ollama_model_available"]
         self.provider_label = QLabel(
-            "NOVA Core ready · optional reasoning engines connected" if configured
-            else "NOVA Core ready · local capabilities available; optional reasoning engines not configured"
+            "NOVA Core ready · local model connected (" + provider["ollama_model"] + ")" if local_ready
+            else "NOVA Core ready · install Ollama + its local model for no-key AI; cloud engines are optional"
         )
         self.provider_label.setObjectName("muted")
         layout.addWidget(self.provider_label)
@@ -304,30 +305,35 @@ class MainWindow(QWidget):
             except Exception as error:
                 QMessageBox.warning(self, "Desktop action failed", str(error))
             return
-        if not self.ai_opt_in.isChecked():
-            QMessageBox.information(
-                self, "AI requests are off",
-                "Sir, enable AI requests for this session first. No request has been sent."
-            )
-            return
         status = provider_status()
-        if not status["claude_configured"] and not status["gemini_configured"]:
-            QMessageBox.warning(
-                self, "No AI provider configured",
-                "Add ANTHROPIC_API_KEY or GEMINI_API_KEY to your local .env file. "
-                "NOVA has not sent anything."
+        local_ready = status["ollama_model_available"]
+        if not local_ready:
+            cloud_configured = status["claude_configured"] or status["gemini_configured"]
+            if not cloud_configured:
+                QMessageBox.information(
+                    self, "Free local AI setup needed",
+                    "Sir, NOVA does not need an API key. Install Ollama and download "
+                    + status["ollama_model"] + " once. Then NOVA can answer locally. "
+                    "No cloud request has been sent."
+                )
+                return
+            if not self.ai_opt_in.isChecked():
+                QMessageBox.information(
+                    self, "Local model not ready",
+                    "Sir, install Ollama for no-key local AI, or enable optional cloud AI "
+                    "fallback for this session. No request has been sent."
+                )
+                return
+            answer = QMessageBox.question(
+                self, "Confirm optional cloud request",
+                "Use a configured cloud reasoning service for this request? Its free-tier "
+                "limits or charges depend on the provider. Recent chat context and relevant "
+                "saved memories may be sent; local files and microphone audio are not attached.",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+                QMessageBox.StandardButton.Cancel,
             )
-            return
-        answer = QMessageBox.question(
-            self, "Confirm AI request",
-            "Allow NOVA to use its configured optional reasoning engines for this request? "
-            "API charges may apply. Recent chat context and relevant saved memories may be sent; "
-            "local files and microphone audio are not attached.",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
-            QMessageBox.StandardButton.Cancel,
-        )
-        if answer != QMessageBox.StandardButton.Yes:
-            return
+            if answer != QMessageBox.StandardButton.Yes:
+                return
         self.chat_input.clear()
         self._append_chat("Sir", prompt)
         self.chat_history.append({"role": "user", "content": prompt})
