@@ -21,6 +21,8 @@ from app.platform.diagnostics import get_system_report
 from app.platform.desktop_automation import (parse_automation_command, open_website, type_into_active_window, send_hotkey, click_screen, capture_screen, list_visible_windows, activate_window)
 from app.voice.listener import VoiceListener
 from app.voice.speaker import SpeechWorker
+from app.agent.worker import AgentPlanningWorker, AgentExecutionWorker
+from app.agent.task_supervisor import TaskSupervisor
 
 
 class MainWindow(QWidget):
@@ -39,6 +41,9 @@ class MainWindow(QWidget):
         self.ai_worker = None
         self.voice_worker = None
         self.speech_worker = None
+        self.agent_planning_worker = None
+        self.agent_execution_worker = None
+        self.agent_supervisor = None
         try:
             saved_history = json.loads(self.settings.value("chat/history", "[]"))
             self.chat_history = [item for item in saved_history if item.get("role") in ("user", "assistant") and isinstance(item.get("content"), str)][-12:]
@@ -351,14 +356,99 @@ class MainWindow(QWidget):
         self.ai_worker = None
 
     def stop_current_work(self):
+        stopped = False
         if self.ai_worker and self.ai_worker.isRunning():
             self.ai_worker.cancel()
+            stopped = True
+        if self.agent_execution_worker and self.agent_execution_worker.isRunning():
+            self.agent_execution_worker.stop()
+            stopped = True
+        if stopped:
             self.status.setText(
-                "Stop requested. The current network request may finish before its worker exits; "
-                "its response will be discarded."
+                "Stop requested. An in-flight network request may finish before its worker exits; "
+                "no further agent steps will start."
             )
         else:
-            self.status.setText("No active AI task to stop.")
+            self.status.setText("No interruptible task is currently running.")
+
+    def plan_pc_task(self):
+        task = self.task_plan_input.text().strip()
+        if not task:
+            return
+        if not self.ai_opt_in.isChecked():
+            QMessageBox.information(
+                self, "AI requests are off",
+                "Sir, enable AI requests for this session before asking NOVA to plan a PC task."
+            )
+            return
+        status = provider_status()
+        if not status["claude_configured"] and not status["gemini_configured"]:
+            QMessageBox.warning(
+                self, "No AI provider configured",
+                "Add an AI provider key to NOVA's local .env file. No request was sent."
+            )
+            return
+        if QMessageBox.question(
+            self, "Send task to AI planner",
+            "Send this task description to the configured AI provider to create a bounded action plan? "
+            "API charges may apply. No screenshots, local files or microphone audio are attached.\n\n"
+            + task,
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        ) != QMessageBox.StandardButton.Yes:
+            return
+        self.task_plan_button.setEnabled(False)
+        self.status.setText("NOVA is preparing a safe task plan...")
+        self.agent_planning_worker = AgentPlanningWorker(task, self)
+        self.agent_planning_worker.planned.connect(self.on_agent_plan_ready)
+        self.agent_planning_worker.failed.connect(self.on_agent_plan_failed)
+        self.agent_planning_worker.finished.connect(self.on_agent_planning_finished)
+        self.agent_planning_worker.start()
+
+    def on_agent_plan_ready(self, provider, plan):
+        lines = [f"Summary: {plan.summary}", "", f"Provider: {provider.title()}", "", "Proposed steps:"]
+        for index, step in enumerate(plan.steps, start=1):
+            approval = " · requires your approval" if step.requires_approval else ""
+            lines.append(f"{index}. {step.description}{approval}")
+        lines.extend(["", "Only the actions shown above can run. Continue?"])
+        answer = QMessageBox.question(
+            self, "Review NOVA task plan", "\n".join(lines),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            self.status.setText("Task plan cancelled; no desktop actions were run.")
+            return
+        self.agent_supervisor = TaskSupervisor(idle_seconds=2.0)
+        self.agent_execution_worker = AgentExecutionWorker(plan, self.agent_supervisor, self)
+        self.agent_execution_worker.progress.connect(self.on_agent_step_progress)
+        self.agent_execution_worker.completed.connect(self.on_agent_execution_completed)
+        self.agent_execution_worker.finished.connect(self.on_agent_execution_finished)
+        self.status.setText("Plan approved. NOVA will wait until the PC is idle before each step.")
+        self.agent_execution_worker.start()
+
+    def on_agent_plan_failed(self, message):
+        self.status.setText("NOVA could not create a valid task plan.")
+        QMessageBox.warning(self, "Task planning failed", message)
+
+    def on_agent_planning_finished(self):
+        self.agent_planning_worker = None
+        self.task_plan_button.setEnabled(True)
+
+    def on_agent_step_progress(self, index, total, description):
+        self.status.setText(f"Task step {index}/{total}: {description}")
+
+    def on_agent_execution_completed(self, result):
+        details = result.message or result.status.replace("_", " ").title()
+        if result.completed:
+            details += f"\nCompleted steps: {len(result.completed)}"
+        self.status.setText("Task " + result.status.replace("_", " "))
+        self._append_chat("NOVA", f"Sir, task status: {result.status}. {details}")
+
+    def on_agent_execution_finished(self):
+        self.agent_execution_worker = None
+        self.agent_supervisor = None
+        self.status.setText("Ready · local tools available")
 
     def _build_files_tab(self):
         page = QWidget()
@@ -599,6 +689,18 @@ class MainWindow(QWidget):
         note.setWordWrap(True)
         layout.addWidget(heading)
         layout.addWidget(note)
+        task_row = QHBoxLayout()
+        self.task_plan_input = QLineEdit()
+        self.task_plan_input.setPlaceholderText("Describe a simple PC task for NOVA to plan and review...")
+        self.task_plan_button = QPushButton("Plan and review task")
+        self.task_plan_button.clicked.connect(self.plan_pc_task)
+        task_row.addWidget(self.task_plan_input, 1)
+        task_row.addWidget(self.task_plan_button)
+        layout.addLayout(task_row)
+        task_note = QLabel("AI-generated plans are limited to allowlisted app launches and visible-window actions. NOVA shows the complete plan and asks before execution.")
+        task_note.setObjectName("muted")
+        task_note.setWordWrap(True)
+        layout.addWidget(task_note)
         browser_row = QHBoxLayout()
         self.website_input = QLineEdit()
         self.website_input.setPlaceholderText("Website address, e.g. https://www.wikipedia.org")
