@@ -4,6 +4,8 @@ Raw command text is never passed to a shell. Only exact diagnostic phrases map
 to fixed executable argument arrays; all other commands are rejected.
 """
 from dataclasses import dataclass
+import os
+from pathlib import Path
 import re
 import subprocess
 import sys
@@ -60,7 +62,14 @@ def command_argv(command: str) -> list[str] | None:
     """Translate an exact approved diagnostic into fixed argv."""
     if not evaluate_command(command).allowed:
         return None
-    return list(_COMMAND_ARGV[str(command).strip().casefold()])
+    system_root = os.environ.get("SystemRoot")
+    if not system_root:
+        return None
+    executable, *arguments = _COMMAND_ARGV[str(command).strip().casefold()]
+    system_executable = Path(system_root) / "System32" / executable
+    if not system_executable.is_file():
+        return None
+    return [str(system_executable), *arguments]
 
 
 def run_read_only_diagnostic(command: str, runner=subprocess.run) -> str:
