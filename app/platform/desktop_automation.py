@@ -77,6 +77,36 @@ def open_website(address):
     return f"Opening {parsed.hostname} in your default browser."
 
 
+def parse_automation_command(text):
+    """Parse a tiny set of explicit, low-risk desktop commands.
+
+    This is intentionally deterministic: it does not turn arbitrary chat into
+    mouse/keyboard actions or execute model-generated command strings.
+    """
+    value = str(text).strip()
+    match = re.fullmatch(
+        r"(?:please\\s+)?open\\s+(?:the\\s+)?(?:website|site|url)\\s+(.+?)[.!]?",
+        value,
+        flags=re.IGNORECASE,
+    )
+    if match:
+        address = match.group(1).strip().strip("\\\"'")
+        if address:
+            return ("open_website", {"address": address})
+    if re.fullmatch(
+        r"(?:please\\s+)?(?:show|list)(?:\\s+me)?\\s+(?:the\\s+)?(?:open\\s+)?windows[.!]?",
+        value,
+        flags=re.IGNORECASE,
+    ):
+        return ("list_windows", {})
+    match = re.fullmatch(r"(?:please\\s+)?focus\\s+window\\s+(.+)", value, flags=re.IGNORECASE)
+    if match:
+        title = match.group(1).strip().strip("\\\"'")
+        if title and len(title) <= 180:
+            return ("focus_window", {"title": title})
+    return None
+
+
 def type_into_active_window(text):
     """Type user-supplied text into the currently focused window."""
     value = str(text)
