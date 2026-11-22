@@ -4,7 +4,7 @@ from threading import Event
 
 from app.agent.actions import build_action_registry
 from app.agent.executor import AgentExecutor
-from app.agent.planner import build_planner_prompt, parse_plan
+from app.agent.planner import plan_with_ai
 from app.agent.task_supervisor import TaskSupervisor
 from app.intelligence.providers import ask_ai
 
@@ -23,13 +23,13 @@ class AgentPlanningWorker(QThread):
 
     def run(self):
         try:
-            prompt = build_planner_prompt(self.task)
             if self._cancelled.is_set():
                 return
-            provider, response = ask_ai(prompt, history=[])
+            provider, plan = plan_with_ai(
+                self.task, lambda prompt: ask_ai(prompt, history=[])
+            )
             if self._cancelled.is_set():
                 return
-            plan = parse_plan(response)
             if not self._cancelled.is_set():
                 self.planned.emit(provider, plan)
         except Exception as error:
