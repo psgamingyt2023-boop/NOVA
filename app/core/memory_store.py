@@ -45,6 +45,27 @@ def suggest_memory(text):
     return None
 
 
+
+def infer_category(text):
+    value = str(text).casefold()
+    if any(word in value for word in ("visit", "travel", "trip", "holiday", "vacation", "destination", "place to go")):
+        return "travel"
+    if any(word in value for word in ("goal", "career", "become", "profession", "developer", "engineer")):
+        return "goal"
+    if any(word in value for word in ("prefer", "like", "love", "favourite", "favorite")):
+        return "preference"
+    if "dream" in value:
+        return "dream"
+    return "personal note"
+
+
+MEMORY_TOPIC_GROUPS = (
+    {"travel", "trip", "holiday", "vacation", "destination", "visit", "places", "journey"},
+    {"career", "goal", "job", "profession", "work", "future", "developer", "engineer"},
+    {"hobby", "hobbies", "interest", "interests", "like", "love", "enjoy"},
+)
+
+
 class MemoryStore:
     def __init__(self, database_path):
         self.database_path = str(database_path)
@@ -107,11 +128,16 @@ class MemoryStore:
         query_words = {
             word.casefold() for word in re.findall(r"[\w'-]{3,}", str(query))
         }
+        expanded_query = set(query_words)
+        for group in MEMORY_TOPIC_GROUPS:
+            if query_words & group:
+                expanded_query.update(group)
         memories = self.list_all(limit=500)
         ranked = []
         for memory in memories:
             words = set(re.findall(r"[\w'-]{3,}", memory["content"].casefold()))
-            overlap = len(query_words & words)
+            words.add(memory["category"].casefold())
+            overlap = len(expanded_query & words)
             if overlap:
                 ranked.append((overlap, memory["id"], memory["content"]))
         ranked.sort(key=lambda item: (item[0], item[1]), reverse=True)
