@@ -49,11 +49,13 @@ This roadmap distinguishes implemented foundations from features that still requ
 - [x] HTTP(S)-only browser launch and visible-window listing/focus through Windows UI Automation.
 - [x] Explicit local screen capture preview; no automatic upload.
 - [ ] Configurable keyboard shortcut.
-- [ ] AI-directed multi-step computer use: inspect a user-approved screenshot, create a bounded action plan, show the plan, and execute confirmed steps.
+- [x] AI-directed bounded action plans with strict JSON validation, a fixed action registry, exact plan preview and user approval before execution (currently app/folder opening, visible-window listing and exact-title focus only).
+- [ ] AI-directed screenshot interpretation and broader multi-step computer use across arbitrary app interfaces.
 - [ ] Expand memory extraction, richer semantic recall, memory conflict resolution and import/export controls; current recall is local keyword/topic matching only.
-- [ ] Reliable global emergency stop for every active agent, browser, coding, install and file task; current stop suppresses chat results but does not interrupt an in-flight HTTP request.
-- [x] Add cooperative stop/pause and fail-closed Windows user-idle detection foundation (must be wired into the agent action loop and hardware-tested).
-- [ ] Pause automation when real user keyboard/mouse input is detected and resume only when the user explicitly allows it.
+- [x] Stop planned desktop tasks between actions; suppress cancelled planning results and expose a Stop task control plus voice stop command. In-flight provider HTTP requests and an action already running are not forcibly interrupted.
+- [ ] Reliable global emergency stop for every active agent, browser, coding, install and file task.
+- [x] Add cooperative stop and fail-closed Windows user-idle detection; the agent waits for at least 2 seconds of inactivity before each action (must be hardware-tested).
+- [ ] Add configurable user-activity pause/resume policy and verify that active user input reliably pauses automation on the Dynabook.
 - [ ] Long-running coding agent with workspace confinement, iterative code generation, tests, builds, progress checkpoints and recovery after interruption.
 - [ ] Package installation and app deployment with package/source review, explicit per-install confirmation and rollback guidance.
 - [ ] Shopping/order preparation only; require explicit adult/user approval for every purchase and final checkout.
