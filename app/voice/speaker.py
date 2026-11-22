@@ -35,12 +35,10 @@ class SpeechWorker(QThread):
                     if gender == "female" or any(hint in name for hint in FEMALE_VOICE_HINTS):
                         selected = voice
                         break
-                if selected is None:
-                    raise RuntimeError(
-                        "No installed female Windows speech voice was found. "
-                        "Install a female voice in Windows Settings > Time & language > Speech, then restart NOVA."
-                    )
-                engine.setProperty("voice", selected.id)
+                # Prefer a female system voice when available. If none is
+                # installed, retain the Windows default so speech still works.
+                if selected is not None:
+                    engine.setProperty("voice", selected.id)
             engine.say(self.text)
             engine.runAndWait()
             engine.stop()
