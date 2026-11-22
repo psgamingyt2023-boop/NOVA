@@ -14,6 +14,7 @@ from app.file_intelligence.indexer import search_index, list_files_by_extension
 from app.file_intelligence.worker import FileIndexWorker
 from app.file_intelligence.duplicate_worker import DuplicateWorker
 from app.intelligence.providers import provider_status
+from app.core.memory_store import MemoryStore, suggest_memory
 from app.intelligence.worker import AIRequestWorker
 from app.platform.windows_actions import open_allowed_target, parse_local_command
 from app.platform.diagnostics import get_system_report
@@ -31,6 +32,8 @@ class MainWindow(QWidget):
         self.resize(1040, 740)
         self.setMinimumSize(800, 600)
         self.settings = QSettings("NOVA", "NOVA")
+        app_data = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppLocalDataLocation)
+        self.memory_store = MemoryStore(Path(app_data) / "memory.sqlite3")
         self.selected_folder = self.settings.value("files/folder", "", str) or None
         self.worker = None
         self.ai_worker = None
@@ -80,6 +83,7 @@ class MainWindow(QWidget):
         self.tabs.addTab(self._build_files_tab(), "File intelligence")
         self.tabs.addTab(self._build_tools_tab(), "PC tools")
         self.tabs.addTab(self._build_automation_tab(), "Automation")
+        self.tabs.addTab(self._build_memory_tab(), "Memory")
         self.tabs.addTab(self._build_voice_tab(), "Voice")
         outer.addWidget(self.tabs, 1)
         self.status = QLabel("Ready · local tools available")
@@ -183,6 +187,42 @@ class MainWindow(QWidget):
         prompt = self.chat_input.text().strip()
         if not prompt or (self.ai_worker and self.ai_worker.isRunning()):
             return
+        normalized_prompt = " ".join(prompt.lower().split())
+        if normalized_prompt.startswith(("remember that ", "remember ", "save memory ")):
+            if normalized_prompt.startswith("remember that "):
+                content = prompt[len("remember that "):].strip()
+            elif normalized_prompt.startswith("save memory "):
+                content = prompt[len("save memory "):].strip()
+            else:
+                content = prompt[len("remember "):].strip()
+            try:
+                saved = self.memory_store.add(content)
+                message = "I'll remember that locally, Sir." if saved["added"] else "I already have that memory, Sir."
+                self._append_chat("NOVA", message)
+                self.refresh_memories()
+                self.chat_input.clear()
+                self.status.setText(message)
+            except ValueError as error:
+                QMessageBox.warning(self, "Memory not saved", str(error))
+            return
+        if normalized_prompt in ("show memories", "list memories", "what do you remember", "what do you remember about me"):
+            self.refresh_memories()
+            self.tabs.setCurrentWidget(self.memory_tab)
+            self.chat_input.clear()
+            return
+        if normalized_prompt in ("forget all memories", "delete all memories", "clear memories"):
+            answer = QMessageBox.warning(
+                self, "Clear all memories",
+                "Sir, permanently delete every locally saved NOVA memory?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+                QMessageBox.StandardButton.Cancel,
+            )
+            if answer == QMessageBox.StandardButton.Yes:
+                self.memory_store.clear()
+                self.refresh_memories()
+                self.status.setText("All local memories cleared.")
+            self.chat_input.clear()
+            return
         local_target = parse_local_command(prompt)
         if local_target:
             try:
@@ -208,9 +248,23 @@ class MainWindow(QWidget):
                 "NOVA has not sent anything."
             )
             return
+        candidate = suggest_memory(prompt) if self.memory_suggestions.isChecked() else None
+        if candidate:
+            remember_answer = QMessageBox.question(
+                self, "Remember this?",
+                f"Sir, should NOVA save this detail locally for future conversations?\\n\\n{candidate}",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if remember_answer == QMessageBox.StandardButton.Yes:
+                try:
+                    self.memory_store.add(candidate, "personal note")
+                    self.refresh_memories()
+                except ValueError as error:
+                    QMessageBox.warning(self, "Memory not saved", str(error))
         answer = QMessageBox.question(
             self, "Confirm AI request",
-            "Send this message and recent chat context to the configured AI provider? "
+            "Send this message, recent chat context and any relevant saved memories to the configured AI provider? "
             "API charges may apply. Local files and microphone audio are not attached.",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
             QMessageBox.StandardButton.Cancel,
@@ -225,7 +279,9 @@ class MainWindow(QWidget):
         self.stop_ai_button.setEnabled(True)
         self.chat_input.setEnabled(False)
         self.status.setText("NOVA is thinking...")
-        self.ai_worker = AIRequestWorker(prompt, self.chat_history[:-1], self)
+        memory_context = self.memory_store.format_context(prompt)
+        request_prompt = prompt + ("\\n\\n" + memory_context if memory_context else "")
+        self.ai_worker = AIRequestWorker(request_prompt, self.chat_history[:-1], self)
         self.ai_worker.completed.connect(self.on_ai_completed)
         self.ai_worker.failed.connect(self.on_ai_failed)
         self.ai_worker.finished.connect(self.on_ai_finished)
@@ -633,6 +689,70 @@ class MainWindow(QWidget):
             dialog.exec()
         except Exception as error:
             QMessageBox.warning(self, "Screen capture unavailable", str(error))
+
+
+    def _build_memory_tab(self):
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        heading = QLabel("NOVA memory")
+        heading.setFont(QFont("Segoe UI", 19, QFont.Weight.DemiBold))
+        note = QLabel(
+            "Memories stay in a local SQLite database on this PC. NOVA asks before saving "
+            "casual conversation details. Relevant memories may be included in an AI request "
+            "only after you confirm that request."
+        )
+        note.setObjectName("muted")
+        note.setWordWrap(True)
+        layout.addWidget(heading)
+        layout.addWidget(note)
+        self.memory_suggestions = QCheckBox("Suggest useful memories from conversations (always ask before saving)")
+        self.memory_suggestions.setChecked(self.settings.value("memory/suggestions_enabled", True, bool))
+        self.memory_suggestions.toggled.connect(
+            lambda enabled: self.settings.setValue("memory/suggestions_enabled", enabled)
+        )
+        layout.addWidget(self.memory_suggestions)
+        row = QHBoxLayout()
+        refresh = QPushButton("Refresh")
+        refresh.clicked.connect(self.refresh_memories)
+        delete = QPushButton("Forget selected")
+        delete.clicked.connect(self.delete_selected_memory)
+        row.addWidget(refresh)
+        row.addWidget(delete)
+        row.addStretch()
+        layout.addLayout(row)
+        self.memory_list = QListWidget()
+        layout.addWidget(self.memory_list, 1)
+        self.memory_status = QLabel("No memories loaded.")
+        self.memory_status.setObjectName("muted")
+        layout.addWidget(self.memory_status)
+        self.memory_tab = page
+        self.refresh_memories()
+        return page
+
+    def refresh_memories(self):
+        if not hasattr(self, "memory_list"):
+            return
+        self.memory_list.clear()
+        for memory in self.memory_store.list_all():
+            item = QListWidgetItem(f"{memory['content']}  ·  {memory['category']}")
+            item.setData(Qt.ItemDataRole.UserRole, memory["id"])
+            self.memory_list.addItem(item)
+        self.memory_status.setText(f"{self.memory_list.count()} locally saved memory/memories.")
+
+    def delete_selected_memory(self):
+        item = self.memory_list.currentItem()
+        if item is None:
+            return
+        memory_id = item.data(Qt.ItemDataRole.UserRole)
+        answer = QMessageBox.question(
+            self, "Forget this memory?",
+            "Delete the selected local memory permanently?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        )
+        if answer == QMessageBox.StandardButton.Yes:
+            self.memory_store.delete(memory_id)
+            self.refresh_memories()
 
     def _build_voice_tab(self):
         page = QWidget()
