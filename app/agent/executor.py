@@ -5,6 +5,7 @@ registered action handlers can run. Risky steps require an explicit approval
 callback, and every step passes through the user-idle and stop gates.
 """
 from dataclasses import dataclass, field
+from itertools import islice
 from typing import Any, Callable, Mapping
 
 from app.agent.task_supervisor import TaskSupervisor
@@ -35,11 +36,13 @@ class AgentExecutor:
         supervisor: TaskSupervisor | None = None,
         approve: Callable[[AgentStep], bool] | None = None,
         progress: Callable[[int, int, AgentStep], None] | None = None,
+        max_steps: int = 100,
     ):
         self.actions = dict(actions)
         self.supervisor = supervisor or TaskSupervisor()
         self.approve = approve or (lambda step: False)
         self.progress = progress or (lambda index, total, step: None)
+        self.max_steps = max(1, min(1000, int(max_steps)))
 
     def stop(self):
         self.supervisor.stop()
@@ -51,7 +54,12 @@ class AgentExecutor:
         self.supervisor.resume()
 
     def run(self, steps):
-        plan = list(steps)
+        # Bound even generator-based plans so a faulty planner cannot exhaust RAM.
+        plan = list(islice(iter(steps), self.max_steps + 1))
+        if len(plan) > self.max_steps:
+            return AgentRunResult(
+                "rejected", message=f"Plan exceeds the {self.max_steps}-step safety limit."
+            )
         completed = []
         for index, step in enumerate(plan, start=1):
             if not isinstance(step, AgentStep):
@@ -61,6 +69,10 @@ class AgentExecutor:
                 )
             if self.supervisor.stopped:
                 return AgentRunResult("stopped", completed, index, "Stop requested.")
+            if not isinstance(step.action, str) or not step.action.strip():
+                return AgentRunResult("rejected", completed, index, "Each step needs a non-empty action name.")
+            if not isinstance(step.arguments, Mapping):
+                return AgentRunResult("rejected", completed, index, "Step arguments must be a mapping.")
             handler = self.actions.get(step.action)
             if handler is None:
                 return AgentRunResult(
