@@ -16,6 +16,9 @@ def test_open_website_adds_https_and_opens_browser(monkeypatch):
     "file:///C:/Windows/win.ini",
     "https://user:password@example.com",
     "not a valid url",
+    "https://bad host.example",
+    "https://example.com:99999",
+    "https://",
 ])
 def test_open_website_rejects_non_web_or_credential_urls(address):
     with pytest.raises(ValueError):
