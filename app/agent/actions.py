@@ -1,0 +1,20 @@
+"""Registered desktop actions exposed to NOVA's structured agent planner.
+
+Keep this registry intentionally small. Never add a generic shell, script,
+arbitrary file path, or unrestricted keyboard/mouse action here.
+"""
+from app.platform.windows_actions import open_allowed_target
+from app.platform.desktop_automation import list_visible_windows, activate_window
+
+
+def build_action_registry(
+    open_target=open_allowed_target,
+    get_windows=list_visible_windows,
+    focus_window=activate_window,
+):
+    """Return the exact action-name to callable mapping accepted by AgentExecutor."""
+    return {
+        "open_app": lambda target: open_target(target),
+        "list_windows": lambda: get_windows(),
+        "focus_window": lambda title: focus_window(title),
+    }
