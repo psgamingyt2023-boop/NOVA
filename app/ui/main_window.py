@@ -242,6 +242,15 @@ class MainWindow(QWidget):
                     self.refresh_memories()
                 except ValueError as error:
                     QMessageBox.warning(self, "Memory not saved", str(error))
+        local_reply = NOVAEngine().handle_local(prompt)
+        if local_reply:
+            self._append_chat("Sir", prompt)
+            self._append_chat("NOVA", local_reply.answer)
+            self.chat_input.clear()
+            self.status.setText("Ready · handled locally by NOVA Core")
+            if self.speak_replies.isChecked():
+                self.speak(local_reply.answer)
+            return
         local_target = parse_local_command(prompt)
         if local_target:
             try:
