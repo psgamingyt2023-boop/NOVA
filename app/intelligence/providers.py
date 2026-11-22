@@ -1,7 +1,7 @@
-"""Opt-in Claude/Gemini API adapters.
+"""Local-first inference adapters for NOVA.
 
-No request is sent unless the UI explicitly enables paid AI and the user confirms
-that individual request. Credentials are read from environment variables only.
+Ollama is the no-key local path. Claude/Gemini remain optional cloud engines and
+are never used unless configured and explicitly approved by the UI.
 """
 import json
 import os
@@ -20,18 +20,48 @@ class ProviderRequestError(RuntimeError):
     pass
 
 
+DEFAULT_OLLAMA_MODEL = "qwen2.5:3b"
+
+
+def _get_json(url, timeout=0.6):
+    request = Request(url, headers={"Accept": "application/json"})
+    with urlopen(request, timeout=timeout) as response:
+        return json.loads(response.read(1_000_000).decode("utf-8"))
+
+
+def ollama_status():
+    """Return local Ollama availability without contacting any cloud service."""
+    base = os.getenv("NOVA_OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
+    model = os.getenv("NOVA_OLLAMA_MODEL", DEFAULT_OLLAMA_MODEL)
+    try:
+        result = _get_json(base + "/api/tags")
+        names = {
+            str(item.get("name", "")).strip()
+            for item in result.get("models", [])
+            if isinstance(item, dict)
+        }
+        available = model in names or any(name.split(":")[0] == model.split(":")[0] for name in names)
+        return {"available": True, "model_available": available, "model": model}
+    except (HTTPError, URLError, TimeoutError, OSError, ValueError):
+        return {"available": False, "model_available": False, "model": model}
+
+
 def provider_status():
+    local = ollama_status()
     return {
+        "ollama_available": local["available"],
+        "ollama_model_available": local["model_available"],
+        "ollama_model": local["model"],
         "claude_configured": bool(os.getenv("ANTHROPIC_API_KEY")),
         "gemini_configured": bool(os.getenv("GEMINI_API_KEY")),
     }
 
 
 def choose_provider(prompt):
-    """Route code/deep-reasoning prompts to Claude; everyday prompts to Gemini."""
+    """Choose an optional cloud specialist by task type."""
     deep = re.search(
-        r"\b(code|coding|debug|program|architecture|algorithm|reason|analyse|analyze|"
-        r"compare deeply|complex|math proof|refactor|design system)\b",
+        r"\\b(code|coding|debug|program|architecture|algorithm|reason|analyse|analyze|"
+        r"compare deeply|complex|math proof|refactor|design system)\\b",
         prompt,
         flags=re.IGNORECASE,
     )
@@ -53,6 +83,42 @@ def _post_json(url, headers, payload, timeout=35):
         ) from error
     except (URLError, TimeoutError, OSError, ValueError) as error:
         raise ProviderRequestError(f"AI provider connection failed: {error}") from error
+
+
+def ask_ollama(prompt, history=None):
+    status = ollama_status()
+    if not status["available"]:
+        raise ProviderNotConfigured(
+            "Ollama is not running. Install the free Ollama Windows app, then start it."
+        )
+    if not status["model_available"]:
+        raise ProviderNotConfigured(
+            f"The local model {status['model']} is not installed. In Ollama, download "
+            f"{status['model']} once; NOVA will then work without an API key."
+        )
+    base = os.getenv("NOVA_OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
+    messages = [{"role": "system", "content": SYSTEM_PERSONALITY}]
+    for item in (history or [])[-12:]:
+        if item.get("role") in ("user", "assistant") and item.get("content"):
+            messages.append({
+                "role": item["role"], "content": str(item["content"])[:12000]
+            })
+    messages.append({"role": "user", "content": str(prompt)[:12000]})
+    result = _post_json(
+        base + "/api/chat",
+        {},
+        {
+            "model": status["model"],
+            "messages": messages,
+            "stream": False,
+            "options": {"temperature": 0.5, "num_ctx": 8192},
+        },
+        timeout=120,
+    )
+    answer = result.get("message", {}).get("content", "").strip()
+    if not answer:
+        raise ProviderRequestError("The local model returned an empty response.")
+    return answer
 
 
 def ask_claude(prompt, history=None):
@@ -113,8 +179,12 @@ def ask_gemini(prompt, history=None):
 
 
 def ask_ai(prompt, history=None):
-    preferred = choose_provider(prompt)
+    """Prefer the no-key local model; cloud providers are optional fallbacks."""
+    local = ollama_status()
+    if local["available"]:
+        return "ollama", ask_ollama(prompt, history)
     status = provider_status()
+    preferred = choose_provider(prompt)
     ordered = [preferred, "gemini" if preferred == "claude" else "claude"]
     for provider in ordered:
         if not status[f"{provider}_configured"]:
@@ -123,6 +193,7 @@ def ask_ai(prompt, history=None):
             return provider, ask_claude(prompt, history)
         return provider, ask_gemini(prompt, history)
     raise ProviderNotConfigured(
-        "No AI key is configured. Add ANTHROPIC_API_KEY or GEMINI_API_KEY "
-        "to your local .env file. NOVA has not sent any request."
+        "No no-key local model is ready. Install Ollama and download "
+        f"{DEFAULT_OLLAMA_MODEL}, or optionally configure a legitimate cloud API key. "
+        "NOVA has not sent a cloud request."
     )
