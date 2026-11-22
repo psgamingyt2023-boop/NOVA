@@ -190,7 +190,7 @@ class MainWindow(QWidget):
 
     def send_chat(self):
         prompt = self.chat_input.text().strip()
-        if not prompt or (self.ai_worker and self.ai_worker.isRunning()):
+        if not prompt or (self.ai_worker and self.ai_worker.isRunning()) or (self.agent_planning_worker and self.agent_planning_worker.isRunning()) or (self.agent_execution_worker and self.agent_execution_worker.isRunning()):
             return
         normalized_prompt = " ".join(prompt.lower().split())
         if normalized_prompt.startswith(("remember that ", "remember ", "save memory ")):
@@ -350,7 +350,8 @@ class MainWindow(QWidget):
 
     def on_ai_finished(self):
         self.send_button.setEnabled(True)
-        self.stop_ai_button.setEnabled(False)
+        if not ((self.agent_planning_worker and self.agent_planning_worker.isRunning()) or (self.agent_execution_worker and self.agent_execution_worker.isRunning())):
+            self.stop_ai_button.setEnabled(False)
         self.chat_input.setEnabled(True)
         self.chat_input.setFocus()
         self.ai_worker = None
@@ -375,6 +376,9 @@ class MainWindow(QWidget):
             self.status.setText("No interruptible task is currently running.")
 
     def plan_pc_task(self):
+        if (self.ai_worker and self.ai_worker.isRunning()) or (self.agent_planning_worker and self.agent_planning_worker.isRunning()) or (self.agent_execution_worker and self.agent_execution_worker.isRunning()):
+            QMessageBox.information(self, "NOVA is busy", "Sir, let the current task finish or stop it before starting another.")
+            return
         task = self.task_plan_input.text().strip()
         if not task:
             return
@@ -439,7 +443,7 @@ class MainWindow(QWidget):
     def on_agent_planning_finished(self):
         self.agent_planning_worker = None
         self.task_plan_button.setEnabled(True)
-        if not (self.agent_execution_worker and self.agent_execution_worker.isRunning()):
+        if not ((self.agent_execution_worker and self.agent_execution_worker.isRunning()) or (self.ai_worker and self.ai_worker.isRunning())):
             self.stop_ai_button.setEnabled(False)
 
     def on_agent_step_progress(self, index, total, description):
@@ -455,7 +459,8 @@ class MainWindow(QWidget):
     def on_agent_execution_finished(self):
         self.agent_execution_worker = None
         self.agent_supervisor = None
-        self.stop_ai_button.setEnabled(False)
+        if not (self.ai_worker and self.ai_worker.isRunning()):
+            self.stop_ai_button.setEnabled(False)
         self.status.setText("Ready · local tools available")
 
     def _build_files_tab(self):
