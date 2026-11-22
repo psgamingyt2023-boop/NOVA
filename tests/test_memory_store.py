@@ -1,6 +1,6 @@
 import pytest
 
-from app.core.memory_store import MemoryStore, is_sensitive, suggest_memory
+from app.core.memory_store import MemoryStore, infer_category, is_sensitive, suggest_memory
 
 
 def test_memory_requires_confirmation_candidate_and_saves_locally(tmp_path):
@@ -45,3 +45,16 @@ def test_clear_removes_all_memories(tmp_path):
     store.add("Likes astronomy")
     store.clear()
     assert store.list_all() == []
+
+
+def test_memory_category_supports_broader_topic_recall(tmp_path):
+    store = MemoryStore(tmp_path / "memory.sqlite3")
+    store.add("visit Kyoto someday", infer_category("My dream is to visit Kyoto someday"))
+    assert store.list_all()[0]["category"] == "travel"
+    assert store.relevant("Suggest a holiday destination") == ["visit Kyoto someday"]
+
+
+def test_goal_category_can_match_future_planning_queries(tmp_path):
+    store = MemoryStore(tmp_path / "memory.sqlite3")
+    store.add("become a software developer", infer_category("My goal is to become a software developer"))
+    assert store.relevant("career advice for my future") == ["become a software developer"]
