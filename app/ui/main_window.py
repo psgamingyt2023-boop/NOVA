@@ -256,7 +256,7 @@ class MainWindow(QWidget):
                     address = arguments["address"]
                     answer = QMessageBox.question(
                         self, "Open website",
-                        f"Sir, open this website in your default browser?\\n\\n{address}",
+                        f"Sir, open this website in your default browser?\n\n{address}",
                         QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
                         QMessageBox.StandardButton.Cancel,
                     )
@@ -267,12 +267,12 @@ class MainWindow(QWidget):
                     result = open_website(address)
                 elif action == "list_windows":
                     titles = list_visible_windows()
-                    result = "Visible windows:\\n" + ("\\n".join(f"• {title}" for title in titles) if titles else "(none found)")
+                    result = "Visible windows:\n" + ("\n".join(f"• {title}" for title in titles) if titles else "(none found)")
                 elif action == "focus_window":
                     title = arguments["title"]
                     answer = QMessageBox.question(
                         self, "Focus application",
-                        f"Sir, bring this exact window to the front?\\n\\n{title}",
+                        f"Sir, bring this exact window to the front?\n\n{title}",
                         QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
                         QMessageBox.StandardButton.Cancel,
                     )
