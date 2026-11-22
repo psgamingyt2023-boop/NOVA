@@ -1059,6 +1059,15 @@ class MainWindow(QWidget):
         self.speech_worker.start()
 
     def stop_background_tasks(self):
+        # Stop cooperative desktop execution before the Qt app tears down its
+        # worker objects. Planning HTTP calls cannot be force-killed safely;
+        # cancellation suppresses their result and wait() lets the timeout end.
+        if self.agent_execution_worker and self.agent_execution_worker.isRunning():
+            self.agent_execution_worker.stop()
+            self.agent_execution_worker.wait()
+        if self.agent_planning_worker and self.agent_planning_worker.isRunning():
+            self.agent_planning_worker.cancel()
+            self.agent_planning_worker.wait()
         if self.worker and self.worker.isRunning():
             self.worker.cancel()
             self.worker.wait()
