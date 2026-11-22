@@ -18,7 +18,7 @@ from app.core.memory_store import MemoryStore, suggest_memory, infer_category
 from app.intelligence.worker import AIRequestWorker
 from app.platform.windows_actions import open_allowed_target, parse_local_command
 from app.platform.diagnostics import get_system_report
-from app.platform.desktop_automation import (open_website, type_into_active_window, send_hotkey, click_screen, capture_screen, list_visible_windows, activate_window)
+from app.platform.desktop_automation import (parse_automation_command, open_website, type_into_active_window, send_hotkey, click_screen, capture_screen, list_visible_windows, activate_window)
 from app.voice.listener import VoiceListener
 from app.voice.speaker import SpeechWorker
 
@@ -247,6 +247,48 @@ class MainWindow(QWidget):
                 self.status.setText(result)
             except Exception as error:
                 QMessageBox.warning(self, "PC action failed", str(error))
+            return
+        automation_command = parse_automation_command(prompt)
+        if automation_command:
+            action, arguments = automation_command
+            try:
+                if action == "open_website":
+                    address = arguments["address"]
+                    answer = QMessageBox.question(
+                        self, "Open website",
+                        f"Sir, open this website in your default browser?\\n\\n{address}",
+                        QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+                        QMessageBox.StandardButton.Cancel,
+                    )
+                    if answer != QMessageBox.StandardButton.Yes:
+                        self.status.setText("Website opening cancelled.")
+                        self.chat_input.clear()
+                        return
+                    result = open_website(address)
+                elif action == "list_windows":
+                    titles = list_visible_windows()
+                    result = "Visible windows:\\n" + ("\\n".join(f"• {title}" for title in titles) if titles else "(none found)")
+                elif action == "focus_window":
+                    title = arguments["title"]
+                    answer = QMessageBox.question(
+                        self, "Focus application",
+                        f"Sir, bring this exact window to the front?\\n\\n{title}",
+                        QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+                        QMessageBox.StandardButton.Cancel,
+                    )
+                    if answer != QMessageBox.StandardButton.Yes:
+                        self.status.setText("Window focus cancelled.")
+                        self.chat_input.clear()
+                        return
+                    result = activate_window(title)
+                else:
+                    return
+                self._append_chat("Sir", prompt)
+                self._append_chat("NOVA", result)
+                self.chat_input.clear()
+                self.status.setText("Desktop action completed.")
+            except Exception as error:
+                QMessageBox.warning(self, "Desktop action failed", str(error))
             return
         if not self.ai_opt_in.isChecked():
             QMessageBox.information(
