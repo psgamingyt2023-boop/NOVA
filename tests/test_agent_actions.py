@@ -1,13 +1,13 @@
 from app.agent.actions import build_action_registry
 
 
-def test_registry_exposes_only_three_reviewable_desktop_actions():
+def test_registry_exposes_only_registered_reviewable_desktop_actions():
     registry = build_action_registry(
         open_target=lambda target: f"opened:{target}",
         get_windows=lambda: ["Notepad"],
         focus_window=lambda title: f"focused:{title}",
     )
-    assert set(registry) == {"open_app", "list_windows", "focus_window"}
+    assert set(registry) == {"open_app", "list_windows", "focus_window", "run_diagnostic"}
     assert registry["open_app"](target="notepad") == "opened:notepad"
     assert registry["list_windows"]() == ["Notepad"]
     assert registry["focus_window"](title="Notepad") == "focused:Notepad"
