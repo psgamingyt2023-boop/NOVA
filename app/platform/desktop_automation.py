@@ -54,13 +54,25 @@ def open_website(address):
     raw = str(address).strip()
     if not raw:
         raise ValueError("Enter a website address.")
-    if "://" not in raw:
+    if any(character.isspace() for character in raw):
+        raise ValueError("Website addresses cannot contain spaces or whitespace.")
+    # Reject non-web URI schemes instead of accidentally turning e.g.
+    # javascript:alert(1) into an https hostname.
+    if re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*:", raw) and not raw.lower().startswith(("http://", "https://")):
+        raise ValueError("Only normal http:// and https:// website addresses are supported.")
+    if not raw.lower().startswith(("http://", "https://")):
         raw = "https://" + raw
     parsed = urlparse(raw)
+    try:
+        parsed.port  # Force validation of malformed or out-of-range ports.
+    except ValueError as error:
+        raise ValueError("The website address contains an invalid port.") from error
     if parsed.scheme not in ("http", "https") or not parsed.hostname:
         raise ValueError("Only normal http:// and https:// website addresses are supported.")
     if parsed.username or parsed.password:
         raise ValueError("Website addresses containing embedded credentials are not allowed.")
+    if any(character in parsed.hostname for character in " /\\\\"):
+        raise ValueError("The website address contains an invalid host name.")
     webbrowser.open(raw, new=2)
     return f"Opening {parsed.hostname} in your default browser."
 
