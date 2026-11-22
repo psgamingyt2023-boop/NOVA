@@ -64,3 +64,26 @@ def test_executor_reports_handler_failure_without_claiming_success():
     assert result.failed_step == 1
     assert "device unavailable" in result.message
     assert result.completed == []
+
+
+def test_executor_rejects_oversized_plan_before_running_actions():
+    calls = []
+    executor = AgentExecutor(
+        {"safe": lambda: calls.append("ran")},
+        supervisor=TaskSupervisor(idle_probe=lambda: 10),
+        max_steps=2,
+    )
+    result = executor.run(AgentStep("safe") for _ in range(3))
+    assert result.status == "rejected"
+    assert "2-step safety limit" in result.message
+    assert calls == []
+
+
+def test_executor_rejects_malformed_step_arguments():
+    executor = AgentExecutor(
+        {"safe": lambda **kwargs: kwargs},
+        supervisor=TaskSupervisor(idle_probe=lambda: 10),
+    )
+    result = executor.run([AgentStep("safe", arguments="not a mapping")])
+    assert result.status == "rejected"
+    assert "mapping" in result.message
