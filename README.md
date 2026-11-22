@@ -19,7 +19,8 @@ Implemented in the repository:
 - Optional local speech output using an installed female Windows SAPI voice when available; female selection now reports an error rather than silently falling back to a different voice.
 - Persisted female voice preference and spoken-reply setting (spoken replies default on).
 - Voice command “NOVA stop” / “stop NOVA” is recognised outside the normal wake-command window; a Stop button also suppresses the result of an in-flight AI request.
-- Cooperative task supervisor foundation with stop/pause events and fail-closed Windows idle-time detection; it still needs wiring into a real multi-step agent loop.
+- AI-directed, bounded desktop task plans for allowlisted app/folder opening, visible-window listing and exact-title window focus; NOVA previews every plan and requires approval before execution.
+- Cooperative agent execution in a background worker, with a Stop task control/voice stop and a fail-closed 2-second Windows idle gate before each action. It pauses between steps while the user is active; an action already in progress may finish.
 - Optional offline “Hey NOVA” wake phrase using Vosk and microphone input; microphone listening is off by default and audio is not uploaded by this feature.
 - Windows CI workflow for tests, PyInstaller packaging and Inno Setup installer generation.
 
@@ -112,7 +113,7 @@ GitHub Actions runs tests, builds the Windows app and creates a per-user install
 - The wake detector needs a separately downloaded Vosk model; recognition quality and wake-word false-positive rate need testing on the target microphone.
 - Female speech depends on an installed Windows female voice. Hinglish voice recognition varies by model and language pack.
 - The current local voice layer is a foundation, not a complete conversational voice loop: non-local voice requests are placed in the chat box for review before sending.
-- A true autonomous multi-step computer-use/coding agent is not implemented yet. The current Stop control can suppress a chat response, but cannot interrupt an in-flight provider HTTP request or cancel a long-running computer-use plan. AI-directed screenshot interpretation, planning and execution, idle-input pause/resume, browser DOM automation, iterative code generation/testing/building, safe package installation, natural-language move/copy/delete workflows and advanced PC control remain future work. The current Automation tab exposes user-confirmed primitives; it is not yet an autonomous computer-use agent.
+- A general-purpose autonomous computer-use/coding agent is not implemented yet. The current AI planner is deliberately limited to allowlisted app/folder opening, listing visible windows and focusing an exact window title supplied by the user. It cannot click around arbitrary apps, type arbitrary content, inspect screenshots with AI, browse forms, install software, modify system settings, or build applications autonomously. Stop prevents further planned steps but cannot terminate an in-flight provider HTTP request or interrupt an individual action already in progress. Browser DOM automation, iterative coding/testing/building, safe package installation and natural-language file move/copy/delete workflows remain future work.
 - Real idle CPU/RAM, startup latency, battery impact, large-folder performance and installer/uninstaller behaviour must be measured on the actual Dynabook.
 - Code signing is not configured.
 
@@ -120,7 +121,7 @@ See docs/ROADMAP.md for release acceptance checks.
 
 ### Agent execution foundation
 
-NOVA now includes a structured, interruptible agent executor foundation in `app/agent/executor.py`. It accepts registered action IDs and typed arguments rather than model-generated shell strings, checks the cooperative stop/user-idle gate between steps, and requires an explicit approval callback for sensitive actions. This is an execution safety foundation, not yet a complete autonomous planner or general-purpose computer-use agent. No arbitrary shell executor is exposed.
+NOVA now includes a constrained AI planner (`app/agent/planner.py`), a narrow registered action set (`app/agent/actions.py`), background workers and a structured executor. The AI returns JSON plans that are strictly validated; local policy assigns approval requirements and rejects unknown actions, unapproved targets and malformed arguments. The user reviews the exact actions and arguments before execution. The executor checks the stop and Windows idle gates between steps. Supported AI-planned actions are intentionally limited to opening allowlisted apps/folders, listing visible windows and focusing an exact title explicitly named by the user. No arbitrary shell or script executor is exposed.
 
 ### Android device diagnostics
 
