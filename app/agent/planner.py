@@ -10,6 +10,7 @@ from typing import Callable
 
 from app.agent.executor import AgentStep
 from app.platform.windows_actions import APP_COMMANDS, FOLDER_NAMES
+from app.platform.command_policy import evaluate_command, READ_ONLY_COMMANDS
 
 
 MAX_PLANNED_STEPS = 12
@@ -32,6 +33,7 @@ ACTION_POLICIES = {
     "open_app": {"required": {"target"}, "approval": False},
     "list_windows": {"required": set(), "approval": False},
     "focus_window": {"required": {"title"}, "approval": True},
+    "run_diagnostic": {"required": {"command"}, "approval": False},
 }
 
 
@@ -89,6 +91,12 @@ def parse_plan(response: str) -> AgentPlan:
             if not isinstance(title, str) or not title.strip() or len(title) > 180:
                 raise PlanValidationError(f"Step {index} needs an exact visible window title.")
             arguments = {"title": title.strip()}
+        elif action == "run_diagnostic":
+            command = arguments["command"]
+            decision = evaluate_command(command) if isinstance(command, str) else None
+            if not decision or not decision.allowed:
+                raise PlanValidationError(f"Step {index} requested a command outside NOVA's read-only diagnostic allowlist.")
+            arguments = {"command": command.strip().casefold()}
 
         steps.append(AgentStep(
             action=action,
@@ -113,7 +121,7 @@ def build_planner_prompt(task: str) -> str:
         "open_app arguments {target}, where target is one of "
         + ", ".join(sorted(APP_TARGETS))
         + "; list_windows arguments {}; focus_window arguments {title} using an exact title "
-        "already supplied by the user. Never invent a window title. Never output shell, "
+        "already supplied by the user; run_diagnostic arguments {command} using exactly one of " + ", ".join(READ_ONLY_COMMANDS) + ". Never invent a window title. Never output shell, "
         "PowerShell, scripts, arbitrary paths, URLs, downloads, installs, purchases, or "
         "destructive actions. If the task cannot be done with these actions, return a one-step "
         "plan using an unsupported action name so NOVA can reject it. "
