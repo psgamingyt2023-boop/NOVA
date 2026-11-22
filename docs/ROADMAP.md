@@ -19,6 +19,7 @@ This roadmap distinguishes implemented foundations from features that still requ
 - [x] Claude and Gemini provider adapters with timeouts and clear errors.
 - [x] Prompt router and configured-provider fallback.
 - [x] Recent conversation context and local settings persistence.
+- [x] Local SQLite long-term memory with explicit save commands, user-approved suggestions, topic-aware recall and delete controls.
 - [x] Local .env credentials excluded from Git.
 - [x] Paid network requests disabled by default; session opt-in and per-message confirmation.
 - [x] Provider attribution and cost warning.
@@ -49,6 +50,7 @@ This roadmap distinguishes implemented foundations from features that still requ
 - [x] Explicit local screen capture preview; no automatic upload.
 - [ ] Configurable keyboard shortcut.
 - [ ] AI-directed multi-step computer use: inspect a user-approved screenshot, create a bounded action plan, show the plan, and execute confirmed steps.
+- [ ] Expand memory extraction, richer semantic recall, memory conflict resolution and import/export controls; current recall is local keyword/topic matching only.
 - [ ] Reliable global emergency stop for every active agent, browser, coding, install and file task; current stop suppresses chat results but does not interrupt an in-flight HTTP request.
 - [x] Add cooperative stop/pause and fail-closed Windows user-idle detection foundation (must be wired into the agent action loop and hardware-tested).
 - [ ] Pause automation when real user keyboard/mouse input is detected and resume only when the user explicitly allows it.
