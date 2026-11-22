@@ -425,12 +425,12 @@ class MainWindow(QWidget):
         self.agent_planning_worker.start()
 
     def on_agent_plan_ready(self, provider, plan):
-        lines = [f"Summary: {plan.summary}", "", "NOVA-reviewed proposed steps:"]
+        lines = ["Certainly, Sir. Here is what I plan to do:", f"Summary: {plan.summary}", "", "Proposed steps:"]
         for index, step in enumerate(plan.steps, start=1):
             approval = " · requires your approval" if step.requires_approval else ""
             parameters = json.dumps(dict(step.arguments), ensure_ascii=False)
             lines.append(f"{index}. {step.description} [{step.action}: {parameters}]{approval}")
-        lines.extend(["", "Only the actions shown above can run. Continue?"])
+        lines.extend(["", "Only the actions shown above can run. Shall I proceed?"])
         answer = QMessageBox.question(
             self, "Review NOVA task plan", "\n".join(lines),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
