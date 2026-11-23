@@ -51,11 +51,8 @@ def provider_status():
         os.getenv("NOVA_CLOUD_URL", "").strip()
         and len(os.getenv("NOVA_CLOUD_ACCESS_TOKEN", "").strip()) >= 32
     )
-    # Cloud-first: do not probe a local model when the cloud service is configured.
-    local = (
-        {"available": False, "model_available": False, "model": DEFAULT_OLLAMA_MODEL}
-        if cloud_configured else ollama_status()
-    )
+    # The desktop is cloud-first. Never probe or require a local LLM.
+    local = {"available": False, "model_available": False, "model": DEFAULT_OLLAMA_MODEL}
     return {
         "cloud_configured": cloud_configured,
         "ollama_available": local["available"],
@@ -265,9 +262,6 @@ def ask_ai(prompt, history=None):
         return "nova-cloud", ask_cloud(prompt, history)
 
     status = provider_status()
-    local = ollama_status()
-    if local["available"] and local["model_available"]:
-        return "ollama", ask_ollama(prompt, history)
     preferred = choose_provider(prompt)
     ordered = [preferred, "gemini" if preferred == "claude" else "claude"]
     for provider in ordered:
@@ -277,7 +271,6 @@ def ask_ai(prompt, history=None):
             return provider, ask_claude(prompt, history)
         return provider, ask_gemini(prompt, history)
     raise ProviderNotConfigured(
-        "NOVA Cloud is not connected. The current development fallback requires "
-        f"the optional local model {DEFAULT_OLLAMA_MODEL} or a configured provider key. "
-        "The cloud-first release will remove this setup requirement after sign-in and deployment are complete."
+        "NOVA Cloud is not connected yet. Complete cloud sign-in and service setup "
+        "before using AI chat. NOVA does not require a local AI model."
     )
