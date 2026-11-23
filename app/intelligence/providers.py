@@ -1,7 +1,7 @@
-"""Local-first inference adapters for NOVA.
+"""Inference adapters for NOVA.
 
-Ollama is the no-key local path. Claude/Gemini remain optional cloud engines and
-are never used unless configured and explicitly approved by the UI.
+The authenticated NOVA Cloud service is preferred when configured. Ollama and
+direct provider adapters remain development/fallback paths.
 """
 import json
 import os
@@ -49,6 +49,10 @@ def ollama_status():
 def provider_status():
     local = ollama_status()
     return {
+        "cloud_configured": bool(
+            os.getenv("NOVA_CLOUD_URL", "").strip()
+            and os.getenv("NOVA_CLOUD_ACCESS_TOKEN", "").strip()
+        ),
         "ollama_available": local["available"],
         "ollama_model_available": local["model_available"],
         "ollama_model": local["model"],
@@ -179,11 +183,14 @@ def ask_gemini(prompt, history=None):
 
 
 def ask_ai(prompt, history=None):
-    """Prefer the no-key local model; cloud providers are optional fallbacks."""
+    """Prefer the central NOVA Cloud orchestrator when configured."""
+    status = provider_status()
+    if status["cloud_configured"]:
+        return "nova-cloud", ask_cloud(prompt, history)
+
     local = ollama_status()
     if local["available"] and local["model_available"]:
         return "ollama", ask_ollama(prompt, history)
-    status = provider_status()
     preferred = choose_provider(prompt)
     ordered = [preferred, "gemini" if preferred == "claude" else "claude"]
     for provider in ordered:
@@ -193,7 +200,7 @@ def ask_ai(prompt, history=None):
             return provider, ask_claude(prompt, history)
         return provider, ask_gemini(prompt, history)
     raise ProviderNotConfigured(
-        "No no-key local model is ready. Install Ollama and download "
-        f"{DEFAULT_OLLAMA_MODEL}, or optionally configure a legitimate cloud API key. "
-        "NOVA has not sent a cloud request."
+        "NOVA Cloud is not connected. The current development fallback requires "
+        f"the optional local model {DEFAULT_OLLAMA_MODEL} or a configured provider key. "
+        "The cloud-first release will remove this setup requirement after sign-in and deployment are complete."
     )
