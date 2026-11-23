@@ -2,6 +2,22 @@
 
 This roadmap distinguishes implemented foundations from features that still require real-device validation.
 
+## New product direction — Cloud-first autonomous NOVA
+
+The target product is a cloud-powered autonomous agent with a lightweight Windows companion. This supersedes the local Ollama-first setup as the default experience. The architecture and release gates are documented in [CLOUD_AGENT_ARCHITECTURE.md](CLOUD_AGENT_ARCHITECTURE.md).
+
+- [x] Define NOVA as the owner of task state, orchestration, permissions, verification and user-facing identity.
+- [x] Define cloud-first architecture, isolated workspaces, artifact factory, teacher mode and safety model.
+- [ ] Deploy an authenticated NOVA cloud API; store provider keys only server-side.
+- [ ] Add desktop sign-in, secure streaming connection, task progress and cancellation.
+- [ ] Remove local model/Ollama installation as a prerequisite for the default experience.
+- [ ] Add cost quotas, transparent usage and explicit consent for billable actions.
+- [ ] Generate and validate PPTX, DOCX, XLSX and PDF deliverables in cloud workspaces.
+- [ ] Add isolated autonomous coding workspaces with dependency installation, iterative tests, builds, checkpoints and project export.
+- [ ] Add managed browser automation and safe local desktop action bridge.
+- [ ] Add voice without a separately downloaded local model where supported, plus microphone test and text fallback.
+- [ ] Add teacher/classroom workflow templates, source verification and inspectable deliverables.
+
 ## Phase 1 — Desktop foundation and local file intelligence
 
 - [x] Native PySide6 desktop shell, tray-first launch and floating orb.
