@@ -7,6 +7,8 @@ It is deliberately separate from the Windows desktop runtime.
 
 - FastAPI service with a public liveness endpoint.
 - Bearer-token protected status and chat endpoints.
+- Production OIDC/JWKS validation with issuer, audience, expiry, issued-at and subject checks.
+- Static development bearer token is rejected when `NOVA_ENV=production`.
 - Server-side Vercel AI Gateway adapter using the OpenAI-compatible Chat Completions API.
 - Server-side-only model credentials; no provider key is sent to the desktop.
 - Server-sent events (SSE) for streamed assistant text.
@@ -23,7 +25,11 @@ This is **not** the autonomous agent release. It does not yet have durable task 
 
 Set these variables in the cloud host's encrypted environment settings:
 
-- `NOVA_CLOUD_ACCESS_TOKEN`: a random, private client access token of at least 32 characters.
+- `NOVA_ENV=production`: enables production authentication requirements.
+- `NOVA_OIDC_ISSUER`: exact issuer URL configured by the chosen identity provider.
+- `NOVA_OIDC_AUDIENCE`: API audience/client resource identifier expected in access tokens.
+- `NOVA_OIDC_JWKS_URL`: HTTPS JWKS endpoint for the issuer's signing keys.
+- `NOVA_CLOUD_ACCESS_TOKEN`: development-only shared token; accepted only when OIDC is not configured and `NOVA_ENV` is not production.
 - `AI_GATEWAY_API_KEY`: a Vercel AI Gateway key. Keep it server-side only.
 - `NOVA_MODEL`: a currently supported Gateway model identifier (provider/model format).
 
@@ -69,7 +75,7 @@ python -m pytest -q
 
 ## Deployment notes
 
-Deploy this folder as a Python ASGI service on a host that supports long-lived HTTP streaming. Configure the three secrets/settings above in the host dashboard, not in Git. Before exposing it to real users, add multi-user identity, durable storage/queueing, quotas, rate limiting, origin/network restrictions where applicable, monitoring, data-retention controls and an incident-response process. The first release should use private preview access only.
+Deploy this folder as a Python ASGI service on a host that supports long-lived HTTP streaming. Configure the three secrets/settings above in the host dashboard, not in Git. Before exposing it to real users, complete the desktop OIDC sign-in/PKCE flow, refresh-token lifecycle, user revocation, durable storage/queueing, quotas, rate limiting, origin/network restrictions where applicable, monitoring, data-retention controls and an incident-response process. The first release should use private preview access only.
 
 
 ## Continuous integration
