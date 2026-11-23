@@ -57,7 +57,7 @@ def authenticate_bearer(token: str) -> dict:
             raise InvalidTokenError("Invalid subject.")
         return {"sub": subject, "auth_mode": "oidc"}
 
-    if os.getenv("NOVA_ENV", "development").strip().lower() == "production":
+    if os.getenv("NOVA_ENV", "production").strip().lower() == "production":
         raise AuthenticationConfigurationError("Production requires OIDC user authentication.")
 
     expected = os.getenv("NOVA_CLOUD_ACCESS_TOKEN", "").strip()
