@@ -23,7 +23,7 @@ Implemented in the repository:
 - Voice command “NOVA stop” / “stop NOVA” is recognised outside the normal wake-command window; a Stop button also suppresses the result of an in-flight AI request.
 - AI-directed, bounded desktop task plans for allowlisted app/folder opening, visible-window listing and exact-title window focus; NOVA previews every plan and requires approval before execution.
 - Cooperative agent execution in a background worker, with a Stop task control/voice stop and a fail-closed 2-second Windows idle gate before each action. It pauses between steps while the user is active; an action already in progress may finish.
-- Optional offline “Hey NOVA” wake phrase using Vosk and microphone input; microphone listening is off by default and audio is not uploaded by this feature.
+- Legacy offline Vosk wake-listener code remains in the repository, but local speech-model download and microphone activation are no longer exposed in the cloud-first desktop UI.
 - Windows CI workflow for tests, PyInstaller packaging and Inno Setup installer generation.
 
 ## NOVA Core architecture
@@ -41,13 +41,9 @@ This is an architectural foundation, not a claim that NOVA has a fully independe
 
 ## Voice setup
 
-Voice is optional and disabled by default. In the Voice tab:
-1. Download and extract a compatible English Vosk model from the official Vosk model list: https://alphacephei.com/vosk/models
-2. Select the extracted model folder in NOVA.
-3. Enable offline “Hey NOVA” listening only when you want the microphone active.
-4. Enable spoken replies and choose Female voice (best available) to let NOVA select a matching installed Windows SAPI voice when one is available.
+The current desktop supports spoken replies through an installed Windows speech voice. The female voice preference selects a matching installed Windows SAPI voice when available; it cannot access or clone ChatGPT's in-app voice.
 
-The female selection is best-effort: available voices depend on Windows language/voice packs installed on the device. It cannot use or clone ChatGPT's in-app voice. Vosk recognition quality for Hinglish depends on the selected model; a standard English model may not understand every Hindi-English phrase. No Vosk model is bundled, so the installer remains smaller and the user chooses the model.
+Cloud speech recognition, reliable Hinglish transcription, the hands-free conversation loop and “Hey NOVA” cloud wake flow are not connected yet. The desktop no longer asks users to download a local speech model. Microphone access will be opt-in when the cloud speech feature is implemented; text chat remains the fallback.
 
 ## Requirements
 
@@ -125,7 +121,7 @@ GitHub Actions runs tests, builds the Windows app and creates a per-user install
 
 ## Known limitations before release
 
-- The wake detector needs a separately downloaded Vosk model; recognition quality and wake-word false-positive rate need testing on the target microphone.
+- Cloud speech recognition and wake activation are not implemented yet; microphone permissions, device selection and Hinglish recognition still need testing.
 - Female speech depends on an installed Windows female voice. Hinglish voice recognition varies by model and language pack.
 - The current local voice layer is a foundation, not a complete conversational voice loop: non-local voice requests are placed in the chat box for review before sending.
 - A general-purpose autonomous computer-use/coding agent is not implemented yet. The current AI planner is deliberately limited to allowlisted app/folder opening, listing visible windows and focusing an exact window title supplied by the user. It cannot click around arbitrary apps, type arbitrary content, inspect screenshots with AI, browse forms, install software, modify system settings, or build applications autonomously. Stop prevents further planned steps but cannot terminate an in-flight provider HTTP request or interrupt an individual action already in progress. Browser DOM automation, iterative coding/testing/building, safe package installation and natural-language file move/copy/delete workflows remain future work.
