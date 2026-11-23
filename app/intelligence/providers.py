@@ -51,7 +51,7 @@ def provider_status():
     return {
         "cloud_configured": bool(
             os.getenv("NOVA_CLOUD_URL", "").strip()
-            and os.getenv("NOVA_CLOUD_ACCESS_TOKEN", "").strip()
+            and len(os.getenv("NOVA_CLOUD_ACCESS_TOKEN", "").strip()) >= 32
         ),
         "ollama_available": local["available"],
         "ollama_model_available": local["model_available"],
