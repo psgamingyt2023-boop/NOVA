@@ -15,6 +15,7 @@ from app.file_intelligence.worker import FileIndexWorker
 from app.file_intelligence.duplicate_worker import DuplicateWorker
 from app.intelligence.providers import provider_status
 from app.intelligence.core import NOVAEngine
+from app.intelligence.ollama_setup import OllamaModelWorker
 from app.core.memory_store import MemoryStore, suggest_memory, infer_category
 from app.intelligence.worker import AIRequestWorker
 from app.platform.windows_actions import open_allowed_target, parse_local_command
@@ -53,6 +54,7 @@ class MainWindow(QWidget):
             self.chat_history = []
         self.voice_model_path = self.settings.value("voice/model_path", "", str)
         self.voice_model_download_worker = None
+        self.ollama_worker = None
         default_voice_model = Path(app_data) / "voice" / MODEL_NAME
         if not self.voice_model_path and default_voice_model.is_dir():
             self.voice_model_path = str(default_voice_model)
@@ -164,6 +166,27 @@ class MainWindow(QWidget):
         )
         self.provider_label.setObjectName("muted")
         layout.addWidget(self.provider_label)
+        setup_row = QHBoxLayout()
+        self.ollama_install_button = QPushButton("Install Ollama (free)")
+        self.ollama_install_button.clicked.connect(
+            lambda: QDesktopServices.openUrl(QUrl("https://ollama.com/download/windows"))
+        )
+        self.ollama_model_button = QPushButton("Download NOVA's free local AI model")
+        self.ollama_model_button.clicked.connect(self.download_ollama_model)
+        self.ollama_cancel_button = QPushButton("Cancel download")
+        self.ollama_cancel_button.setEnabled(False)
+        self.ollama_cancel_button.clicked.connect(self.cancel_ollama_download)
+        setup_row.addWidget(self.ollama_install_button)
+        setup_row.addWidget(self.ollama_model_button)
+        setup_row.addWidget(self.ollama_cancel_button)
+        layout.addLayout(setup_row)
+        self.ollama_setup_log = QPlainTextEdit()
+        self.ollama_setup_log.setReadOnly(True)
+        self.ollama_setup_log.setMaximumHeight(90)
+        self.ollama_setup_log.setPlaceholderText(
+            "Local AI setup messages appear here. No API key is required."
+        )
+        layout.addWidget(self.ollama_setup_log)
         row = QHBoxLayout()
         self.chat_input = QLineEdit()
         self.chat_input.setPlaceholderText("Message NOVA or try 'open notepad'...")
@@ -948,6 +971,64 @@ class MainWindow(QWidget):
             self.memory_store.delete(memory_id)
             self.refresh_memories()
 
+    def download_ollama_model(self):
+        if self.ollama_worker and self.ollama_worker.isRunning():
+            return
+        status = provider_status()
+        if status["ollama_model_available"]:
+            self.provider_label.setText(
+                "NOVA Core ready · local model connected (" + status["ollama_model"] + ")"
+            )
+            self.ollama_setup_log.appendPlainText("The local model is already installed.")
+            return
+        if not status["ollama_available"]:
+            self.ollama_setup_log.appendPlainText(
+                "Ollama is not running. Install it using the official button, open Ollama, "
+                "then click Download NOVA's free local AI model."
+            )
+            QMessageBox.information(
+                self, "Install Ollama first",
+                "Sir, install the official free Ollama Windows app and open it once. "
+                "Then return here and click Download NOVA's free local AI model. "
+                "No API key is needed."
+            )
+            return
+        self.ollama_model_button.setEnabled(False)
+        self.ollama_cancel_button.setEnabled(True)
+        self.ollama_setup_log.clear()
+        self.ollama_setup_log.appendPlainText("Preparing local AI model download...")
+        self.ollama_worker = OllamaModelWorker(self)
+        self.ollama_worker.output.connect(self.ollama_setup_log.appendPlainText)
+        self.ollama_worker.completed.connect(self.on_ollama_model_completed)
+        self.ollama_worker.failed.connect(self.on_ollama_model_failed)
+        self.ollama_worker.finished.connect(self.on_ollama_worker_finished)
+        self.ollama_worker.start()
+
+    def cancel_ollama_download(self):
+        if self.ollama_worker and self.ollama_worker.isRunning():
+            self.ollama_setup_log.appendPlainText("Cancellation requested...")
+            self.ollama_worker.cancel()
+            self.ollama_cancel_button.setEnabled(False)
+
+    def on_ollama_model_completed(self):
+        status = provider_status()
+        self.provider_label.setText(
+            "NOVA Core ready · local model connected (" + status["ollama_model"] + ")"
+        )
+        self.ollama_setup_log.appendPlainText(
+            "Local AI model is installed and verified. NOVA can now answer without API keys."
+        )
+        self.status.setText("NOVA local AI is ready.")
+
+    def on_ollama_model_failed(self, message):
+        self.ollama_setup_log.appendPlainText("Setup issue: " + message)
+        self.status.setText("Local AI setup needs attention.")
+
+    def on_ollama_worker_finished(self):
+        self.ollama_model_button.setEnabled(True)
+        self.ollama_cancel_button.setEnabled(False)
+        self.ollama_worker = None
+
     def _build_voice_tab(self):
         page = QWidget()
         layout = QVBoxLayout(page)
@@ -1137,6 +1218,12 @@ class MainWindow(QWidget):
         if self.voice_worker and self.voice_worker.isRunning():
             self.voice_worker.stop()
             self.voice_worker.wait()
+        if self.ollama_worker and self.ollama_worker.isRunning():
+            self.ollama_worker.cancel()
+            self.ollama_worker.wait()
+        if self.voice_model_download_worker and self.voice_model_download_worker.isRunning():
+            self.voice_model_download_worker.requestInterruption()
+            self.voice_model_download_worker.wait()
         if self.speech_worker and self.speech_worker.isRunning():
             self.speech_worker.wait()
 
