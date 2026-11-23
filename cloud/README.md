@@ -68,3 +68,8 @@ python -m pytest -q
 ## Deployment notes
 
 Deploy this folder as a Python ASGI service on a host that supports long-lived HTTP streaming. Configure the three secrets/settings above in the host dashboard, not in Git. Before exposing it to real users, add multi-user identity, durable storage/queueing, quotas, rate limiting, origin/network restrictions where applicable, monitoring, data-retention controls and an incident-response process. The first release should use private preview access only.
+
+
+## Continuous integration
+
+GitHub Actions runs the cloud API test suite independently when files under this folder change. A green test run validates the API contract and basic authentication behavior; it does not mean a cloud deployment or live model request has been provisioned.
