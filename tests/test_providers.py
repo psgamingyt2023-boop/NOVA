@@ -130,3 +130,16 @@ def test_cloud_client_rejects_remote_http(monkeypatch):
     )
     with pytest.raises(providers.ProviderRequestError):
         providers.ask_cloud("Hello")
+
+
+def test_provider_status_does_not_probe_local_model_when_cloud_is_configured(monkeypatch):
+    monkeypatch.setenv("NOVA_CLOUD_URL", "https://nova.example.test")
+    monkeypatch.setenv("NOVA_CLOUD_ACCESS_TOKEN", "x" * 48)
+    monkeypatch.setattr(
+        providers, "ollama_status",
+        lambda: pytest.fail("cloud-first status must not probe a local model"),
+    )
+    status = providers.provider_status()
+    assert status["cloud_configured"] is True
+    assert status["ollama_available"] is False
+    assert status["ollama_model_available"] is False
