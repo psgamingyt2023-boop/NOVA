@@ -10,6 +10,8 @@ It is deliberately separate from the Windows desktop runtime.
 - Server-side Vercel AI Gateway adapter using the OpenAI-compatible Chat Completions API.
 - Server-side-only model credentials; no provider key is sent to the desktop.
 - Server-sent events (SSE) for streamed assistant text.
+- An authenticated `/v1/plan` endpoint that turns a task into a bounded, typed proposal.
+- Server-owned execution-zone and approval policy; the model cannot downgrade an approval requirement.
 - Bounded conversation history and request validation.
 - Tests for authentication, validation, configuration and health checks.
 
@@ -73,3 +75,5 @@ Deploy this folder as a Python ASGI service on a host that supports long-lived H
 ## Continuous integration
 
 GitHub Actions runs the cloud API test suite independently when files under this folder change. A green test run validates the API contract and basic authentication behavior; it does not mean a cloud deployment or live model request has been provisioned.
+
+Authenticated task planning: `POST http://127.0.0.1:8765/v1/plan` with `{"task":"Create a PowerPoint about the water cycle."}`. The service returns a maximum of 12 proposed steps. NOVA assigns approval requirements and execution zones locally; the endpoint does not run any step.
