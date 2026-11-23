@@ -92,3 +92,11 @@ def test_oversized_oidc_token_is_rejected_before_jwks_lookup(monkeypatch):
 
     with pytest.raises(InvalidTokenError):
         auth.authenticate_bearer("x" * 16385)
+
+
+def test_oidc_rejects_non_https_issuer_or_jwks(monkeypatch):
+    monkeypatch.setenv("NOVA_OIDC_ISSUER", "http://identity.example.test/")
+    monkeypatch.setenv("NOVA_OIDC_AUDIENCE", "nova-desktop")
+    monkeypatch.setenv("NOVA_OIDC_JWKS_URL", "https://identity.example.test/jwks.json")
+    with pytest.raises(auth.AuthenticationConfigurationError, match="must use HTTPS"):
+        auth.authenticate_bearer("not-used")
