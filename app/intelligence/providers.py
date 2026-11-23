@@ -47,12 +47,17 @@ def ollama_status():
 
 
 def provider_status():
-    local = ollama_status()
+    cloud_configured = bool(
+        os.getenv("NOVA_CLOUD_URL", "").strip()
+        and len(os.getenv("NOVA_CLOUD_ACCESS_TOKEN", "").strip()) >= 32
+    )
+    # Cloud-first: do not probe a local model when the cloud service is configured.
+    local = (
+        {"available": False, "model_available": False, "model": DEFAULT_OLLAMA_MODEL}
+        if cloud_configured else ollama_status()
+    )
     return {
-        "cloud_configured": bool(
-            os.getenv("NOVA_CLOUD_URL", "").strip()
-            and len(os.getenv("NOVA_CLOUD_ACCESS_TOKEN", "").strip()) >= 32
-        ),
+        "cloud_configured": cloud_configured,
         "ollama_available": local["available"],
         "ollama_model_available": local["model_available"],
         "ollama_model": local["model"],
