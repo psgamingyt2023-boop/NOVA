@@ -1144,7 +1144,8 @@ class MainWindow(QWidget):
         if not self.voice_model_path or not Path(self.voice_model_path).is_dir():
             QMessageBox.information(
                 self, "Vosk model required",
-                "Select a downloaded and extracted Vosk English model folder first."
+                "Sir, first click 'Download free offline voice model' on this tab. "
+                "Once the download finishes, enable Hey NOVA listening."
             )
             self.voice_enabled.setChecked(False)
             return
