@@ -1,5 +1,7 @@
 # NOVA — Windows Desktop AI Assistant
 
+> **Product direction update (23 Nov 2026):** NOVA is moving to a cloud-first autonomous-agent architecture. The target is a lightweight Windows companion connected to a hosted NOVA orchestrator, with isolated cloud workspaces for coding and document generation. The current repository does **not** yet contain the deployed cloud service, autonomous coding loop, full browser agent, or PPTX/DOCX/XLSX artifact factory. The existing desktop build is an early foundation, not the finished assistant. See [the cloud architecture](docs/CLOUD_AGENT_ARCHITECTURE.md) and [roadmap](docs/ROADMAP.md). A cloud service will require authorised hosting and model access; provider costs must be visible and approved.
+
 NOVA is a native Windows desktop assistant built with Python and PySide6.
 
 ## Current implementation status
