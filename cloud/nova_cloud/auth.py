@@ -6,6 +6,7 @@ is a local-development escape hatch and is disabled in production.
 from functools import lru_cache
 import hmac
 import os
+from urllib.parse import urlsplit
 
 import jwt
 from jwt import InvalidTokenError, PyJWKClient
@@ -30,6 +31,15 @@ def authenticate_bearer(token: str) -> dict:
     if any(oidc_values):
         if not all(oidc_values):
             raise AuthenticationConfigurationError("OIDC authentication is incompletely configured.")
+        issuer_parts = urlsplit(issuer)
+        jwks_parts = urlsplit(jwks_url)
+        if (
+            issuer_parts.scheme != "https" or not issuer_parts.hostname
+            or issuer_parts.username or issuer_parts.password
+            or jwks_parts.scheme != "https" or not jwks_parts.hostname
+            or jwks_parts.username or jwks_parts.password
+        ):
+            raise AuthenticationConfigurationError("OIDC issuer and JWKS endpoints must use HTTPS.")
         if not token or len(token) > 16384:
             raise InvalidTokenError("Invalid access token.")
         signing_key = _jwks_client(jwks_url).get_signing_key_from_jwt(token).key
