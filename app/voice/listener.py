@@ -17,7 +17,7 @@ def is_stop_phrase(phrase):
 
 
 class VoiceListener(QThread):
-    wake_detected = Signal()
+    wake_detected = Signal(bool)
     command_recognized = Signal(str)
     status_changed = Signal(str)
     failed = Signal(str)
@@ -67,8 +67,8 @@ class VoiceListener(QThread):
                             continue
                         match = re.search(r"\bhey nova\b", phrase)
                         if match:
-                            self.wake_detected.emit()
                             remainder = phrase[match.end():].strip()
+                            self.wake_detected.emit(bool(remainder))
                             awake_until = time.monotonic() + 8.0
                             if remainder:
                                 self.command_recognized.emit(remainder)
