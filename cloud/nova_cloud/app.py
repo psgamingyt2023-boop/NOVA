@@ -89,7 +89,7 @@ def status_check(user: dict = Depends(require_user)):
 @app.post("/v1/chat")
 def chat(
     request: ChatRequest,
-    _auth: bool = Depends(require_client_token),
+    _user: dict = Depends(require_user),
 ):
     messages = [item.model_dump() for item in request.messages]
     try:
@@ -120,7 +120,7 @@ def chat(
 @app.post("/v1/plan")
 def create_plan(
     request: PlanRequest,
-    _auth: bool = Depends(require_client_token),
+    _auth: bool = Depends(require_user),
 ):
     """Return a validated proposal; this endpoint never executes its steps."""
     try:
