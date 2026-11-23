@@ -1,0 +1,70 @@
+# NOVA Cloud v1
+
+This folder contains the first independently deployable cloud-service component.
+It is deliberately separate from the Windows desktop runtime.
+
+## What is implemented
+
+- FastAPI service with a public liveness endpoint.
+- Bearer-token protected status and chat endpoints.
+- Server-side Vercel AI Gateway adapter using the OpenAI-compatible Chat Completions API.
+- Server-side-only model credentials; no provider key is sent to the desktop.
+- Server-sent events (SSE) for streamed assistant text.
+- Bounded conversation history and request validation.
+- Tests for authentication, validation, configuration and health checks.
+
+## What is not implemented yet
+
+This is **not** the autonomous agent release. It does not yet have durable task storage, a background worker, isolated coding sandboxes, browser automation, desktop tools, file generation, sign-in accounts, usage quotas, or billing controls. The chat endpoint cannot execute computer actions. Do not present this service as a completed autonomous assistant.
+
+## Configuration
+
+Set these variables in the cloud host's encrypted environment settings:
+
+- `NOVA_CLOUD_ACCESS_TOKEN`: a random, private client access token of at least 32 characters.
+- `AI_GATEWAY_API_KEY`: a Vercel AI Gateway key. Keep it server-side only.
+- `NOVA_MODEL`: a currently supported Gateway model identifier (provider/model format).
+
+Never commit real values to Git or put the Gateway key in the desktop application. Use a unique high-entropy access token and rotate it if exposed. This v1 token is a single-service credential, not a multi-user login system; per-user accounts and revocation are required before broad classroom distribution.
+
+AI Gateway requests may incur model-provider charges. An account holder must approve and configure billing before enabling live inference. Set provider/model budgets and usage alerts in the hosting/provider dashboards.
+
+## Run locally for development
+
+Requires Python 3.11 or newer.
+
+```powershell
+cd cloud
+py -3.12 -m venv .venv
+.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+$env:NOVA_CLOUD_ACCESS_TOKEN = "replace-with-a-long-random-development-token"
+$env:AI_GATEWAY_API_KEY = "set-only-in-your-private-shell"
+$env:NOVA_MODEL = "provider/model-from-the-current-gateway-catalog"
+uvicorn nova_cloud.app:app --host 127.0.0.1 --port 8765
+```
+
+Health check: `GET http://127.0.0.1:8765/health`.
+
+Authenticated chat: `POST http://127.0.0.1:8765/v1/chat` with a JSON body:
+
+```json
+{
+  "messages": [
+    {"role": "user", "content": "Hello, NOVA."}
+  ]
+}
+```
+
+The response is an SSE stream with `delta`, `done`, or `error` events.
+
+## Tests
+
+```powershell
+$env:PYTHONPATH = "."
+python -m pytest -q
+```
+
+## Deployment notes
+
+Deploy this folder as a Python ASGI service on a host that supports long-lived HTTP streaming. Configure the three secrets/settings above in the host dashboard, not in Git. Before exposing it to real users, add multi-user identity, durable storage/queueing, quotas, rate limiting, origin/network restrictions where applicable, monitoring, data-retention controls and an incident-response process. The first release should use private preview access only.
