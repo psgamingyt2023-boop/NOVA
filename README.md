@@ -166,3 +166,14 @@ installed female voice when available, otherwise the Windows default voice.
 References:
 - Ollama for Windows: https://ollama.com/download/windows
 - Vosk model list and licenses: https://alphacephei.com/vosk/models
+
+
+### Guided Ollama setup inside NOVA
+
+The Assistant tab includes an **Install Ollama (free)** link and a
+**Download NOVA's free local AI model** action. Install Ollama from its official
+Windows download page and open it once; then use the model button in NOVA.
+NOVA runs only the fixed command `ollama pull qwen2.5:3b` (no shell, no
+user-generated command text), shows the CLI output, and verifies the model via
+the local Ollama API. The model is a one-time download of roughly a couple of GB.
+It is not bundled into the installer. Model inference stays on the PC.
