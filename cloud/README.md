@@ -46,6 +46,7 @@ cd cloud
 py -3.12 -m venv .venv
 .venv\Scripts\Activate.ps1
 python -m pip install -r requirements.txt
+$env:NOVA_ENV = "development"
 $env:NOVA_CLOUD_ACCESS_TOKEN = "replace-with-a-long-random-development-token"
 $env:AI_GATEWAY_API_KEY = "set-only-in-your-private-shell"
 $env:NOVA_MODEL = "provider/model-from-the-current-gateway-catalog"
