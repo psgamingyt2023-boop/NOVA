@@ -87,14 +87,14 @@ def test_cloud_stream_client_uses_bearer_token_and_collects_sse(monkeypatch):
 
         def __iter__(self):
             return iter([
-                b"event: delta\\n",
-                b'data: {"text":"Hello"}\\n',
-                b"\\n",
-                b"event: delta\\n",
-                b'data: {"text":", Sir."}\\n',
-                b"\\n",
-                b"event: done\\n",
-                b"data: {}\\n",
+                b"event: delta\n",
+                b'data: {"text":"Hello"}\n',
+                b"\n",
+                b"event: delta\n",
+                b'data: {"text":", Sir."}\n',
+                b"\n",
+                b"event: done\n",
+                b"data: {}\n",
             ])
 
     def fake_urlopen(request, timeout=0):
