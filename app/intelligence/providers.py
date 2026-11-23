@@ -182,12 +182,84 @@ def ask_gemini(prompt, history=None):
     return "".join(part.get("text", "") for part in parts).strip()
 
 
+
+
+def ask_cloud(prompt, history=None):
+    """Send a bounded chat request to the authenticated NOVA Cloud API."""
+    from urllib.parse import urlsplit
+
+    base = os.getenv("NOVA_CLOUD_URL", "").strip().rstrip("/")
+    token = os.getenv("NOVA_CLOUD_ACCESS_TOKEN", "").strip()
+    if not base or len(token) < 32:
+        raise ProviderNotConfigured("NOVA Cloud sign-in is not configured.")
+
+    parsed = urlsplit(base)
+    local_http = parsed.scheme == "http" and parsed.hostname in {"127.0.0.1", "localhost"}
+    if (parsed.scheme != "https" and not local_http) or not parsed.hostname or parsed.username or parsed.password:
+        raise ProviderRequestError("NOVA Cloud URL must use HTTPS (HTTP is allowed only for local development).")
+
+    messages = []
+    for item in (history or [])[-12:]:
+        if item.get("role") in ("user", "assistant") and item.get("content"):
+            messages.append({
+                "role": item["role"],
+                "content": str(item["content"])[:12000],
+            })
+    messages.append({"role": "user", "content": str(prompt)[:12000]})
+    request = Request(
+        base + "/v1/chat",
+        data=json.dumps({"messages": messages}).encode("utf-8"),
+        headers={
+            "Authorization": "Bearer " + token,
+            "Content-Type": "application/json",
+            "Accept": "text/event-stream",
+        },
+        method="POST",
+    )
+
+    chunks = []
+    event_name = ""
+    try:
+        with urlopen(request, timeout=150) as response:
+            for raw_line in response:
+                line = raw_line.decode("utf-8", errors="replace").strip()
+                if line.startswith("event:"):
+                    event_name = line[6:].strip()
+                elif line.startswith("data:"):
+                    try:
+                        payload = json.loads(line[5:].strip())
+                    except json.JSONDecodeError:
+                        continue
+                    if event_name == "delta" and isinstance(payload.get("text"), str):
+                        chunks.append(payload["text"])
+                    elif event_name == "error":
+                        raise ProviderRequestError(
+                            str(payload.get("message") or "NOVA Cloud returned an error.")
+                        )
+                    event_name = ""
+    except HTTPError as error:
+        if error.code in (401, 403):
+            raise ProviderRequestError("NOVA Cloud sign-in is invalid or expired.") from error
+        if error.code == 503:
+            raise ProviderRequestError("NOVA Cloud is not configured yet.") from error
+        raise ProviderRequestError(f"NOVA Cloud request failed (HTTP {error.code}).") from error
+    except (URLError, TimeoutError, OSError) as error:
+        raise ProviderRequestError("NOVA could not connect to its cloud service.") from error
+
+    answer = "".join(chunks).strip()
+    if not answer:
+        raise ProviderRequestError("NOVA Cloud returned an empty response.")
+    return answer
+
+
 def ask_ai(prompt, history=None):
     """Prefer the central NOVA Cloud orchestrator when configured."""
-    status = provider_status()
-    if status["cloud_configured"]:
+    cloud_url = os.getenv("NOVA_CLOUD_URL", "").strip()
+    cloud_token = os.getenv("NOVA_CLOUD_ACCESS_TOKEN", "").strip()
+    if cloud_url and len(cloud_token) >= 32:
         return "nova-cloud", ask_cloud(prompt, history)
 
+    status = provider_status()
     local = ollama_status()
     if local["available"] and local["model_available"]:
         return "ollama", ask_ollama(prompt, history)
