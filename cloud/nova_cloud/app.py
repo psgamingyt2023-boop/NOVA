@@ -12,7 +12,8 @@ from fastapi.responses import StreamingResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field, model_validator
 
-from nova_cloud.gateway import GatewayNotConfigured, stream_chat
+from nova_cloud.gateway import GatewayNotConfigured, GatewayRequestError, stream_chat
+from nova_cloud.orchestrator import PlanValidationError, plan_task
 
 app = FastAPI(
     title="NOVA Cloud",
@@ -40,6 +41,10 @@ class ChatRequest(BaseModel):
         if total > 30000:
             raise ValueError("Conversation context exceeds the 30,000-character limit.")
         return self
+
+
+class PlanRequest(BaseModel):
+    task: str = Field(min_length=1, max_length=4000)
 
 
 def require_client_token(
@@ -108,3 +113,23 @@ def chat(
             "Connection": "keep-alive",
         },
     )
+
+
+@app.post("/v1/plan")
+def create_plan(
+    request: PlanRequest,
+    _auth: bool = Depends(require_client_token),
+):
+    """Return a validated proposal; this endpoint never executes its steps."""
+    try:
+        return plan_task(request.task.strip())
+    except GatewayNotConfigured as error:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(error),
+        ) from error
+    except (GatewayRequestError, PlanValidationError) as error:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=str(error),
+        ) from error
