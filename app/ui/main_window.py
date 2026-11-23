@@ -1036,45 +1036,32 @@ class MainWindow(QWidget):
     def _build_voice_tab(self):
         page = QWidget()
         layout = QVBoxLayout(page)
-        title = QLabel("Offline voice activation")
+        title = QLabel("NOVA Voice")
         title.setFont(QFont("Segoe UI", 19, QFont.Weight.DemiBold))
         note = QLabel(
-            "Voice stays off until you enable it. Download the free offline speech model once; "
-            "wake-word detection and transcription then run locally without an API key or audio upload."
+            "Cloud speech recognition and the hands-free 'Hey NOVA' conversation loop "
+            "are still being built. NOVA will not ask you to download a local speech model. "
+            "Microphone access will remain off until you explicitly enable it after cloud "
+            "voice is available."
         )
         note.setObjectName("muted")
         note.setWordWrap(True)
         layout.addWidget(title)
         layout.addWidget(note)
-        row = QHBoxLayout()
-        self.voice_model_label = QLabel(self.voice_model_path or "No offline voice model installed")
-        self.voice_model_label.setObjectName("muted")
-        self.voice_model_label.setWordWrap(True)
-        choose = QPushButton("Select model folder")
-        choose.clicked.connect(self.choose_voice_model)
-        row.addWidget(self.voice_model_label, 1)
-        row.addWidget(choose)
-        layout.addLayout(row)
-        download_row = QHBoxLayout()
-        self.download_voice_model_button = QPushButton("Download free offline voice model (~40 MB)")
-        self.download_voice_model_button.clicked.connect(self.download_voice_model)
-        download_row.addWidget(self.download_voice_model_button)
-        self.voice_download_progress = QProgressBar()
-        self.voice_download_progress.setRange(0, 100)
-        self.voice_download_progress.setValue(0)
-        self.voice_download_progress.setVisible(False)
-        download_row.addWidget(self.voice_download_progress, 1)
-        layout.addLayout(download_row)
-        self.voice_enabled = QCheckBox("Enable offline 'Hey NOVA' listening")
+
+        self.voice_enabled = QCheckBox("Enable 'Hey NOVA' cloud listening (coming soon)")
         self.voice_enabled.setChecked(False)
-        self.voice_enabled.toggled.connect(self.toggle_voice)
+        self.voice_enabled.setEnabled(False)
+        self.voice_enabled.setToolTip("Cloud speech recognition is not connected yet.")
         layout.addWidget(self.voice_enabled)
-        self.speak_replies = QCheckBox("Speak NOVA's replies using local Windows speech")
+
+        self.speak_replies = QCheckBox("Speak NOVA's replies using an installed Windows voice")
         self.speak_replies.setChecked(self.settings.value("voice/speak_replies", True, bool))
         self.speak_replies.toggled.connect(
             lambda enabled: self.settings.setValue("voice/speak_replies", enabled)
         )
         layout.addWidget(self.speak_replies)
+
         voice_row = QHBoxLayout()
         voice_row.addWidget(QLabel("Speech voice"))
         self.voice_preference = QComboBox()
@@ -1091,32 +1078,17 @@ class MainWindow(QWidget):
         )
         voice_row.addWidget(self.voice_preference, 1)
         layout.addLayout(voice_row)
-        self.voice_status = QLabel("Voice is off. Microphone is not in use.")
+
+        self.voice_status = QLabel("Cloud speech is not connected. Microphone is not in use.")
         self.voice_status.setObjectName("muted")
         layout.addWidget(self.voice_status)
         test_voice = QPushButton("Test spoken response")
-        test_voice.clicked.connect(lambda: self.speak("Certainly, Sir. NOVA voice output is working."))
+        test_voice.clicked.connect(
+            lambda: self.speak("Certainly, Sir. NOVA voice output is working.")
+        )
         layout.addWidget(test_voice)
         layout.addStretch()
         return page
-
-    def download_voice_model(self):
-        if self.voice_model_download_worker and self.voice_model_download_worker.isRunning():
-            return
-        app_data = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppLocalDataLocation)
-        destination = Path(app_data) / "voice"
-        self.download_voice_model_button.setEnabled(False)
-        self.voice_download_progress.setVisible(True)
-        self.voice_download_progress.setValue(0)
-        self.voice_status.setText("Downloading the official free Vosk model...")
-        self.voice_model_download_worker = VoiceModelDownloadWorker(destination, self)
-        self.voice_model_download_worker.progress.connect(self.voice_download_progress.setValue)
-        self.voice_model_download_worker.completed.connect(self.on_voice_model_downloaded)
-        self.voice_model_download_worker.failed.connect(self.on_voice_model_download_failed)
-        self.voice_model_download_worker.finished.connect(
-            lambda: self.download_voice_model_button.setEnabled(True)
-        )
-        self.voice_model_download_worker.start()
 
     def on_voice_model_downloaded(self, path):
         self.voice_model_path = path
