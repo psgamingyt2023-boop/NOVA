@@ -8,6 +8,7 @@ client = TestClient(app)
 
 
 def setup_function():
+    os.environ["NOVA_ENV"] = "development"
     os.environ["NOVA_CLOUD_ACCESS_TOKEN"] = "test-token-that-is-at-least-32-characters-long"
     os.environ.pop("AI_GATEWAY_API_KEY", None)
     os.environ.pop("NOVA_MODEL", None)
