@@ -3,7 +3,6 @@
 This first slice provides authenticated, bounded, streamed cloud chat. It does
 not yet execute desktop actions or run autonomous coding jobs.
 """
-import hmac
 import os
 from typing import Literal
 
@@ -12,6 +11,7 @@ from fastapi.responses import StreamingResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field, model_validator
 
+from nova_cloud.auth import AuthenticationConfigurationError, authenticate_bearer
 from nova_cloud.gateway import GatewayNotConfigured, GatewayRequestError, stream_chat
 from nova_cloud.orchestrator import PlanValidationError, plan_task
 
@@ -47,23 +47,23 @@ class PlanRequest(BaseModel):
     task: str = Field(min_length=1, max_length=4000)
 
 
-def require_client_token(
+def require_user(
     credentials: HTTPAuthorizationCredentials | None = Depends(bearer),
 ):
-    expected = os.getenv("NOVA_CLOUD_ACCESS_TOKEN", "").strip()
-    if len(expected) < 32:
+    supplied = credentials.credentials if credentials else ""
+    try:
+        return authenticate_bearer(supplied)
+    except AuthenticationConfigurationError as error:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="NOVA Cloud authentication is not configured.",
-        )
-    supplied = credentials.credentials if credentials else ""
-    if not supplied or not hmac.compare_digest(supplied, expected):
+            detail="NOVA Cloud authentication is not configured safely.",
+        ) from error
+    except Exception as error:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Authentication required.",
             headers={"WWW-Authenticate": "Bearer"},
-        )
-    return True
+        ) from error
 
 
 @app.get("/health")
@@ -73,10 +73,12 @@ def health():
 
 
 @app.get("/v1/status")
-def status_check(_auth: bool = Depends(require_client_token)):
+def status_check(user: dict = Depends(require_user)):
     return {
         "service": "nova-cloud",
         "version": app.version,
+        "user": {"id": user["sub"]},
+        "auth_mode": user["auth_mode"],
         "chat_configured": bool(
             os.getenv("AI_GATEWAY_API_KEY", "").strip()
             and os.getenv("NOVA_MODEL", "").strip()
