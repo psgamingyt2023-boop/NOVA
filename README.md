@@ -92,17 +92,17 @@ NOVA stores user-approved memories in a local SQLite database under its per-user
 - Relevant saved memories are included in a cloud AI request only after the normal per-request confirmation, which explicitly mentions them. Local files are not scanned into memory.
 - Recall currently uses local keyword and topic-category matching, not embeddings. The candidate detector covers a limited set of phrasing patterns and will improve over time.
 
-## Optional AI chat setup
+## Cloud-first AI setup
 
-AI chat is disabled until you configure a provider key. Do not share API keys with anyone or commit them to Git.
+NOVA's target experience is cloud-first: the Windows companion connects to a hosted NOVA service, and the service keeps model credentials on the server. The desktop must never contain a shared production token or model-provider master key.
 
-For an installed Windows copy, create:
+**This connection is not ready for public use yet.** The repository contains a cloud API and an OIDC token-validation foundation, but it is not deployed and the desktop browser sign-in/PKCE and refresh-token lifecycle are not implemented. A development-only shared token can be used for private local testing; it is rejected when `NOVA_ENV=production`.
 
-    %APPDATA%\NOVA\.env
+Live cloud inference requires an authorised host, a configured model gateway, and account-holder approval for any usage charges. Do not add secrets to Git, screenshots, chat, or the installer. Until the hosted service and individual sign-in are complete, the app cannot offer the final cloud-first experience.
 
-For running from source, create .env beside main.py. Use the variable names in .env.example. NOVA reads keys locally and sends no request until you enable AI in the Assistant tab and confirm that individual message. Local files and microphone audio are not automatically attached.
+## Optional legacy local voice
 
-Providers may charge for API usage. Check current pricing and get permission from the account holder before configuring a paid key. The router prefers Claude for coding/deep-reasoning prompts and Gemini for everyday prompts. If only one provider is configured, NOVA uses that available provider.
+The current wake-word prototype uses an optional Vosk model and Windows microphone permission. It is not required for text chat. The planned cloud/OS speech experience should remove the need to download a speech model; microphone permission and a working input device will still be required. Hinglish recognition must be tested before claiming reliable support.
 
 ## Build executable (Windows)
 
@@ -141,41 +141,3 @@ NOVA now includes a constrained AI planner (`app/agent/planner.py`), a narrow re
 ### Android device diagnostics
 
 The read-only ADB helper in `app/platform/android_device.py` can enumerate attached devices and read model, manufacturer, Android release, SDK, build fingerprint and security patch properties. It uses fixed ADB argument lists and refuses unauthorized devices. It does not run arbitrary shell text or perform firmware/update operations. A future update workflow must verify the exact device variant and official package, back up user data, and obtain explicit approval before any change.
-
-
-## No-key local AI and offline voice
-
-NOVA can use a local Ollama model without an API key. Install the official Ollama
-Windows application, then download the default model once:
-
-```powershell
-ollama pull qwen2.5:3b
-```
-
-Keep Ollama running in the background. NOVA checks its local endpoint at
-`127.0.0.1:11434` and prefers this local model. Claude and Gemini remain optional
-cloud engines; they are not contacted unless configured and explicitly approved.
-The local model download uses disk space and inference speed depends on the PC.
-
-For offline voice, open NOVA's Voice tab and choose **Download free offline voice
-model**. NOVA downloads the small Apache-2.0 Vosk English model from Alpha Cephei
-(about 40 MB), installs it in the user's NOVA data folder, and then lets the user
-enable microphone listening. Wake-word detection and speech recognition run
-locally; audio is not uploaded. The speech model is English, so Hinglish and
-Indian-accent recognition may be imperfect. Local Windows speech output uses an
-installed female voice when available, otherwise the Windows default voice.
-
-References:
-- Ollama for Windows: https://ollama.com/download/windows
-- Vosk model list and licenses: https://alphacephei.com/vosk/models
-
-
-### Guided Ollama setup inside NOVA
-
-The Assistant tab includes an **Install Ollama (free)** link and a
-**Download NOVA's free local AI model** action. Install Ollama from its official
-Windows download page and open it once; then use the model button in NOVA.
-NOVA runs only the fixed command `ollama pull qwen2.5:3b` (no shell, no
-user-generated command text), shows the CLI output, and verifies the model via
-the local Ollama API. The model is a one-time download of roughly a couple of GB.
-It is not bundled into the installer. Model inference stays on the PC.
