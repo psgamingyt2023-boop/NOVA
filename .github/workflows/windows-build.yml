@@ -37,8 +37,11 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install -r requirements-build.txt pytest
+          python -m pip install -r cloud/requirements.txt
 
       - name: Run tests
+        env:
+          PYTHONPATH: ${{ github.workspace }}\\cloud
         run: python -m pytest -q
 
       - name: Build NOVA
