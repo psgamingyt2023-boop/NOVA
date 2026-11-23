@@ -1154,7 +1154,7 @@ class MainWindow(QWidget):
         self.voice_worker = VoiceListener(self.voice_model_path, self)
         self.voice_worker.finished.connect(self.on_voice_finished)
         self.voice_worker.status_changed.connect(self.voice_status.setText)
-        self.voice_worker.wake_detected.connect(self.voice_wake.emit)
+        self.voice_worker.wake_detected.connect(self.on_voice_wake)
         self.voice_worker.command_recognized.connect(self.on_voice_command)
         self.voice_worker.failed.connect(self.on_voice_failed)
         self.voice_worker.start()
@@ -1163,6 +1163,11 @@ class MainWindow(QWidget):
         self.voice_worker = None
         if not self.voice_enabled.isChecked():
             self.voice_status.setText("Voice is off. Microphone is not in use.")
+
+    def on_voice_wake(self, command_in_same_phrase):
+        self.voice_wake.emit()
+        if not command_in_same_phrase and self.speak_replies.isChecked():
+            self.speak("Yes, Sir?")
 
     def on_voice_command(self, text):
         normalized = " ".join(str(text).lower().split())
