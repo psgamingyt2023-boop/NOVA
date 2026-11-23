@@ -148,7 +148,7 @@ class MainWindow(QWidget):
         self.chat_view.setOpenExternalLinks(False)
         layout.addWidget(self.chat_view, 1)
         self.ai_opt_in = QCheckBox(
-            "Enable optional cloud AI fallback for this session (API usage may incur charges)"
+            "Enable NOVA Cloud for this session (usage may incur charges)"
         )
         self.ai_opt_in.setChecked(False)
         layout.addWidget(self.ai_opt_in)
@@ -161,8 +161,9 @@ class MainWindow(QWidget):
         ]
         local_ready = provider["ollama_model_available"]
         self.provider_label = QLabel(
-            "NOVA Core ready · local model connected (" + provider["ollama_model"] + ")" if local_ready
-            else "NOVA Core ready · install Ollama + its local model for no-key AI; cloud engines are optional"
+            "NOVA Cloud connected · development sign-in configured" if provider["cloud_configured"]
+            else ("NOVA Core ready · optional cloud engine configured" if configured
+                  else "NOVA Cloud not connected · hosted service and sign-in are not set up yet")
         )
         self.provider_label.setObjectName("muted")
         layout.addWidget(self.provider_label)
@@ -180,6 +181,9 @@ class MainWindow(QWidget):
         setup_row.addWidget(self.ollama_model_button)
         setup_row.addWidget(self.ollama_cancel_button)
         layout.addLayout(setup_row)
+        # Local model installation is not part of NOVA's cloud-first user experience.
+        for widget in (self.ollama_install_button, self.ollama_model_button, self.ollama_cancel_button):
+            widget.hide()
         self.ollama_setup_log = QPlainTextEdit()
         self.ollama_setup_log.setReadOnly(True)
         self.ollama_setup_log.setMaximumHeight(90)
@@ -187,6 +191,7 @@ class MainWindow(QWidget):
             "Local AI setup messages appear here. No API key is required."
         )
         layout.addWidget(self.ollama_setup_log)
+        self.ollama_setup_log.hide()
         row = QHBoxLayout()
         self.chat_input = QLineEdit()
         self.chat_input.setPlaceholderText("Message NOVA or try 'open notepad'...")
@@ -336,20 +341,19 @@ class MainWindow(QWidget):
         status = provider_status()
         local_ready = status["ollama_model_available"]
         if not local_ready:
-            cloud_configured = status["claude_configured"] or status["gemini_configured"]
+            cloud_configured = status["cloud_configured"] or status["claude_configured"] or status["gemini_configured"]
             if not cloud_configured:
                 QMessageBox.information(
-                    self, "Free local AI setup needed",
-                    "Sir, NOVA does not need an API key. Install Ollama and download "
-                    + status["ollama_model"] + " once. Then NOVA can answer locally. "
-                    "No cloud request has been sent."
+                    self, "NOVA Cloud not connected",
+                    "Sir, NOVA's hosted service and sign-in are not configured yet. "
+                    "No local AI model is required, and no request has been sent."
                 )
                 return
             if not self.ai_opt_in.isChecked():
                 QMessageBox.information(
-                    self, "Local model not ready",
-                    "Sir, install Ollama for no-key local AI, or enable optional cloud AI "
-                    "fallback for this session. No request has been sent."
+                    self, "Enable NOVA Cloud",
+                    "Sir, enable NOVA Cloud for this session before sending a request. "
+                    "No request has been sent."
                 )
                 return
             answer = QMessageBox.question(
@@ -433,10 +437,10 @@ class MainWindow(QWidget):
             )
             return
         status = provider_status()
-        if not status["claude_configured"] and not status["gemini_configured"]:
+        if not status["cloud_configured"] and not status["claude_configured"] and not status["gemini_configured"]:
             QMessageBox.warning(
-                self, "No AI provider configured",
-                "Add an AI provider key to NOVA's local .env file. No request was sent."
+                self, "NOVA Cloud not connected",
+                "Sir, NOVA's hosted service and sign-in are not configured yet. No request was sent."
             )
             return
         if QMessageBox.question(
