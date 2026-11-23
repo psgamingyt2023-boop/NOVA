@@ -50,26 +50,20 @@ def test_claude_request_uses_system_personality(monkeypatch):
     assert "Address the user as Sir" in captured["system"]
 
 
-def test_ollama_is_preferred_without_api_keys(monkeypatch):
+def test_local_llm_is_not_required_or_probed(monkeypatch):
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("NOVA_CLOUD_URL", raising=False)
+    monkeypatch.delenv("NOVA_CLOUD_ACCESS_TOKEN", raising=False)
     monkeypatch.setattr(
         providers, "ollama_status",
-        lambda: {"available": True, "model_available": True, "model": "qwen2.5:3b"},
+        lambda: pytest.fail("NOVA must not probe or require a local model"),
     )
-    monkeypatch.setattr(providers, "ask_ollama", lambda prompt, history=None: "Local answer, Sir.")
-    assert providers.ask_ai("Explain this") == ("ollama", "Local answer, Sir.")
-
-
-def test_ollama_status_is_reported(monkeypatch):
-    monkeypatch.setattr(
-        providers, "ollama_status",
-        lambda: {"available": True, "model_available": True, "model": "qwen2.5:3b"},
-    )
+    with pytest.raises(providers.ProviderNotConfigured, match="does not require a local AI model"):
+        providers.ask_ai("Explain this")
     status = providers.provider_status()
-    assert status["ollama_available"] is True
-    assert status["ollama_model_available"] is True
-    assert status["ollama_model"] == "qwen2.5:3b"
+    assert status["ollama_available"] is False
+    assert status["ollama_model_available"] is False
 
 
 
