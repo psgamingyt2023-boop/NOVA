@@ -22,7 +22,7 @@ from nova_cloud.orchestrator import PlanValidationError, plan_task
 from nova_cloud.research import ResearchNotConfigured, ResearchUnavailable, search_public_web
 from nova_cloud.worker_queue import (
     QueueConflict, QueueNotConfigured, approve_reviewed_plan, claim_next_task,
-    finish_task, heartbeat_task, save_reviewed_plan,
+    acknowledge_cancellation, finish_task, heartbeat_task, save_reviewed_plan,
 )
 from nova_cloud.task_store import (
     TaskConflict, TaskNotFound, TaskStoreNotConfigured,
@@ -98,6 +98,11 @@ class WorkerHeartbeatRequest(BaseModel):
 class WorkerFinishRequest(BaseModel):
     worker_id: str = Field(min_length=1, max_length=100)
     result_summary: str = Field(min_length=1, max_length=1000)
+
+
+class WorkerCancelAckRequest(BaseModel):
+    worker_id: str = Field(min_length=1, max_length=100)
+    message: str = Field(default="Worker stopped at a safe checkpoint.", min_length=1, max_length=300)
 
 
 def require_user(
@@ -363,6 +368,24 @@ def worker_finish(
 ):
     try:
         return finish_task(request.worker_id, task_id, request.result_summary)
+    except TaskNotFound as error:
+        raise HTTPException(status_code=404, detail="Task was not found.") from error
+    except QueueConflict as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    except TaskStoreNotConfigured as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
+
+
+@app.post("/v1/worker/{task_id}/cancelled")
+def worker_cancelled(
+    task_id: str,
+    request: WorkerCancelAckRequest,
+    _worker: bool = Depends(require_worker),
+):
+    try:
+        return acknowledge_cancellation(request.worker_id, task_id, request.message)
     except TaskNotFound as error:
         raise HTTPException(status_code=404, detail="Task was not found.") from error
     except QueueConflict as error:
