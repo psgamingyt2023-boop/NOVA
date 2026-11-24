@@ -232,7 +232,7 @@ def claim_next_task(worker_id: str, lease_seconds: int = 90) -> dict | None:
         now = now_dt.isoformat()
         # Expired leases are retried only a bounded number of times.
         expired = db.execute("""
-            SELECT task_id, owner_sub, attempts, events_json FROM task_execution
+            SELECT task_id, owner_sub, attempts, events_json, state FROM task_execution
             WHERE state IN ('leased', 'cancel_requested') AND lease_expires_at < ?
         """, (now,)).fetchall()
         for item in expired:
