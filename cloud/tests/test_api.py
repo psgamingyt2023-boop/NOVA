@@ -225,3 +225,44 @@ def test_project_workspace_is_user_scoped(monkeypatch, tmp_path):
     )
     with pytest.raises(WorkspaceNotFound):
         get_project("teacher-two", created["id"])
+
+
+
+def test_public_research_requires_authentication():
+    response = client.post("/v1/research", json={"query": "Python docs"})
+    assert response.status_code == 401
+
+
+def test_public_research_requires_nova_search_configuration(monkeypatch):
+    monkeypatch.delenv("NOVA_SEARCH_URL", raising=False)
+    response = client.post("/v1/research", headers=AUTH, json={"query": "Python docs"})
+    assert response.status_code == 503
+
+
+def test_public_research_returns_sources(monkeypatch):
+    from nova_cloud import research
+
+    monkeypatch.setenv("NOVA_SEARCH_URL", "https://search.example.com")
+    monkeypatch.setattr(research, "urlopen", lambda *a, **k: type("Response", (), {
+        "__enter__": lambda self: self,
+        "__exit__": lambda self, *args: False,
+        "read": lambda self, limit: b'{"results":[{"title":"Python docs","url":"https://docs.python.org/3/","content":"Official documentation"}]}',
+    })())
+    response = client.post(
+        "/v1/research",
+        headers=AUTH,
+        json={"query": "Python documentation", "limit": 3},
+    )
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["result_count"] == 1
+    assert payload["results"][0]["source"] == "docs.python.org"
+
+
+def test_public_research_validates_result_limit():
+    response = client.post(
+        "/v1/research",
+        headers=AUTH,
+        json={"query": "Python documentation", "limit": 99},
+    )
+    assert response.status_code == 422
