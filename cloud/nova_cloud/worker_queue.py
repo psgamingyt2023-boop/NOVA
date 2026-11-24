@@ -233,11 +233,16 @@ def claim_next_task(worker_id: str, lease_seconds: int = 90) -> dict | None:
         # Expired leases are retried only a bounded number of times.
         expired = db.execute("""
             SELECT task_id, owner_sub, attempts, events_json FROM task_execution
-            WHERE state = 'leased' AND lease_expires_at < ?
+            WHERE state IN ('leased', 'cancel_requested') AND lease_expires_at < ?
         """, (now,)).fetchall()
         for item in expired:
             events = json.loads(item["events_json"])
-            if item["attempts"] >= MAX_ATTEMPTS:
+            if item["state"] == "cancel_requested":
+                state = "cancelled"
+                task_state = "cancelled"
+                kind = "cancelled"
+                message = "Cancellation acknowledged by lease expiry; the task will not be retried."
+            elif item["attempts"] >= MAX_ATTEMPTS:
                 state = "failed"
                 task_state = "failed"
                 kind = "lease_exhausted"
@@ -301,7 +306,7 @@ def heartbeat_task(worker_id: str, task_id: str, progress: int, message: str, le
         ).fetchone()
         if row is None:
             raise TaskNotFound("Task was not found.")
-        if row["state"] != "leased" or row["lease_owner"] != worker_id:
+        if row["state"] not in {"leased", "cancel_requested"} or row["lease_owner"] != worker_id:
             raise QueueConflict("Worker does not own the active task lease.")
         if row["lease_expires_at"] < _now():
             raise QueueConflict("Task lease expired; claim it again before reporting progress.")
@@ -310,16 +315,30 @@ def heartbeat_task(worker_id: str, task_id: str, progress: int, message: str, le
         now_dt = datetime.now(timezone.utc)
         expires = (now_dt + timedelta(seconds=lease_seconds)).isoformat()
         events = json.loads(row["events_json"])
-        db.execute("""
-            UPDATE task_execution SET lease_expires_at = ?, updated_at = ?, events_json = ?
-            WHERE task_id = ?
-        """, (expires, now_dt.isoformat(), _event(events, "progress", message), task_id))
+        cancellation_requested = row["state"] == "cancel_requested"
+        if cancellation_requested:
+            expires = row["lease_expires_at"]
+            db.execute("""
+                UPDATE task_execution SET updated_at = ?, events_json = ?
+                WHERE task_id = ?
+            """, (now_dt.isoformat(), _event(events, "progress", message), task_id))
+        else:
+            db.execute("""
+                UPDATE task_execution SET lease_expires_at = ?, updated_at = ?, events_json = ?
+                WHERE task_id = ?
+            """, (expires, now_dt.isoformat(), _event(events, "progress", message), task_id))
         db.execute(
             "UPDATE tasks SET progress = ?, updated_at = ? WHERE id = ?",
             (progress, now_dt.isoformat(), task_id),
         )
         _append_task_event(db, task_id, "progress", message, now_dt.isoformat())
-    return {"task_id": task_id, "progress": progress, "lease_expires_at": expires}
+    return {
+        "task_id": task_id,
+        "progress": progress,
+        "lease_expires_at": expires,
+        "cancellation_requested": cancellation_requested,
+        "instruction": "Stop at the next safe checkpoint and acknowledge cancellation." if cancellation_requested else None,
+    }
 
 
 def finish_task(worker_id: str, task_id: str, result_summary: str) -> dict:
@@ -331,7 +350,7 @@ def finish_task(worker_id: str, task_id: str, result_summary: str) -> dict:
         if row is None:
             raise TaskNotFound("Task was not found.")
         if row["state"] != "leased" or row["lease_owner"] != worker_id:
-            raise QueueConflict("Worker does not own the active task lease.")
+            raise QueueConflict("Worker does not own an active, non-cancelled task lease.")
         if row["lease_expires_at"] < _now():
             raise QueueConflict("Task lease expired; it cannot be marked complete.")
         now = _now()
@@ -347,3 +366,25 @@ def finish_task(worker_id: str, task_id: str, result_summary: str) -> dict:
         )
         _append_task_event(db, task_id, "completed", result_summary, now)
     return {"task_id": task_id, "state": "completed", "progress": 100, "result_summary": result_summary}
+
+
+def acknowledge_cancellation(worker_id: str, task_id: str, message: str = "Worker stopped at a safe checkpoint.") -> dict:
+    if not isinstance(message, str) or not message.strip() or len(message) > 300:
+        raise ValueError("A short cancellation acknowledgement is required.")
+    with _db() as db:
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute("SELECT * FROM task_execution WHERE task_id = ?", (task_id,)).fetchone()
+        if row is None:
+            raise TaskNotFound("Task was not found.")
+        if row["state"] != "cancel_requested" or row["lease_owner"] != worker_id:
+            raise QueueConflict("Worker does not own a task with a pending cancellation request.")
+        now = _now()
+        events = json.loads(row["events_json"])
+        db.execute("""
+            UPDATE task_execution SET state = 'cancelled', lease_owner = NULL,
+            lease_expires_at = NULL, updated_at = ?, events_json = ?
+            WHERE task_id = ? AND state = 'cancel_requested' AND lease_owner = ?
+        """, (now, _event(events, "cancelled", message), task_id, worker_id))
+        db.execute("UPDATE tasks SET status = 'cancelled', updated_at = ? WHERE id = ?", (now, task_id))
+        _append_task_event(db, task_id, "cancelled", message, now)
+    return {"task_id": task_id, "state": "cancelled", "acknowledged": True}
