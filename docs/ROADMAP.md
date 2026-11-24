@@ -19,6 +19,8 @@ The target product is a cloud-powered autonomous agent with a lightweight Window
 - [ ] Persist and validate PPTX, DOCX, XLSX and PDF deliverables inside cloud task workspaces.
 - [ ] Add isolated autonomous coding workspaces with dependency installation, iterative tests, builds, checkpoints and project export. Current project storage is manifest-only; no code execution exists.
 - [ ] Add managed browser automation and safe local desktop action bridge.
+- [x] Add a separate, OIDC-protected Vercel realtime voice token broker foundation with a fixed model, 10-minute client tokens, no-store responses and no client exposure of the Gateway key; not deployed or connected to desktop yet.
+- [ ] Complete desktop sign-in/PKCE and connect the tray microphone/wake-word bridge to the realtime session; add visible mic status, privacy controls, Hinglish tests and cost limits.
 - [ ] Add voice without a separately downloaded local model where supported, plus microphone test and text fallback.
 - [ ] Add teacher/classroom workflow templates, source verification and inspectable deliverables.
 
