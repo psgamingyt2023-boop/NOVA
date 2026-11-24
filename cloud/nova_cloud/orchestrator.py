@@ -1,7 +1,8 @@
-"""NOVA's first cloud-side task planner.
+"""NOVA's cloud-side task planner.
 
-The planner may propose only named capabilities. Approval requirements and
-execution zones are assigned by server policy, never by the model.
+The planner proposes typed capabilities only. NOVA validates every argument
+against a capability-specific schema and assigns execution/approval policy
+itself. No step is executed by this module.
 """
 import json
 from typing import Any
@@ -27,12 +28,83 @@ TOOL_POLICY = {
     "make_purchase": {"zone": "external_account", "approval": True},
 }
 
+# Each capability has a closed argument schema: (required keys, optional keys).
+# Values are deliberately descriptive data, never executable command strings.
+ARGUMENT_SCHEMAS = {
+    "research": ({"query"}, set()),
+    "create_presentation": ({"title", "brief"}, {"audience", "slide_count"}),
+    "create_document": ({"title", "brief"}, {"format"}),
+    "create_spreadsheet": ({"title", "brief"}, {"columns"}),
+    "create_code_project": ({"project_name", "language", "description"}, {"features"}),
+    "run_project_tests": ({"project_name"}, {"test_scope"}),
+    "package_project": ({"project_name"}, {"output_format"}),
+    "open_local_app": ({"app_name"}, set()),
+    "install_local_software": ({"name"}, {"source"}),
+    "change_local_files": ({"operation", "source_path", "destination_path"}, set()),
+    "change_system_settings": ({"setting", "requested_value"}, set()),
+    "send_message": ({"recipient", "message", "channel"}, set()),
+    "publish_content": ({"platform", "content"}, {"destination"}),
+    "submit_form": ({"url", "fields_summary"}, set()),
+    "make_purchase": ({"item", "merchant", "budget"}, set()),
+}
+
+STRING_LIMITS = {
+    "query": 3000, "title": 200, "brief": 5000, "audience": 300,
+    "format": 40, "project_name": 100, "language": 40,
+    "description": 3000, "test_scope": 500, "output_format": 40,
+    "app_name": 100, "name": 150, "source": 500,
+    "operation": 10, "source_path": 1000, "destination_path": 1000,
+    "setting": 200, "requested_value": 300, "recipient": 300,
+    "message": 5000, "channel": 40, "platform": 60, "content": 5000,
+    "destination": 500, "url": 2000, "fields_summary": 2000,
+    "item": 200, "merchant": 200,
+}
+LIST_LIMITS = {"columns": (30, 100), "features": (30, 300)}
 MAX_STEPS = 12
 MAX_ARGUMENT_BYTES = 8000
 
 
 class PlanValidationError(ValueError):
     """Raised when a model-proposed task plan violates NOVA's schema/policy."""
+
+
+def _validate_arguments(tool: str, arguments: Any, step_number: int) -> dict:
+    if not isinstance(arguments, dict):
+        raise PlanValidationError(f"Task step {step_number} arguments must be an object.")
+
+    required, optional = ARGUMENT_SCHEMAS[tool]
+    keys = set(arguments)
+    if not required.issubset(keys) or not keys.issubset(required | optional):
+        raise PlanValidationError(
+            f"Task step {step_number} has missing or unsupported arguments for {tool}."
+        )
+
+    for key, value in arguments.items():
+        if key in STRING_LIMITS:
+            if not isinstance(value, str) or not value.strip() or len(value) > STRING_LIMITS[key]:
+                raise PlanValidationError(
+                    f"Task step {step_number} argument '{key}' must be a non-empty string "
+                    f"of at most {STRING_LIMITS[key]} characters."
+                )
+        elif key in LIST_LIMITS:
+            max_items, max_length = LIST_LIMITS[key]
+            if (
+                not isinstance(value, list) or not value or len(value) > max_items
+                or any(not isinstance(item, str) or not item.strip() or len(item) > max_length for item in value)
+            ):
+                raise PlanValidationError(
+                    f"Task step {step_number} argument '{key}' must be a list of up to {max_items} short strings."
+                )
+        elif key == "slide_count":
+            if type(value) is not int or not 1 <= value <= 100:
+                raise PlanValidationError("Presentation slide_count must be an integer from 1 to 100.")
+        elif key == "budget":
+            if type(value) not in (int, float) or not 0 < value <= 1_000_000:
+                raise PlanValidationError("Purchase budget must be a positive number no greater than 1,000,000.")
+
+    if tool == "change_local_files" and arguments.get("operation") not in {"copy", "move"}:
+        raise PlanValidationError("File operation must be 'copy' or 'move'.")
+    return dict(arguments)
 
 
 def validate_plan(raw: str, task: str) -> dict[str, Any]:
@@ -61,10 +133,9 @@ def validate_plan(raw: str, task: str) -> dict[str, Any]:
             raise PlanValidationError(f"Task step {index} requested an unsupported capability.")
         if not isinstance(description, str) or not description.strip() or len(description) > 500:
             raise PlanValidationError(f"Task step {index} needs a short description.")
-        if not isinstance(arguments, dict):
-            raise PlanValidationError(f"Task step {index} arguments must be an object.")
+        validated_arguments = _validate_arguments(tool, arguments, index)
         try:
-            encoded = json.dumps(arguments, ensure_ascii=False).encode("utf-8")
+            encoded = json.dumps(validated_arguments, ensure_ascii=False).encode("utf-8")
         except (TypeError, ValueError) as error:
             raise PlanValidationError(f"Task step {index} arguments are not valid JSON.") from error
         if len(encoded) > MAX_ARGUMENT_BYTES:
@@ -75,7 +146,7 @@ def validate_plan(raw: str, task: str) -> dict[str, Any]:
             "id": index,
             "tool": tool,
             "description": " ".join(description.split()),
-            "arguments": arguments,
+            "arguments": validated_arguments,
             "execution_zone": policy["zone"],
             "approval_required": policy["approval"],
             "status": "proposed",
