@@ -172,6 +172,7 @@ def cancel_task(owner_sub: str, task_id: str) -> dict:
     now = _now()
     with _database() as connection:
         _initialize(connection)
+        connection.execute("BEGIN IMMEDIATE")
         row = connection.execute(
             "SELECT * FROM tasks WHERE id = ? AND owner_sub = ?",
             (task_id, owner_sub),
