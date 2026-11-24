@@ -1,0 +1,185 @@
+"""Durable, user-scoped NOVA task records.
+
+This is the control-plane task ledger, not a worker. It records user intent,
+status transitions and progress without executing task instructions. A future
+worker must claim tasks through a separate trusted service and enforce policy.
+"""
+import json
+import os
+import sqlite3
+import uuid
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from pathlib import Path
+
+
+class TaskStoreNotConfigured(RuntimeError):
+    pass
+
+
+class TaskNotFound(LookupError):
+    pass
+
+
+class TaskConflict(RuntimeError):
+    pass
+
+
+MAX_TASKS_PER_USER = 100
+
+
+def _database_path() -> Path:
+    configured = os.getenv("NOVA_TASK_DB_PATH", "").strip()
+    if not configured:
+        raise TaskStoreNotConfigured("Private task storage is not configured.")
+    path = Path(configured).expanduser()
+    if not path.is_absolute():
+        raise TaskStoreNotConfigured("Task database path must be absolute.")
+    return path
+
+
+@contextmanager
+def _database():
+    path = _database_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    connection = sqlite3.connect(path, timeout=5)
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        connection.close()
+        raise
+    connection.row_factory = sqlite3.Row
+    try:
+        connection.execute("PRAGMA foreign_keys = ON")
+        connection.execute("PRAGMA busy_timeout = 5000")
+        yield connection
+        connection.commit()
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        connection.close()
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _initialize(connection: sqlite3.Connection) -> None:
+    connection.execute("""
+        CREATE TABLE IF NOT EXISTS tasks (
+            id TEXT PRIMARY KEY,
+            owner_sub TEXT NOT NULL,
+            goal TEXT NOT NULL,
+            status TEXT NOT NULL,
+            progress INTEGER NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            events_json TEXT NOT NULL
+        )
+    """)
+    connection.execute(
+        "CREATE INDEX IF NOT EXISTS idx_tasks_owner_updated ON tasks(owner_sub, updated_at DESC)"
+    )
+
+
+def _record(row: sqlite3.Row) -> dict:
+    return {
+        "id": row["id"],
+        "goal": row["goal"],
+        "status": row["status"],
+        "progress": row["progress"],
+        "created_at": row["created_at"],
+        "updated_at": row["updated_at"],
+        "events": json.loads(row["events_json"]),
+        "execution_enabled": False,
+        "notice": "Task intent saved. No worker has started and no computer, file, account, or external action has been executed.",
+    }
+
+
+def create_task(owner_sub: str, goal: str) -> dict:
+    if not isinstance(owner_sub, str) or not owner_sub or len(owner_sub) > 256:
+        raise ValueError("Authenticated user identifier is invalid.")
+    if not isinstance(goal, str) or not goal.strip() or len(goal) > 4000:
+        raise ValueError("Task goal must contain 1 to 4,000 characters.")
+    goal = goal.strip()
+    task_id = str(uuid.uuid4())
+    now = _now()
+    events = [{
+        "at": now,
+        "type": "received",
+        "message": "NOVA saved this task request. It is waiting for a configured worker.",
+    }]
+    with _database() as connection:
+        _initialize(connection)
+        count = connection.execute(
+            "SELECT COUNT(*) AS count FROM tasks WHERE owner_sub = ?",
+            (owner_sub,),
+        ).fetchone()["count"]
+        if count >= MAX_TASKS_PER_USER:
+            raise TaskConflict("Task history limit reached for this account.")
+        connection.execute(
+            """INSERT INTO tasks
+            (id, owner_sub, goal, status, progress, created_at, updated_at, events_json)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+            (task_id, owner_sub, goal, "received", 0, now, now,
+             json.dumps(events, ensure_ascii=False)),
+        )
+        row = connection.execute(
+            "SELECT * FROM tasks WHERE id = ? AND owner_sub = ?",
+            (task_id, owner_sub),
+        ).fetchone()
+    return _record(row)
+
+
+def list_tasks(owner_sub: str, limit: int = 50) -> list[dict]:
+    if type(limit) is not int or not 1 <= limit <= 100:
+        raise ValueError("Task list limit must be between 1 and 100.")
+    with _database() as connection:
+        _initialize(connection)
+        rows = connection.execute(
+            "SELECT * FROM tasks WHERE owner_sub = ? ORDER BY updated_at DESC LIMIT ?",
+            (owner_sub, limit),
+        ).fetchall()
+    return [_record(row) for row in rows]
+
+
+def get_task(owner_sub: str, task_id: str) -> dict:
+    with _database() as connection:
+        _initialize(connection)
+        row = connection.execute(
+            "SELECT * FROM tasks WHERE id = ? AND owner_sub = ?",
+            (task_id, owner_sub),
+        ).fetchone()
+    if row is None:
+        raise TaskNotFound("Task was not found.")
+    return _record(row)
+
+
+def cancel_task(owner_sub: str, task_id: str) -> dict:
+    now = _now()
+    with _database() as connection:
+        _initialize(connection)
+        row = connection.execute(
+            "SELECT * FROM tasks WHERE id = ? AND owner_sub = ?",
+            (task_id, owner_sub),
+        ).fetchone()
+        if row is None:
+            raise TaskNotFound("Task was not found.")
+        if row["status"] not in {"received", "awaiting_approval", "paused"}:
+            raise TaskConflict("This task can no longer be cancelled from its current state.")
+        events = json.loads(row["events_json"])
+        events.append({
+            "at": now,
+            "type": "cancelled",
+            "message": "The task was cancelled before execution.",
+        })
+        connection.execute(
+            "UPDATE tasks SET status = ?, updated_at = ?, events_json = ? WHERE id = ? AND owner_sub = ?",
+            ("cancelled", now, json.dumps(events, ensure_ascii=False), task_id, owner_sub),
+        )
+        updated = connection.execute(
+            "SELECT * FROM tasks WHERE id = ? AND owner_sub = ?",
+            (task_id, owner_sub),
+        ).fetchone()
+    return _record(updated)
