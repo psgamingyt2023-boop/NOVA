@@ -15,7 +15,8 @@ This folder contains the first independently deployable cloud-service component.
 - Server-owned execution-zone and approval policy; the model cannot downgrade an approval requirement.
 - Closed, capability-specific argument schemas; unsupported keys (including shell/script fields), missing required values, wrong types, control characters and credential-bearing form URLs are rejected.
 - Bounded conversation history and request validation.
-- Text-only project bundle validator with strict relative paths, secret-file and private-key exclusions, case-collision checks, and per-file/total size limits. It only validates manifests; it does not write or execute files.
+- Text-only project bundle validator with strict relative paths, secret-file and private-key exclusions, case-collision checks, and per-file/total size limits.
+- Authenticated user-scoped project manifest storage and list/detail APIs, with SQLite persistence, private file permissions, per-account project-count and storage quotas. This stores text manifests only; it does not materialize files or execute code.
 - Authenticated \`POST /v1/artifacts/{kind}\` downloads for \`presentation\`, \`document\`, \`spreadsheet\` and \`pdf\`.
 - In-memory editable PPTX, DOCX, XLSX and text-first PDF generators with bounded schemas; spreadsheet strings are forced to literal text to prevent formula injection.
 - Streaming 1 MB request-body limit for artifact specifications, safe attachment headers, private/no-store caching and content-type sniffing protection.
