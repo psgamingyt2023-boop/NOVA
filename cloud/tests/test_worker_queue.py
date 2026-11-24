@@ -144,3 +144,32 @@ def test_queued_task_can_be_cancelled_before_worker_claim(monkeypatch, tmp_path)
     assert cancelled["status"] == "cancelled"
     assert claim_next_task("worker-a") is None
     assert get_task("user-one", task["id"])["status"] == "cancelled"
+
+
+
+@pytest.mark.parametrize(
+    "mutate",
+    [
+        lambda plan: plan["steps"][0]["arguments"].update({"shell": "whoami"}),
+        lambda plan: plan["steps"][0]["arguments"].update({"project_name": "", "language": "python"}),
+        lambda plan: plan["steps"][0].update({"approval_required": True}),
+        lambda plan: plan["steps"][0].update({"id": 2}),
+        lambda plan: plan["steps"][0].update({"execution_zone": "local_device"}),
+        lambda plan: plan.update({"unexpected": "field"}),
+    ],
+)
+def test_queue_revalidates_forged_or_malformed_plan(monkeypatch, tmp_path, mutate):
+    task = setup_task(monkeypatch, tmp_path)
+    forged = plan_for()
+    mutate(forged)
+    with pytest.raises(ValueError):
+        save_reviewed_plan("user-one", task["id"], forged)
+    assert claim_next_task("worker-a") is None
+
+
+def test_queue_rejects_wrong_tool_argument_schema(monkeypatch, tmp_path):
+    task = setup_task(monkeypatch, tmp_path)
+    malformed = plan_for()
+    malformed["steps"][0]["tool"] = "research"
+    with pytest.raises(ValueError):
+        save_reviewed_plan("user-one", task["id"], malformed)
