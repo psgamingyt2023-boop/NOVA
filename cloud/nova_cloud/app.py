@@ -6,8 +6,9 @@ not yet execute desktop actions or run autonomous coding jobs.
 import json
 import os
 from typing import Literal
+import hmac
 
-from fastapi import Depends, FastAPI, HTTPException, Request, status
+from fastapi import Depends, FastAPI, Header, HTTPException, Request, status
 from fastapi.responses import Response, StreamingResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field, model_validator
@@ -19,6 +20,10 @@ from nova_cloud.auth import AuthenticationConfigurationError, authenticate_beare
 from nova_cloud.gateway import GatewayNotConfigured, GatewayRequestError, stream_chat
 from nova_cloud.orchestrator import PlanValidationError, plan_task
 from nova_cloud.research import ResearchNotConfigured, ResearchUnavailable, search_public_web
+from nova_cloud.worker_queue import (
+    QueueConflict, QueueNotConfigured, approve_reviewed_plan, claim_next_task,
+    finish_task, heartbeat_task, save_reviewed_plan,
+)
 from nova_cloud.task_store import (
     TaskConflict, TaskNotFound, TaskStoreNotConfigured,
     cancel_task, create_task, get_task, list_tasks,
@@ -68,6 +73,31 @@ class ResearchRequest(BaseModel):
 
 class CreateTaskRequest(BaseModel):
     goal: str = Field(min_length=1, max_length=4000)
+
+
+class ReviewedPlanRequest(BaseModel):
+    plan: dict
+
+
+class ApprovePlanRequest(BaseModel):
+    plan_hash: str = Field(min_length=64, max_length=64)
+
+
+class WorkerClaimRequest(BaseModel):
+    worker_id: str = Field(min_length=1, max_length=100)
+    lease_seconds: int = Field(default=90, ge=15, le=300)
+
+
+class WorkerHeartbeatRequest(BaseModel):
+    worker_id: str = Field(min_length=1, max_length=100)
+    progress: int = Field(ge=0, le=99)
+    message: str = Field(min_length=1, max_length=300)
+    lease_seconds: int = Field(default=90, ge=15, le=300)
+
+
+class WorkerFinishRequest(BaseModel):
+    worker_id: str = Field(min_length=1, max_length=100)
+    result_summary: str = Field(min_length=1, max_length=1000)
 
 
 def require_user(
@@ -237,6 +267,108 @@ def stop_task(
         raise HTTPException(status_code=404, detail="Task was not found.") from error
     except TaskConflict as error:
         raise HTTPException(status_code=409, detail=str(error)) from error
+    except TaskStoreNotConfigured as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
+
+
+def require_worker(worker_token: str | None = Header(default=None, alias="X-NOVA-Worker-Token")):
+    expected = os.getenv("NOVA_WORKER_TOKEN", "").strip()
+    if len(expected) < 32 or not worker_token or not hmac.compare_digest(worker_token, expected):
+        raise HTTPException(status_code=401, detail="Worker authentication required.")
+    return True
+
+
+@app.post("/v1/tasks/{task_id}/plan")
+def attach_reviewed_plan(
+    task_id: str,
+    request: ReviewedPlanRequest,
+    user: dict = Depends(require_user),
+):
+    """Validate and save a plan for the user to inspect; never executes it."""
+    if len(task_id) > 36:
+        raise HTTPException(status_code=404, detail="Task was not found.")
+    try:
+        task = get_task(user["sub"], task_id)
+        from nova_cloud.orchestrator import validate_plan
+        validated = validate_plan(json.dumps(request.plan), task["goal"])
+        return save_reviewed_plan(user["sub"], task_id, validated)
+    except TaskNotFound as error:
+        raise HTTPException(status_code=404, detail="Task was not found.") from error
+    except (PlanValidationError, ValueError) as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    except QueueConflict as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+    except TaskStoreNotConfigured as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
+
+
+@app.post("/v1/tasks/{task_id}/approve")
+def approve_task_plan(
+    task_id: str,
+    request: ApprovePlanRequest,
+    user: dict = Depends(require_user),
+):
+    if len(task_id) > 36:
+        raise HTTPException(status_code=404, detail="Task was not found.")
+    try:
+        return approve_reviewed_plan(user["sub"], task_id, request.plan_hash)
+    except TaskNotFound as error:
+        raise HTTPException(status_code=404, detail="Task was not found.") from error
+    except QueueConflict as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    except TaskStoreNotConfigured as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
+
+
+@app.post("/v1/worker/claim")
+def worker_claim(
+    request: WorkerClaimRequest,
+    _worker: bool = Depends(require_worker),
+):
+    try:
+        return {"task": claim_next_task(request.worker_id, request.lease_seconds)}
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    except TaskStoreNotConfigured as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
+
+
+@app.post("/v1/worker/{task_id}/heartbeat")
+def worker_heartbeat(
+    task_id: str,
+    request: WorkerHeartbeatRequest,
+    _worker: bool = Depends(require_worker),
+):
+    try:
+        return heartbeat_task(
+            request.worker_id, task_id, request.progress, request.message, request.lease_seconds
+        )
+    except TaskNotFound as error:
+        raise HTTPException(status_code=404, detail="Task was not found.") from error
+    except QueueConflict as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    except TaskStoreNotConfigured as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
+
+
+@app.post("/v1/worker/{task_id}/finish")
+def worker_finish(
+    task_id: str,
+    request: WorkerFinishRequest,
+    _worker: bool = Depends(require_worker),
+):
+    try:
+        return finish_task(request.worker_id, task_id, request.result_summary)
+    except TaskNotFound as error:
+        raise HTTPException(status_code=404, detail="Task was not found.") from error
+    except QueueConflict as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
     except TaskStoreNotConfigured as error:
         raise HTTPException(status_code=503, detail=str(error)) from error
 
