@@ -166,7 +166,7 @@ def cancel_task(owner_sub: str, task_id: str) -> dict:
         ).fetchone()
         if row is None:
             raise TaskNotFound("Task was not found.")
-        if row["status"] not in {"received", "awaiting_approval", "paused"}:
+        if row["status"] not in {"received", "awaiting_approval", "queued", "paused"}:
             raise TaskConflict("This task can no longer be cancelled from its current state.")
         events = json.loads(row["events_json"])
         events.append({
@@ -174,6 +174,15 @@ def cancel_task(owner_sub: str, task_id: str) -> dict:
             "type": "cancelled",
             "message": "The task was cancelled before execution.",
         })
+        # If a reviewed task is queued, atomically invalidate its queue record too.
+        table = connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'task_execution'"
+        ).fetchone()
+        if table and row["status"] == "queued":
+            connection.execute(
+                "UPDATE task_execution SET state = 'cancelled', updated_at = ? WHERE task_id = ? AND owner_sub = ? AND state = 'queued'",
+                (now, task_id, owner_sub),
+            )
         connection.execute(
             "UPDATE tasks SET status = ?, updated_at = ?, events_json = ? WHERE id = ? AND owner_sub = ?",
             ("cancelled", now, json.dumps(events, ensure_ascii=False), task_id, owner_sub),
