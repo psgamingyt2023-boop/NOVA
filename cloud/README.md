@@ -11,6 +11,7 @@ This folder contains the first independently deployable cloud-service component.
 - Server-side Vercel AI Gateway adapter using the OpenAI-compatible Chat Completions API.
 - Server-side-only model credentials; no provider key is sent to the desktop.
 - Server-sent events (SSE) for streamed assistant text.
+- Authenticated `/v1/research` endpoint for source-aware public web search through a NOVA-operated or configured SearXNG metasearch instance. This avoids requiring a Google Search API key for public web queries when the search instance is configured with supported engines; it does not access private Google accounts.
 - An authenticated \`/v1/plan\` endpoint that turns a task into a bounded, typed proposal.
 - Server-owned execution-zone and approval policy; the model cannot downgrade an approval requirement.
 - Closed, capability-specific argument schemas; unsupported keys (including shell/script fields), missing required values, wrong types, control characters and credential-bearing form URLs are rejected.
@@ -40,7 +41,7 @@ Set these variables in the cloud host's encrypted environment settings:
 
 Never commit real values to Git or put the Gateway key in the desktop application. Use a unique high-entropy access token and rotate it if exposed. The OIDC validator is only an authentication foundation. The desktop sign-in/PKCE flow, refresh-token lifecycle, account linking and user revocation controls are not implemented; do not distribute this preview broadly.
 
-AI Gateway requests may incur model-provider charges. An account holder must approve and configure billing before enabling live inference. Set provider/model budgets and usage alerts in the hosting/provider dashboards.
+Public web research uses the configured SearXNG service and has no per-query Google API key requirement, but hosting and search-engine availability still depend on that service and its configured engines. Public search results are not private Google account access. AI Gateway requests may incur model-provider charges. An account holder must approve and configure billing before enabling live inference. Set provider/model budgets and usage alerts in the hosting/provider dashboards.
 
 ## Run locally for development
 
