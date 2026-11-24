@@ -12,7 +12,7 @@ def test_plan_policy_is_assigned_by_nova_not_model():
             {
                 "tool": "create_code_project",
                 "description": "Generate the project in an isolated cloud workspace.",
-                "arguments": {"language": "python", "project_name": "attendance-demo"},
+                "arguments": {"language": "python", "project_name": "attendance-demo", "description": "A student attendance tracker."},
             },
             {
                 "tool": "install_local_software",
@@ -50,7 +50,7 @@ def test_plan_rejects_model_supplied_approval_override():
         "steps": [{
             "tool": "change_system_settings",
             "description": "Change a setting.",
-            "arguments": {"setting": "example"},
+            "arguments": {"setting": "example", "requested_value": "enabled"},
             "approval_required": False,
         }],
     })
