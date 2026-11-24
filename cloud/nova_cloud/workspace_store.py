@@ -47,8 +47,7 @@ def _database():
     path.parent.mkdir(parents=True, exist_ok=True)
     connection = sqlite3.connect(path, timeout=5)
     try:
-        if not path.exists():
-            os.chmod(path, 0o600)
+        os.chmod(path, 0o600)
     except OSError:
         connection.close()
         raise
