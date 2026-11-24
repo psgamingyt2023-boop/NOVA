@@ -3,7 +3,7 @@ import pytest
 from nova_cloud.task_store import TaskNotFound, create_task
 from nova_cloud.worker_queue import (
     QueueConflict, approve_reviewed_plan, claim_next_task, finish_task,
-    heartbeat_task, save_reviewed_plan,
+    acknowledge_cancellation, heartbeat_task, save_reviewed_plan,
 )
 
 
@@ -173,3 +173,33 @@ def test_queue_rejects_wrong_tool_argument_schema(monkeypatch, tmp_path):
     malformed["steps"][0]["tool"] = "research"
     with pytest.raises(ValueError):
         save_reviewed_plan("user-one", task["id"], malformed)
+
+
+def test_running_task_cancellation_is_cooperative_and_blocks_completion(monkeypatch, tmp_path):
+    from nova_cloud.task_store import cancel_task, get_task
+    task = setup_task(monkeypatch, tmp_path)
+    saved = save_reviewed_plan("user-one", task["id"], plan_for())
+    approve_reviewed_plan("user-one", task["id"], saved["plan_hash"])
+    claim_next_task("worker-a")
+    requested = cancel_task("user-one", task["id"])
+    assert requested["status"] == "cancel_requested"
+    assert requested["worker_claimed"] is True
+    heartbeat = heartbeat_task("worker-a", task["id"], 55, "Reached a safe checkpoint")
+    assert heartbeat["cancellation_requested"] is True
+    with pytest.raises(QueueConflict, match="non-cancelled"):
+        finish_task("worker-a", task["id"], "Should not complete after cancellation.")
+    acknowledged = acknowledge_cancellation("worker-a", task["id"])
+    assert acknowledged["state"] == "cancelled"
+    assert get_task("user-one", task["id"])["status"] == "cancelled"
+    assert claim_next_task("worker-b") is None
+
+
+def test_only_owning_worker_can_acknowledge_cancellation(monkeypatch, tmp_path):
+    from nova_cloud.task_store import cancel_task
+    task = setup_task(monkeypatch, tmp_path)
+    saved = save_reviewed_plan("user-one", task["id"], plan_for())
+    approve_reviewed_plan("user-one", task["id"], saved["plan_hash"])
+    claim_next_task("worker-a")
+    cancel_task("user-one", task["id"])
+    with pytest.raises(QueueConflict, match="does not own"):
+        acknowledge_cancellation("worker-b", task["id"])
