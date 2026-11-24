@@ -43,3 +43,28 @@ def test_cancelled_task_cannot_be_cancelled_again(monkeypatch, tmp_path):
 def test_task_goal_is_bounded():
     with pytest.raises(ValueError):
         create_task("user-one", "x" * 4001)
+
+
+
+def test_task_event_history_is_bounded(monkeypatch, tmp_path):
+    import json
+    import sqlite3
+
+    from nova_cloud.task_store import MAX_TASK_EVENTS
+
+    database = tmp_path / "tasks.sqlite3"
+    monkeypatch.setenv("NOVA_TASK_DB_PATH", str(database))
+    task = create_task("user-one", "Prepare a presentation.")
+    events = [
+        {"at": f"2026-01-01T00:00:{index % 60:02d}+00:00", "type": "progress", "message": str(index)}
+        for index in range(MAX_TASK_EVENTS + 40)
+    ]
+    with sqlite3.connect(database) as connection:
+        connection.execute(
+            "UPDATE tasks SET events_json = ? WHERE id = ?",
+            (json.dumps(events), task["id"]),
+        )
+
+    cancelled = cancel_task("user-one", task["id"])
+    assert len(cancelled["events"]) == MAX_TASK_EVENTS
+    assert cancelled["events"][-1]["type"] == "cancelled"
