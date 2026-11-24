@@ -266,3 +266,56 @@ def test_public_research_validates_result_limit():
         json={"query": "Python documentation", "limit": 99},
     )
     assert response.status_code == 422
+
+
+def test_task_api_requires_authentication():
+    response = client.post("/v1/tasks", json={"goal": "Build a notes app."})
+    assert response.status_code == 401
+
+
+def test_task_api_requires_private_storage_configuration(monkeypatch):
+    monkeypatch.delenv("NOVA_TASK_DB_PATH", raising=False)
+    response = client.post("/v1/tasks", headers=AUTH, json={"goal": "Build a notes app."})
+    assert response.status_code == 503
+
+
+def test_task_api_creates_lists_reads_and_cancels_task(monkeypatch, tmp_path):
+    monkeypatch.setenv("NOVA_TASK_DB_PATH", str(tmp_path / "private" / "tasks.sqlite3"))
+    created = client.post(
+        "/v1/tasks",
+        headers=AUTH,
+        json={"goal": "Create a simple notes app."},
+    )
+    assert created.status_code == 201, created.text
+    task = created.json()
+    assert task["status"] == "received"
+    assert task["execution_enabled"] is False
+    assert "No worker has started" in task["notice"]
+
+    listed = client.get("/v1/tasks", headers=AUTH)
+    assert listed.status_code == 200
+    assert listed.json()["tasks"][0]["id"] == task["id"]
+
+    detail = client.get(f"/v1/tasks/{task['id']}", headers=AUTH)
+    assert detail.status_code == 200
+    assert detail.json()["goal"] == "Create a simple notes app."
+
+    cancelled = client.post(f"/v1/tasks/{task['id']}/cancel", headers=AUTH)
+    assert cancelled.status_code == 200
+    assert cancelled.json()["status"] == "cancelled"
+
+
+def test_task_api_rejects_invalid_goal_and_limit(monkeypatch, tmp_path):
+    monkeypatch.setenv("NOVA_TASK_DB_PATH", str(tmp_path / "tasks.sqlite3"))
+    response = client.post("/v1/tasks", headers=AUTH, json={"goal": " "})
+    assert response.status_code == 422
+    response = client.get("/v1/tasks?limit=101", headers=AUTH)
+    assert response.status_code == 422
+
+
+def test_task_api_does_not_allow_cancelling_twice(monkeypatch, tmp_path):
+    monkeypatch.setenv("NOVA_TASK_DB_PATH", str(tmp_path / "tasks.sqlite3"))
+    created = client.post("/v1/tasks", headers=AUTH, json={"goal": "Research a topic."})
+    task_id = created.json()["id"]
+    assert client.post(f"/v1/tasks/{task_id}/cancel", headers=AUTH).status_code == 200
+    assert client.post(f"/v1/tasks/{task_id}/cancel", headers=AUTH).status_code == 409
