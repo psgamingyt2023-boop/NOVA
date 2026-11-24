@@ -6,6 +6,7 @@ itself. No step is executed by this module.
 """
 import json
 from typing import Any
+from urllib.parse import urlsplit
 
 from nova_cloud.gateway import generate_plan_json, GatewayNotConfigured, GatewayRequestError
 
@@ -81,11 +82,22 @@ def _validate_arguments(tool: str, arguments: Any, step_number: int) -> dict:
 
     for key, value in arguments.items():
         if key in STRING_LIMITS:
-            if not isinstance(value, str) or not value.strip() or len(value) > STRING_LIMITS[key]:
+            if (
+                not isinstance(value, str) or not value.strip()
+                or len(value) > STRING_LIMITS[key]
+                or any(ord(char) < 32 and char not in "\\t" for char in value)
+            ):
                 raise PlanValidationError(
-                    f"Task step {step_number} argument '{key}' must be a non-empty string "
+                    f"Task step {step_number} argument '{key}' must be a non-empty, plain-text string "
                     f"of at most {STRING_LIMITS[key]} characters."
                 )
+            if key == "url":
+                parsed = urlsplit(value.strip())
+                if (
+                    parsed.scheme not in {"https", "http"} or not parsed.hostname
+                    or parsed.username or parsed.password
+                ):
+                    raise PlanValidationError("Form URL must be a valid HTTP or HTTPS URL without embedded credentials.")
         elif key in LIST_LIMITS:
             max_items, max_length = LIST_LIMITS[key]
             if (
