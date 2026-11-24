@@ -7,18 +7,18 @@ This folder contains the first independently deployable cloud-service component.
 - FastAPI service with a public liveness endpoint.
 - Bearer-token protected status, streamed chat, task-planning and artifact endpoints.
 - Production OIDC/JWKS validation with issuer, audience, expiry, issued-at and subject checks.
-- Static development bearer token is rejected when \`NOVA_ENV=production\`.
+- Static development bearer token is rejected when `NOVA_ENV=production`.
 - Server-side Vercel AI Gateway adapter using the OpenAI-compatible Chat Completions API.
 - Server-side-only model credentials; no provider key is sent to the desktop.
 - Server-sent events (SSE) for streamed assistant text.
 - Authenticated `/v1/research` endpoint for source-aware public web search through a NOVA-operated or configured SearXNG metasearch instance. This avoids requiring a Google Search API key for public web queries when the search instance is configured with supported engines; it does not access private Google accounts.
-- An authenticated \`/v1/plan\` endpoint that turns a task into a bounded, typed proposal.
+- An authenticated `/v1/plan` endpoint that turns a task into a bounded, typed proposal.
 - Server-owned execution-zone and approval policy; the model cannot downgrade an approval requirement.
 - Closed, capability-specific argument schemas; unsupported keys (including shell/script fields), missing required values, wrong types, control characters and credential-bearing form URLs are rejected.
 - Bounded conversation history and request validation.
 - Text-only project bundle validator with strict relative paths, secret-file and private-key exclusions, case-collision checks, and per-file/total size limits.
 - Authenticated user-scoped project manifest storage and list/detail APIs, with SQLite persistence, private file permissions, per-account project-count and storage quotas. This stores text manifests only; it does not materialize files or execute code.
-- Authenticated \`POST /v1/artifacts/{kind}\` downloads for \`presentation\`, \`document\`, \`spreadsheet\` and \`pdf\`.
+- Authenticated `POST /v1/artifacts/{kind}` downloads for `presentation`, `document`, `spreadsheet` and `pdf`.
 - In-memory editable PPTX, DOCX, XLSX and text-first PDF generators with bounded schemas; spreadsheet strings are forced to literal text to prevent formula injection.
 - Streaming 1 MB request-body limit for artifact specifications, safe attachment headers, private/no-store caching and content-type sniffing protection.
 - Tests for authentication, validation, artifact formats/download headers, request limits, configuration and health checks.
@@ -31,23 +31,26 @@ This is **not** the autonomous agent release. The durable task ledger records ta
 
 Set these variables in the cloud host's encrypted environment settings:
 
-- \`NOVA_ENV=production\`: enables production authentication requirements.
-- \`NOVA_OIDC_ISSUER\`: exact issuer URL configured by the chosen identity provider.
-- \`NOVA_OIDC_AUDIENCE\`: API audience/client resource identifier expected in access tokens.
-- \`NOVA_OIDC_JWKS_URL\`: HTTPS JWKS endpoint for the issuer's signing keys.
-- \`NOVA_CLOUD_ACCESS_TOKEN\`: development-only shared token; accepted only when OIDC is not configured and \`NOVA_ENV\` is not production.
-- \`AI_GATEWAY_API_KEY\`: a Vercel AI Gateway key. Keep it server-side only.
-- \`NOVA_MODEL\`: a currently supported Gateway model identifier (provider/model format).
+- `NOVA_ENV=production`: enables production authentication requirements.
+- `NOVA_OIDC_ISSUER`: exact issuer URL configured by the chosen identity provider.
+- `NOVA_OIDC_AUDIENCE`: API audience/client resource identifier expected in access tokens.
+- `NOVA_OIDC_JWKS_URL`: HTTPS JWKS endpoint for the issuer's signing keys.
+- `NOVA_CLOUD_ACCESS_TOKEN`: development-only shared token; accepted only when OIDC is not configured and `NOVA_ENV` is not production.
+- `AI_GATEWAY_API_KEY`: a Vercel AI Gateway key. Keep it server-side only.
+- `NOVA_MODEL`: a currently supported Gateway model identifier (provider/model format).
+- `NOVA_SEARCH_URL`: base HTTPS URL of the trusted SearXNG instance used for public research.
+- `NOVA_TASK_DB_PATH`: absolute path to the private, persistent SQLite task-ledger database.
+- `NOVA_WORKSPACE_DB_PATH`: absolute path to the private, persistent SQLite project-manifest database.
 
-Never commit real values to Git or put the Gateway key in the desktop application. Use a unique high-entropy access token and rotate it if exposed. The OIDC validator is only an authentication foundation. The desktop sign-in/PKCE flow, refresh-token lifecycle, account linking and user revocation controls are not implemented; do not distribute this preview broadly.
+Never commit real values to Git or put the Gateway key in the desktop application. Configure both SQLite paths on private persistent storage; the service creates the database files and parent directories. Use a unique high-entropy access token and rotate it if exposed. The OIDC validator is only an authentication foundation. The desktop sign-in/PKCE flow, refresh-token lifecycle, account linking and user revocation controls are not implemented; do not distribute this preview broadly.
 
-Public web research uses the configured SearXNG service and has no per-query Google API key requirement, but hosting and search-engine availability still depend on that service and its configured engines. Public search results are not private Google account access. AI Gateway requests may incur model-provider charges. An account holder must approve and configure billing before enabling live inference. Set provider/model budgets and usage alerts in the hosting/provider dashboards.
+Public web research uses the configured SearXNG service and has no per-query Google API key requirement, but hosting and search-engine availability still depend on that service and its configured engines. Task history and project manifests use SQLite in this prototype; Firebase is not currently wired in. Firebase Authentication could be adopted as an OIDC identity provider after issuer/JWKS compatibility is verified, while Firestore would require a deliberate storage migration and security-rules design. Public search results are not private Google account access. AI Gateway requests may incur model-provider charges. An account holder must approve and configure billing before enabling live inference. Set provider/model budgets and usage alerts in the hosting/provider dashboards.
 
 ## Run locally for development
 
 Requires Python 3.11 or newer.
 
-\`\`\`powershell
+```powershell
 cd cloud
 py -3.12 -m venv .venv
 .venv\\Scripts\\Activate.ps1
@@ -57,32 +60,34 @@ $env:NOVA_CLOUD_ACCESS_TOKEN = "replace-with-a-long-random-development-token"
 $env:AI_GATEWAY_API_KEY = "set-only-in-your-private-shell"
 $env:NOVA_MODEL = "provider/model-from-the-current-gateway-catalog"
 uvicorn nova_cloud.app:app --host 127.0.0.1 --port 8765
-\`\`\`
+```
 
-Health check: \`GET http://127.0.0.1:8765/health\`.
+Health check: `GET http://127.0.0.1:8765/health`.
 
-Authenticated chat: \`POST /v1/chat\` with a JSON body:
+Authenticated chat: `POST /v1/chat` with a JSON body:
 
-\`\`\`json
+```json
 {
   "messages": [
     {"role": "user", "content": "Hello, NOVA."}
   ]
 }
-\`\`\`
+```
 
-The response is an SSE stream with \`delta\`, \`done\`, or \`error\` events.
+The response is an SSE stream with `delta`, `done`, or `error` events.
 
-Artifact generation: \`POST /v1/artifacts/presentation\`, \`/document\`, \`/spreadsheet\`, or \`/pdf\`. Send the corresponding bounded JSON specification and use the returned attachment as a download. This API does not persist files or execute user code.
+Artifact generation: `POST /v1/artifacts/presentation`, `/document`, `/spreadsheet`, or `/pdf`. Send the corresponding bounded JSON specification and use the returned attachment as a download. This API does not persist files or execute user code.
 
-Authenticated task planning: \`POST /v1/plan\` with \`{"task":"Create a PowerPoint about the water cycle."}\`. The service returns a maximum of 12 proposed steps. NOVA's cloud service assigns approval requirements and execution zones using server-owned policy; the endpoint does not run any step.
+Task ledger: set `NOVA_TASK_DB_PATH` to an absolute private path before using `POST /v1/tasks`, `GET /v1/tasks`, task detail, or cancellation endpoints. Project manifests: set `NOVA_WORKSPACE_DB_PATH` before using `/v1/projects`. Public research: set `NOVA_SEARCH_URL` to a trusted HTTPS SearXNG base URL before calling `/v1/research`.
+
+Authenticated task planning: `POST /v1/plan` with `{"task":"Create a PowerPoint about the water cycle."}`. The service returns a maximum of 12 proposed steps. NOVA's cloud service assigns approval requirements and execution zones using server-owned policy; the endpoint does not run any step.
 
 ## Tests
 
-\`\`\`powershell
+```powershell
 $env:PYTHONPATH = "."
 python -m pytest -q
-\`\`\`
+```
 
 ## Deployment notes
 
