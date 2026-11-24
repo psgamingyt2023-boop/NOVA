@@ -85,7 +85,7 @@ def _validate_arguments(tool: str, arguments: Any, step_number: int) -> dict:
             if (
                 not isinstance(value, str) or not value.strip()
                 or len(value) > STRING_LIMITS[key]
-                or any(ord(char) < 32 and char not in "\\t" for char in value)
+                or any(ord(char) < 32 for char in value)
             ):
                 raise PlanValidationError(
                     f"Task step {step_number} argument '{key}' must be a non-empty, plain-text string "
