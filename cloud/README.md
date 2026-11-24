@@ -16,7 +16,7 @@ It is deliberately separate from the Windows desktop runtime.
 - Server-owned execution-zone and approval policy; the model cannot downgrade an approval requirement.
 - Closed, capability-specific argument schemas; unsupported keys (including shell/script fields), missing required values, wrong types, control characters and credential-bearing form URLs are rejected.
 - Bounded conversation history and request validation.
-- Tests for authentication, validation, configuration and health checks.
+- Text-only project bundle validator with strict relative paths, secret-file and private-key exclusions, case-collision checks, and per-file/total size limits. It only validates manifests; it does not write or execute files.\n- Tests for authentication, validation, configuration and health checks.
 
 ## What is not implemented yet
 
@@ -77,11 +77,11 @@ python -m pytest -q
 
 ## Deployment notes
 
-Deploy this folder as a Python ASGI service on a host that supports long-lived HTTP streaming. Configure the three secrets/settings above in the host dashboard, not in Git. Before exposing it to real users, complete the desktop OIDC sign-in/PKCE flow, refresh-token lifecycle, user revocation, durable storage/queueing, quotas, rate limiting, origin/network restrictions where applicable, monitoring, data-retention controls and an incident-response process. The first release should use private preview access only.
+Deploy this folder as a Python ASGI service on a host that supports long-lived HTTP streaming. Configure the required authentication and AI Gateway environment variables above in the host dashboard, not in Git. Before exposing it to real users, complete the desktop OIDC sign-in/PKCE flow, refresh-token lifecycle, user revocation, durable storage/queueing, quotas, rate limiting, origin/network restrictions where applicable, monitoring, data-retention controls and an incident-response process. The first release should use private preview access only.
 
 
 ## Continuous integration
 
 GitHub Actions runs the cloud API test suite independently when files under this folder change. A green test run validates the API contract and basic authentication behavior; it does not mean a cloud deployment or live model request has been provisioned.
 
-Authenticated task planning: `POST http://127.0.0.1:8765/v1/plan` with `{"task":"Create a PowerPoint about the water cycle."}`. The service returns a maximum of 12 proposed steps. NOVA assigns approval requirements and execution zones locally; the endpoint does not run any step.
+Authenticated task planning: `POST http://127.0.0.1:8765/v1/plan` with `{"task":"Create a PowerPoint about the water cycle."}`. The service returns a maximum of 12 proposed steps. NOVA's cloud service assigns approval requirements and execution zones using server-owned policy; the endpoint does not run any step.
