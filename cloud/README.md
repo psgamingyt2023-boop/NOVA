@@ -13,6 +13,8 @@ This folder contains the first independently deployable cloud-service component.
 - Server-sent events (SSE) for streamed assistant text.
 - Authenticated `/v1/research` endpoint for source-aware public web search through a NOVA-operated or configured SearXNG metasearch instance. This avoids requiring a Google Search API key for public web queries when the search instance is configured with supported engines; it does not access private Google accounts.
 - An authenticated `/v1/plan` endpoint that turns a task into a bounded, typed proposal.
+- An approval-gated worker queue: plans must match the saved task, contain only cloud-workspace capabilities, and be explicitly approved by hash before a worker can claim them.
+- Internal worker endpoints with a separate high-entropy secret, atomic SQLite leases, bounded retries, heartbeat/progress reporting, and completion events. These are queue-control primitives only; they do not run code or tools.
 - Server-owned execution-zone and approval policy; the model cannot downgrade an approval requirement.
 - Closed, capability-specific argument schemas; unsupported keys (including shell/script fields), missing required values, wrong types, control characters and credential-bearing form URLs are rejected.
 - Bounded conversation history and request validation.
@@ -25,7 +27,7 @@ This folder contains the first independently deployable cloud-service component.
 
 ## What is not implemented yet
 
-This is **not** the autonomous agent release. The durable task ledger records task intent and cancellation, but there is not yet a background worker to plan, claim, or execute tasks. It also does not yet have isolated coding sandboxes, browser automation, desktop tools, persistent artifact storage, desktop sign-in/PKCE screens, usage quotas, or billing controls. Generated artifacts are returned directly from memory and are not saved in cloud workspaces. The chat endpoint cannot execute computer actions. The planner only proposes typed, schema-validated steps; it does not execute them. Do not present this service as a completed autonomous assistant.
+This is **not** the autonomous agent release. The durable task ledger records task intent and cancellation. The queue can store a validated cloud-only plan, require approval of its exact SHA-256 hash, grant a bounded lease to a trusted worker, and record progress. There is not yet a background worker process to poll the queue or execute any capability. It also does not yet have isolated coding sandboxes, browser automation, desktop tools, persistent artifact storage, desktop sign-in/PKCE screens, usage quotas, or billing controls. Generated artifacts are returned directly from memory and are not saved in cloud workspaces. The chat endpoint cannot execute computer actions. The planner only proposes typed, schema-validated steps; it does not execute them. Do not present this service as a completed autonomous assistant.
 
 ## Configuration
 
@@ -39,7 +41,8 @@ Set these variables in the cloud host's encrypted environment settings:
 - `AI_GATEWAY_API_KEY`: a Vercel AI Gateway key. Keep it server-side only.
 - `NOVA_MODEL`: a currently supported Gateway model identifier (provider/model format).
 - `NOVA_SEARCH_URL`: base HTTPS URL of the trusted SearXNG instance used for public research.
-- `NOVA_TASK_DB_PATH`: absolute path to the private, persistent SQLite task-ledger database.
+- `NOVA_TASK_DB_PATH`: absolute path to the private, persistent SQLite task-ledger and worker-queue database.
+- `NOVA_WORKER_TOKEN`: high-entropy worker-only shared secret (at least 32 characters); never place this in the desktop application.
 - `NOVA_WORKSPACE_DB_PATH`: absolute path to the private, persistent SQLite project-manifest database.
 
 Never commit real values to Git or put the Gateway key in the desktop application. Configure both SQLite paths on private persistent storage; the service creates the database files and parent directories. Use a unique high-entropy access token and rotate it if exposed. The OIDC validator is only an authentication foundation. The desktop sign-in/PKCE flow, refresh-token lifecycle, account linking and user revocation controls are not implemented; do not distribute this preview broadly.
@@ -54,7 +57,7 @@ The existing OIDC/JWKS validator can be configured to accept Firebase Authentica
 
 The desktop/client must obtain a Firebase **ID token** through Firebase Authentication and send it as the bearer token. This is an optional identity-provider configuration, not a Firebase database integration. Before production use, add recent-authentication checks for sensitive account operations, test key rotation and revocation behavior, and complete NOVA's desktop PKCE/session lifecycle. Never ship a Firebase service-account private key in NOVA's desktop installer.
 
-Public web research uses the configured SearXNG service and has no per-query Google API key requirement, but hosting and search-engine availability still depend on that service and its configured engines. Task history and project manifests use SQLite in this prototype; Firebase is not currently wired in. Firebase Authentication could be adopted as an OIDC identity provider after issuer/JWKS compatibility is verified, while Firestore would require a deliberate storage migration and security-rules design. Public search results are not private Google account access. AI Gateway requests may incur model-provider charges. An account holder must approve and configure billing before enabling live inference. Set provider/model budgets and usage alerts in the hosting/provider dashboards.
+Public web research uses the configured SearXNG service and has no per-query Google API key requirement, but hosting and search-engine availability still depend on that service and its configured engines. Task history and project manifests use SQLite in this prototype; Firebase Authentication ID-token validation is supported through the OIDC/JWKS configuration above, but the desktop sign-in flow is not connected and Firestore is not wired in. A Firestore migration would require a deliberate storage adapter, transaction model and security-rules design. Public search results are not private Google account access. AI Gateway requests may incur model-provider charges. An account holder must approve and configure billing before enabling live inference. Set provider/model budgets and usage alerts in the hosting/provider dashboards.
 
 ## Run locally for development
 
@@ -88,7 +91,7 @@ The response is an SSE stream with `delta`, `done`, or `error` events.
 
 Artifact generation: `POST /v1/artifacts/presentation`, `/document`, `/spreadsheet`, or `/pdf`. Send the corresponding bounded JSON specification and use the returned attachment as a download. This API does not persist files or execute user code.
 
-Task ledger: set `NOVA_TASK_DB_PATH` to an absolute private path before using `POST /v1/tasks`, `GET /v1/tasks`, task detail, or cancellation endpoints. Project manifests: set `NOVA_WORKSPACE_DB_PATH` before using `/v1/projects`. Public research: set `NOVA_SEARCH_URL` to a trusted HTTPS SearXNG base URL before calling `/v1/research`.
+Task ledger: set `NOVA_TASK_DB_PATH` to an absolute private path before using `POST /v1/tasks`, `GET /v1/tasks`, task detail, or cancellation endpoints. A trusted client can submit a validated proposal to `POST /v1/tasks/{id}/plan`, display the returned plan and hash, then send that exact hash to `POST /v1/tasks/{id}/approve` after user approval. Internal worker endpoints are `POST /v1/worker/claim`, `POST /v1/worker/{id}/heartbeat`, and `POST /v1/worker/{id}/finish`; they require `X-NOVA-Worker-Token` and the separate `NOVA_WORKER_TOKEN` secret. Project manifests: set `NOVA_WORKSPACE_DB_PATH` before using `/v1/projects`. Public research: set `NOVA_SEARCH_URL` to a trusted HTTPS SearXNG base URL before calling `/v1/research`.
 
 Authenticated task planning: `POST /v1/plan` with `{"task":"Create a PowerPoint about the water cycle."}`. The service returns a maximum of 12 proposed steps. NOVA's cloud service assigns approval requirements and execution zones using server-owned policy; the endpoint does not run any step.
 
@@ -101,7 +104,7 @@ python -m pytest -q
 
 ## Deployment notes
 
-Deploy this folder as a Python ASGI service on a host that supports long-lived HTTP streaming. Configure the required authentication and AI Gateway environment variables above in the host dashboard, not in Git. Before exposing it to real users, complete the desktop OIDC sign-in/PKCE flow, refresh-token lifecycle, user revocation, a trusted background worker and isolated coding sandbox, quotas, rate limiting, origin/network restrictions where applicable, monitoring, data-retention controls and an incident-response process. Use private persistent volumes for both SQLite paths; do not use ephemeral serverless storage for task or project records. The first release should use private preview access only.
+Deploy this folder as a Python ASGI service on a host that supports long-lived HTTP streaming. Configure the required authentication and AI Gateway environment variables above in the host dashboard, not in Git. Before exposing it to real users, complete the desktop OIDC sign-in/PKCE flow, refresh-token lifecycle, user revocation, a trusted background worker and isolated coding sandbox, per-worker credentials/rotation, quotas, rate limiting, origin/network restrictions where applicable, monitoring, data-retention controls and an incident-response process. Do not start a worker against this preview until its sandbox and tool allowlist have been independently reviewed. Use private persistent volumes for both SQLite paths; do not use ephemeral serverless storage for task or project records. The first release should use private preview access only.
 
 ## Continuous integration
 
