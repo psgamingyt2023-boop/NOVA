@@ -90,6 +90,7 @@ def _record(row: sqlite3.Row) -> dict:
         "awaiting_approval": "A plan is ready for review. No worker has started.",
         "queued": "The reviewed plan is approved and queued. No worker has claimed it.",
         "running": "A worker lease is active. Queue status does not prove that code or tools have executed.",
+        "cancel_requested": "Cancellation requested. The worker must stop at its next safe checkpoint.",
         "completed": "A worker reported completion. Verify delivered files and test results independently.",
         "cancelled": "The task was cancelled before completion.",
         "failed": "The task stopped after its worker lease retry limit.",
@@ -103,7 +104,7 @@ def _record(row: sqlite3.Row) -> dict:
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
         "events": json.loads(row["events_json"]),
-        "worker_claimed": status == "running",
+        "worker_claimed": status in {"running", "cancel_requested"},
         "execution_enabled": False,
         "notice": notices.get(status, "Task status is not recognized."),
     }
@@ -179,26 +180,43 @@ def cancel_task(owner_sub: str, task_id: str) -> dict:
         ).fetchone()
         if row is None:
             raise TaskNotFound("Task was not found.")
-        if row["status"] not in {"received", "awaiting_approval", "queued", "paused"}:
+        current = row["status"]
+        if current not in {"received", "awaiting_approval", "queued", "paused", "running"}:
             raise TaskConflict("This task can no longer be cancelled from its current state.")
-        events = json.loads(row["events_json"])
-        events.append({
-            "at": now,
-            "type": "cancelled",
-            "message": "The task was cancelled before execution.",
-        })
-        # If a reviewed task is queued, atomically invalidate its queue record too.
         table = connection.execute(
             "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'task_execution'"
         ).fetchone()
-        if table and row["status"] == "queued":
+        execution = None
+        if table:
+            execution = connection.execute(
+                "SELECT state FROM task_execution WHERE task_id = ? AND owner_sub = ?",
+                (task_id, owner_sub),
+            ).fetchone()
+
+        if current == "running" and execution and execution["state"] == "leased":
+            new_status = "cancel_requested"
+            message = "Cancellation requested; the active worker must stop at its next safe checkpoint."
             connection.execute(
-                "UPDATE task_execution SET state = 'cancelled', updated_at = ? WHERE task_id = ? AND owner_sub = ? AND state = 'queued'",
+                """UPDATE task_execution SET state = 'cancel_requested', updated_at = ?
+                WHERE task_id = ? AND owner_sub = ? AND state = 'leased'""",
                 (now, task_id, owner_sub),
             )
+        else:
+            new_status = "cancelled"
+            message = "The task was cancelled before a worker claimed it."
+            if execution and execution["state"] in {"queued", "awaiting_approval"}:
+                connection.execute(
+                    """UPDATE task_execution SET state = 'cancelled', updated_at = ?
+                    WHERE task_id = ? AND owner_sub = ? AND state IN ('queued', 'awaiting_approval')""",
+                    (now, task_id, owner_sub),
+                )
+
+        events = json.loads(row["events_json"])
+        event_type = "cancellation_requested" if new_status == "cancel_requested" else "cancelled"
+        events.append({"at": now, "type": event_type, "message": message})
         connection.execute(
             "UPDATE tasks SET status = ?, updated_at = ?, events_json = ? WHERE id = ? AND owner_sub = ?",
-            ("cancelled", now, json.dumps(events, ensure_ascii=False), task_id, owner_sub),
+            (new_status, now, json.dumps(events, ensure_ascii=False), task_id, owner_sub),
         )
         updated = connection.execute(
             "SELECT * FROM tasks WHERE id = ? AND owner_sub = ?",
