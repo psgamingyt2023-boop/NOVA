@@ -23,6 +23,14 @@ class WorkspaceNotFound(LookupError):
     """Raised when a project does not exist for the authenticated user."""
 
 
+class WorkspaceQuotaExceeded(RuntimeError):
+    """Raised when a user reaches the configured prototype storage quota."""
+
+
+MAX_PROJECTS_PER_USER = 50
+MAX_USER_STORAGE_BYTES = 50_000_000
+
+
 def _database_path() -> Path:
     configured = os.getenv("NOVA_WORKSPACE_DB_PATH", "").strip()
     if not configured:
@@ -38,6 +46,12 @@ def _database():
     path = _database_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     connection = sqlite3.connect(path, timeout=5)
+    try:
+        if not path.exists():
+            os.chmod(path, 0o600)
+    except OSError:
+        connection.close()
+        raise
     connection.row_factory = sqlite3.Row
     try:
         connection.execute("PRAGMA foreign_keys = ON")
@@ -93,6 +107,15 @@ def create_project(owner_sub: str, raw_manifest: dict) -> dict:
     manifest_json = json.dumps(manifest["files"], ensure_ascii=False, separators=(",", ":"))
     with _database() as connection:
         _initialize(connection)
+        usage = connection.execute(
+            "SELECT COUNT(*) AS project_count, COALESCE(SUM(total_bytes), 0) AS stored_bytes "
+            "FROM projects WHERE owner_sub = ?",
+            (owner_sub,),
+        ).fetchone()
+        if usage["project_count"] >= MAX_PROJECTS_PER_USER:
+            raise WorkspaceQuotaExceeded("Project limit reached for this account.")
+        if usage["stored_bytes"] + manifest["total_bytes"] > MAX_USER_STORAGE_BYTES:
+            raise WorkspaceQuotaExceeded("Private project storage limit reached for this account.")
         connection.execute(
             """
             INSERT INTO projects
