@@ -29,6 +29,7 @@ from nova_cloud.task_store import (
     cancel_task, create_task, get_task, list_tasks,
 )
 from nova_cloud.project_archive import build_project_archive
+from nova_cloud.project_templates import build_project_scaffold
 from nova_cloud.workspace_store import (
     WorkspaceNotFound, WorkspaceQuotaExceeded, WorkspaceStoreNotConfigured,
     create_project, get_project, list_projects,
@@ -447,6 +448,27 @@ async def save_project(
     payload = await _read_bounded_json(request, MAX_PROJECT_REQUEST_BYTES)
     try:
         return create_project(user["sub"], payload)
+    except WorkspaceValidationError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    except WorkspaceStoreNotConfigured as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
+    except WorkspaceQuotaExceeded as error:
+        raise HTTPException(status_code=429, detail=str(error)) from error
+
+
+@app.post("/v1/projects/scaffold")
+async def scaffold_project(
+    request: Request,
+    user: dict = Depends(require_user),
+):
+    """Create a deterministic starter project from a bounded, typed specification."""
+    payload = await _read_bounded_json(request, 64_000)
+    try:
+        manifest = build_project_scaffold(payload)
+        return create_project(user["sub"], {
+            "project_name": manifest["project_name"],
+            "files": manifest["files"],
+        })
     except WorkspaceValidationError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
     except WorkspaceStoreNotConfigured as error:
