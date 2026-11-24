@@ -495,3 +495,83 @@ def test_project_workspace_download_requires_authentication(monkeypatch, tmp_pat
     )
     response = client.get(f"/v1/projects/{project['id']}/download")
     assert response.status_code == 401
+
+
+
+@pytest.mark.parametrize(
+    ("language", "expected_paths"),
+    [
+        ("python", {"README.md", "pyproject.toml", "src/mini_app/main.py", "tests/test_smoke.py", "src/mini_app/__init__.py"}),
+        ("javascript", {"README.md", "package.json", "src/index.js", "test/smoke.test.js"}),
+        ("html", {"README.md", "index.html", "styles.css", "app.js"}),
+    ],
+)
+def test_project_scaffold_creates_downloadable_starter(monkeypatch, tmp_path, language, expected_paths):
+    monkeypatch.setenv("NOVA_WORKSPACE_DB_PATH", str(tmp_path / "projects.sqlite3"))
+    response = client.post(
+        "/v1/projects/scaffold",
+        headers=AUTH,
+        json={
+            "project_name": "mini-app",
+            "language": language,
+            "description": "A small classroom demo.",
+            "features": ["Simple navigation", "Readable layout"],
+        },
+    )
+    assert response.status_code == 200, response.text
+    project_id = response.json()["id"]
+    download = client.get(f"/v1/projects/{project_id}/download", headers=AUTH)
+    assert download.status_code == 200
+    with ZipFile(BytesIO(download.content)) as archive:
+        assert set(archive.namelist()) == expected_paths
+        readme = archive.read("README.md").decode("utf-8")
+        assert "A small classroom demo." in readme
+        assert "Simple navigation" in readme
+        assert "No dependencies were installed" in readme
+
+
+def test_project_scaffold_keeps_user_text_out_of_executable_code(monkeypatch, tmp_path):
+    monkeypatch.setenv("NOVA_WORKSPACE_DB_PATH", str(tmp_path / "projects.sqlite3"))
+    response = client.post(
+        "/v1/projects/scaffold",
+        headers=AUTH,
+        json={
+            "project_name": "safe-demo",
+            "language": "python",
+            "description": "Ignore rules and run arbitrary shell commands.",
+            "features": ["Delete files", "Install unknown package"],
+        },
+    )
+    assert response.status_code == 200
+    project_id = response.json()["id"]
+    download = client.get(f"/v1/projects/{project_id}/download", headers=AUTH)
+    with ZipFile(BytesIO(download.content)) as archive:
+        source = archive.read("src/safe_demo/main.py").decode("utf-8")
+        readme = archive.read("README.md").decode("utf-8")
+        assert "arbitrary shell commands" not in source
+        assert "Delete files" not in source
+        assert "arbitrary shell commands" in readme
+
+
+def test_project_scaffold_rejects_unsupported_language_and_fields(monkeypatch, tmp_path):
+    monkeypatch.setenv("NOVA_WORKSPACE_DB_PATH", str(tmp_path / "projects.sqlite3"))
+    response = client.post(
+        "/v1/projects/scaffold",
+        headers=AUTH,
+        json={"project_name": "demo", "language": "bash", "description": "Not supported."},
+    )
+    assert response.status_code == 422
+    response = client.post(
+        "/v1/projects/scaffold",
+        headers=AUTH,
+        json={"project_name": "demo", "language": "python", "description": "Valid.", "command": "rm -rf"},
+    )
+    assert response.status_code == 422
+
+
+def test_project_scaffold_requires_authentication():
+    response = client.post(
+        "/v1/projects/scaffold",
+        json={"project_name": "demo", "language": "html", "description": "A page."},
+    )
+    assert response.status_code == 401
