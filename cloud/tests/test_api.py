@@ -1,4 +1,6 @@
 import os
+from io import BytesIO
+from zipfile import ZipFile
 
 import pytest
 
@@ -440,3 +442,56 @@ def test_worker_can_acknowledge_user_cancellation(monkeypatch, tmp_path):
     ack = client.post(f"/v1/worker/{task_id}/cancelled", headers=worker_headers, json={"worker_id": "worker-a"})
     assert ack.status_code == 200
     assert ack.json()["state"] == "cancelled"
+
+
+
+def test_project_workspace_download_returns_private_zip(monkeypatch, tmp_path):
+    monkeypatch.setenv("NOVA_WORKSPACE_DB_PATH", str(tmp_path / "private" / "nova.sqlite3"))
+    created = client.post(
+        "/v1/projects",
+        headers=AUTH,
+        json={
+            "project_name": "download-demo",
+            "files": [
+                {"path": "src/main.py", "content": "print('hello')\\n"},
+                {"path": "README.md", "content": "# Demo\\n"},
+            ],
+        },
+    )
+    assert created.status_code == 200
+    project_id = created.json()["id"]
+
+    response = client.get(f"/v1/projects/{project_id}/download", headers=AUTH)
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "application/zip"
+    assert response.headers["content-disposition"] == 'attachment; filename="download-demo.zip"'
+    assert response.headers["cache-control"] == "private, no-store"
+    assert response.headers["x-content-type-options"] == "nosniff"
+    with ZipFile(BytesIO(response.content)) as archive:
+        assert set(archive.namelist()) == {"src/main.py", "README.md"}
+        assert archive.read("src/main.py") == b"print('hello')\\n"
+        assert archive.read("README.md") == b"# Demo\\n"
+
+
+def test_project_workspace_download_is_user_scoped(monkeypatch, tmp_path):
+    monkeypatch.setenv("NOVA_WORKSPACE_DB_PATH", str(tmp_path / "nova.sqlite3"))
+    from nova_cloud.workspace_store import create_project
+
+    project = create_project(
+        "different-user",
+        {"project_name": "private-demo", "files": [{"path": "main.py", "content": "print(1)"}]},
+    )
+    response = client.get(f"/v1/projects/{project['id']}/download", headers=AUTH)
+    assert response.status_code == 404
+
+
+def test_project_workspace_download_requires_authentication(monkeypatch, tmp_path):
+    monkeypatch.setenv("NOVA_WORKSPACE_DB_PATH", str(tmp_path / "nova.sqlite3"))
+    from nova_cloud.workspace_store import create_project
+
+    project = create_project(
+        "test-user",
+        {"project_name": "private-demo", "files": [{"path": "main.py", "content": "print(1)"}]},
+    )
+    response = client.get(f"/v1/projects/{project['id']}/download")
+    assert response.status_code == 401
