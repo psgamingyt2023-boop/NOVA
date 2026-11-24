@@ -47,7 +47,7 @@ Long-running coding and document tasks run in disposable, isolated workspaces ra
 - scan outputs and package the deliverable;
 - return artifacts for user review/download.
 
-Network access and package installation should be constrained by policy. Never execute model-generated shell text on the host desktop. Use typed tool calls and fixed executables/argument arrays. Require approval before installing software on the user's actual PC, changing Windows, accessing protected folders, or running a project locally.
+Network access and package installation should be constrained by policy. A first text-only project-manifest validator now rejects traversal paths, Windows drive paths, secret/key files, dependency directories, duplicate/case-colliding paths, binary null bytes and oversized bundles. It does not yet write files or run code; an isolated worker, dependency policy, artifact storage and execution budgets are still required. Never execute model-generated shell text on the host desktop. Use typed tool calls and fixed executables/argument arrays. Require approval before installing software on the user's actual PC, changing Windows, accessing protected folders, or running a project locally.
 
 ### 4. Artifact factory
 
