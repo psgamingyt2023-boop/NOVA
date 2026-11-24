@@ -1,0 +1,21 @@
+import os
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QApplication
+
+from app.ui.orb_window import OrbCanvas
+
+
+def test_orb_animation_targets_120hz_with_precise_timer():
+    app = QApplication.instance() or QApplication([])
+    canvas = OrbCanvas()
+    assert canvas.timer.interval() == 8
+    assert canvas.timer.timerType() == Qt.TimerType.PreciseTimer
+    canvas.start_animation()
+    assert canvas.timer.isActive()
+    canvas.stop_animation()
+    assert not canvas.timer.isActive()
+    canvas.close()
+    app.processEvents()
