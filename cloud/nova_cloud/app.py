@@ -28,6 +28,7 @@ from nova_cloud.task_store import (
     TaskConflict, TaskNotFound, TaskStoreNotConfigured,
     cancel_task, create_task, get_task, list_tasks,
 )
+from nova_cloud.project_archive import build_project_archive
 from nova_cloud.workspace_store import (
     WorkspaceNotFound, WorkspaceQuotaExceeded, WorkspaceStoreNotConfigured,
     create_project, get_project, list_projects,
@@ -480,6 +481,33 @@ def project_detail(
         raise HTTPException(status_code=404, detail="Project was not found.") from error
     except WorkspaceStoreNotConfigured as error:
         raise HTTPException(status_code=503, detail=str(error)) from error
+
+
+@app.get("/v1/projects/{project_id}/download")
+def download_project(
+    project_id: str,
+    user: dict = Depends(require_user),
+):
+    """Download the authenticated user's validated project as a ZIP archive."""
+    if len(project_id) > 36:
+        raise HTTPException(status_code=404, detail="Project was not found.")
+    try:
+        filename, content = build_project_archive(user["sub"], project_id)
+    except WorkspaceNotFound as error:
+        raise HTTPException(status_code=404, detail="Project was not found.") from error
+    except WorkspaceStoreNotConfigured as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
+
+    return Response(
+        content=content,
+        media_type="application/zip",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Content-Length": str(len(content)),
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
 
 
 @app.post("/v1/artifacts/{kind}")
