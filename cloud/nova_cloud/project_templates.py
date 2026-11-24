@@ -65,9 +65,9 @@ def build_project_scaffold(spec: dict) -> dict:
                 '    main()\n'
             )},
             {"path": "tests/test_smoke.py", "content": (
-                "from importlib.util import find_spec\n\n"
-                f"def test_{package}_package_is_available():\n"
-                f"    assert find_spec(\"{package}\") is not None\n"
+                "from pathlib import Path\n\n"
+                f"def test_{package}_entry_point_exists():\n"
+                f"    assert Path(\"src/{package}/main.py\").is_file()\n"
             )},
         ]
     elif language == "javascript":
