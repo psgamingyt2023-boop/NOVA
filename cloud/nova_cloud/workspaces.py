@@ -18,8 +18,10 @@ BLOCKED_PARTS = {
     ".venv", "venv", "__pycache__", ".pytest_cache", ".mypy_cache",
 }
 BLOCKED_NAMES = {
-    ".env", ".env.local", ".env.production", "id_rsa", "id_ed25519",
-    "credentials", "credentials.json", "secrets.json", "token.json",\n    ".npmrc", ".pypirc", ".netrc", "authorized_keys", "known_hosts",\n    "id_ecdsa", "id_dsa", ".dockerconfigjson",
+    ".env", "id_rsa", "id_ed25519", "id_ecdsa", "id_dsa",
+    "credentials", "credentials.json", "secrets.json", "token.json",
+    ".npmrc", ".pypirc", ".netrc", "authorized_keys", "known_hosts",
+    ".dockerconfigjson",
 }
 BLOCKED_SUFFIXES = {".pem", ".key", ".p12", ".pfx", ".crt"}
 
@@ -77,6 +79,8 @@ def validate_project_bundle(raw: str | dict) -> dict:
         content = item["content"]
         if not isinstance(content, str):
             raise WorkspaceValidationError(f"Project file {index} must contain UTF-8 text.")
+        if "\x00" in content:
+            raise WorkspaceValidationError(f"Project file {index} contains binary null bytes.")
         encoded = content.encode("utf-8")
         if len(encoded) > MAX_FILE_BYTES:
             raise WorkspaceValidationError(f"Project file {index} exceeds the per-file size limit.")
