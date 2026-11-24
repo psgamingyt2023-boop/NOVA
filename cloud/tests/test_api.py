@@ -1,5 +1,7 @@
 import os
 
+import pytest
+
 from fastapi.testclient import TestClient
 
 from nova_cloud.app import app
@@ -160,3 +162,66 @@ def test_artifact_endpoint_enforces_streaming_body_limit():
         content=b" " * (MAX_ARTIFACT_REQUEST_BYTES + 1),
     )
     assert response.status_code == 413
+
+
+def test_project_workspace_requires_authentication():
+    response = client.post(
+        "/v1/projects",
+        json={"project_name": "demo", "files": [{"path": "main.py", "content": "print(1)"}]},
+    )
+    assert response.status_code == 401
+
+
+def test_project_workspace_requires_configured_private_storage(monkeypatch):
+    monkeypatch.delenv("NOVA_WORKSPACE_DB_PATH", raising=False)
+    response = client.get("/v1/projects", headers=AUTH)
+    assert response.status_code == 503
+
+
+def test_project_workspace_stores_and_returns_validated_manifest(monkeypatch, tmp_path):
+    monkeypatch.setenv("NOVA_WORKSPACE_DB_PATH", str(tmp_path / "private" / "nova.sqlite3"))
+    spec = {
+        "project_name": "classroom-demo",
+        "files": [
+            {"path": "src/main.py", "content": "print('hello')\n"},
+            {"path": "README.md", "content": "# Demo\n"},
+        ],
+    }
+    created = client.post("/v1/projects", headers=AUTH, json=spec)
+    assert created.status_code == 200, created.text
+    payload = created.json()
+    assert payload["project_name"] == "classroom-demo"
+    assert payload["file_count"] == 2
+    assert payload["execution_enabled"] is False
+    assert "No files were materialized" in payload["notice"]
+
+    listed = client.get("/v1/projects", headers=AUTH)
+    assert listed.status_code == 200
+    assert len(listed.json()["projects"]) == 1
+    assert listed.json()["projects"][0]["id"] == payload["id"]
+
+    detail = client.get(f"/v1/projects/{payload['id']}", headers=AUTH)
+    assert detail.status_code == 200
+    assert detail.json()["files"] == spec["files"]
+
+
+def test_project_workspace_rejects_unsafe_manifest(monkeypatch, tmp_path):
+    monkeypatch.setenv("NOVA_WORKSPACE_DB_PATH", str(tmp_path / "nova.sqlite3"))
+    response = client.post(
+        "/v1/projects",
+        headers=AUTH,
+        json={"project_name": "demo", "files": [{"path": "../escape.py", "content": "no"}]},
+    )
+    assert response.status_code == 422
+
+
+def test_project_workspace_is_user_scoped(monkeypatch, tmp_path):
+    monkeypatch.setenv("NOVA_WORKSPACE_DB_PATH", str(tmp_path / "nova.sqlite3"))
+    from nova_cloud.workspace_store import create_project, get_project, WorkspaceNotFound
+
+    created = create_project(
+        "teacher-one",
+        {"project_name": "private-project", "files": [{"path": "main.py", "content": "print(1)"}]},
+    )
+    with pytest.raises(WorkspaceNotFound):
+        get_project("teacher-two", created["id"])
