@@ -100,3 +100,60 @@ def test_oidc_rejects_non_https_issuer_or_jwks(monkeypatch):
     monkeypatch.setenv("NOVA_OIDC_JWKS_URL", "https://identity.example.test/jwks.json")
     with pytest.raises(auth.AuthenticationConfigurationError, match="must use HTTPS"):
         auth.authenticate_bearer("not-used")
+
+
+
+def test_firebase_id_token_requires_auth_time_and_matching_project(monkeypatch):
+    clear_jwks_cache()
+    issuer = "https://securetoken.google.com/nova-test-project"
+    jwks = "https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com"
+    monkeypatch.setenv("NOVA_ENV", "production")
+    monkeypatch.setenv("NOVA_OIDC_ISSUER", issuer)
+    monkeypatch.setenv("NOVA_OIDC_AUDIENCE", "nova-test-project")
+    monkeypatch.setenv("NOVA_OIDC_JWKS_URL", jwks)
+    monkeypatch.setattr(auth.time, "time", lambda: 2_000_000_000)
+
+    class FakeSigningKey:
+        key = "firebase-public-key"
+
+    class FakeJwksClient:
+        def __init__(self, url, **kwargs):
+            assert url == jwks
+
+        def get_signing_key_from_jwt(self, token):
+            return FakeSigningKey()
+
+    monkeypatch.setattr(auth, "PyJWKClient", FakeJwksClient)
+
+    def decode_with_auth_time(token, key, **kwargs):
+        assert kwargs["algorithms"] == ["RS256"]
+        assert kwargs["audience"] == "nova-test-project"
+        assert kwargs["issuer"] == issuer
+        assert "auth_time" in kwargs["options"]["require"]
+        return {"sub": "firebase-user-1", "auth_time": 1_999_999_900}
+
+    monkeypatch.setattr(auth.jwt, "decode", decode_with_auth_time)
+    assert auth.authenticate_bearer("firebase-id-token") == {
+        "sub": "firebase-user-1",
+        "auth_mode": "firebase",
+    }
+
+    def decode_without_auth_time(token, key, **kwargs):
+        return {"sub": "firebase-user-1"}
+
+    monkeypatch.setattr(auth.jwt, "decode", decode_without_auth_time)
+    with pytest.raises(InvalidTokenError):
+        auth.authenticate_bearer("firebase-id-token")
+    clear_jwks_cache()
+
+
+def test_firebase_issuer_and_audience_must_match(monkeypatch):
+    clear_jwks_cache()
+    monkeypatch.setenv("NOVA_OIDC_ISSUER", "https://securetoken.google.com/project-one")
+    monkeypatch.setenv("NOVA_OIDC_AUDIENCE", "project-two")
+    monkeypatch.setenv(
+        "NOVA_OIDC_JWKS_URL",
+        "https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com",
+    )
+    with pytest.raises(auth.AuthenticationConfigurationError, match="must match exactly"):
+        auth.authenticate_bearer("not-used")
