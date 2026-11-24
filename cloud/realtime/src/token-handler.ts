@@ -27,9 +27,8 @@ export async function handleRealtimeTokenRequest(
     });
   }
 
-  let user: AuthenticatedUser;
   try {
-    user = await dependencies.authenticate(request.headers.get("authorization"));
+    await dependencies.authenticate(request.headers.get("authorization"));
   } catch (error) {
     const status = error instanceof Error &&
       error.name === "AuthConfigurationError" ? 503 : 401;
@@ -46,18 +45,25 @@ export async function handleRealtimeTokenRequest(
       model: REALTIME_MODEL,
       expiresAfterSeconds: CLIENT_TOKEN_LIFETIME_SECONDS,
     });
+    let websocketUrl: URL;
+    try {
+      websocketUrl = new URL(issued.url);
+    } catch {
+      throw new Error("Invalid realtime token response.");
+    }
     if (
       typeof issued.token !== "string" || !issued.token ||
-      typeof issued.url !== "string" || !issued.url.startsWith("wss://")
+      websocketUrl.protocol !== "wss:" ||
+      websocketUrl.hostname !== "ai-gateway.vercel.sh" ||
+      websocketUrl.username || websocketUrl.password
     ) {
       throw new Error("Invalid realtime token response.");
     }
     return Response.json({
       token: issued.token,
-      url: issued.url,
+      url: websocketUrl.toString(),
       model: REALTIME_MODEL,
       expires_in: CLIENT_TOKEN_LIFETIME_SECONDS,
-      user_id: user.sub,
     }, { status: 200, headers });
   } catch {
     return Response.json(
