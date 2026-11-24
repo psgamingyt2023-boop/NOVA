@@ -1,0 +1,110 @@
+import pytest
+
+from nova_cloud.task_store import TaskNotFound, create_task
+from nova_cloud.worker_queue import (
+    QueueConflict, approve_reviewed_plan, claim_next_task, finish_task,
+    heartbeat_task, save_reviewed_plan,
+)
+
+
+def plan_for(goal="Build a tiny notes app."):
+    return {
+        "goal": goal,
+        "summary": "Create and test a small project in the isolated cloud workspace.",
+        "steps": [
+            {
+                "id": 1,
+                "tool": "create_code_project",
+                "description": "Create the project files.",
+                "arguments": {
+                    "project_name": "tiny-notes",
+                    "language": "python",
+                    "description": "A small notes app with a basic test suite.",
+                },
+                "execution_zone": "cloud_workspace",
+                "approval_required": False,
+                "status": "proposed",
+            }
+        ],
+        "execution_enabled": False,
+        "notice": "Reviewed plan only.",
+    }
+
+
+def setup_task(monkeypatch, tmp_path):
+    monkeypatch.setenv("NOVA_TASK_DB_PATH", str(tmp_path / "private" / "tasks.sqlite3"))
+    task = create_task("user-one", "Build a tiny notes app.")
+    return task
+
+
+def test_worker_cannot_claim_unapproved_task(monkeypatch, tmp_path):
+    setup_task(monkeypatch, tmp_path)
+    assert claim_next_task("worker-a") is None
+
+
+def test_only_exact_approved_cloud_plan_can_be_claimed(monkeypatch, tmp_path):
+    task = setup_task(monkeypatch, tmp_path)
+    saved = save_reviewed_plan("user-one", task["id"], plan_for())
+    assert saved["state"] == "awaiting_approval"
+    with pytest.raises(QueueConflict, match="changed"):
+        approve_reviewed_plan("user-one", task["id"], "0" * 64)
+
+    approved = approve_reviewed_plan("user-one", task["id"], saved["plan_hash"])
+    assert approved["state"] == "queued"
+
+    claimed = claim_next_task("worker-a", lease_seconds=30)
+    assert claimed["task_id"] == task["id"]
+    assert claimed["plan"]["goal"] == task["goal"]
+    assert claimed["attempt"] == 1
+    assert "does not execute" in claimed["notice"]
+    assert claim_next_task("worker-b") is None
+
+
+def test_local_or_external_actions_never_enter_worker_queue(monkeypatch, tmp_path):
+    task = setup_task(monkeypatch, tmp_path)
+    unsafe = plan_for()
+    unsafe["steps"][0]["tool"] = "install_local_software"
+    unsafe["steps"][0]["execution_zone"] = "local_device"
+    unsafe["steps"][0]["approval_required"] = True
+    with pytest.raises(ValueError, match="Only cloud-workspace"):
+        save_reviewed_plan("user-one", task["id"], unsafe)
+
+
+def test_plan_must_match_saved_goal(monkeypatch, tmp_path):
+    task = setup_task(monkeypatch, tmp_path)
+    with pytest.raises(ValueError, match="match the saved task goal"):
+        save_reviewed_plan("user-one", task["id"], plan_for("Different task"))
+
+
+def test_worker_lease_heartbeat_and_completion(monkeypatch, tmp_path):
+    task = setup_task(monkeypatch, tmp_path)
+    saved = save_reviewed_plan("user-one", task["id"], plan_for())
+    approve_reviewed_plan("user-one", task["id"], saved["plan_hash"])
+    claimed = claim_next_task("worker-a", lease_seconds=30)
+
+    with pytest.raises(QueueConflict, match="does not own"):
+        heartbeat_task("worker-b", task["id"], 10, "Working")
+
+    heartbeat = heartbeat_task("worker-a", task["id"], 35, "Created project skeleton")
+    assert heartbeat["progress"] == 35
+    with pytest.raises(ValueError, match="backwards"):
+        heartbeat_task("worker-a", task["id"], 20, "Regressed progress")
+
+    finished = finish_task("worker-a", task["id"], "Project files and tests are ready.")
+    assert finished["state"] == "completed"
+    assert finished["progress"] == 100
+
+
+def test_completed_task_cannot_be_claimed_again(monkeypatch, tmp_path):
+    task = setup_task(monkeypatch, tmp_path)
+    saved = save_reviewed_plan("user-one", task["id"], plan_for())
+    approve_reviewed_plan("user-one", task["id"], saved["plan_hash"])
+    claim_next_task("worker-a")
+    finish_task("worker-a", task["id"], "Done.")
+    assert claim_next_task("worker-b") is None
+
+
+def test_plan_storage_is_user_scoped(monkeypatch, tmp_path):
+    task = setup_task(monkeypatch, tmp_path)
+    with pytest.raises(TaskNotFound):
+        save_reviewed_plan("other-user", task["id"], plan_for())
