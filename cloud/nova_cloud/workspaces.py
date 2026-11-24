@@ -19,7 +19,7 @@ BLOCKED_PARTS = {
 }
 BLOCKED_NAMES = {
     ".env", ".env.local", ".env.production", "id_rsa", "id_ed25519",
-    "credentials", "credentials.json", "secrets.json", "token.json",
+    "credentials", "credentials.json", "secrets.json", "token.json",\n    ".npmrc", ".pypirc", ".netrc", "authorized_keys", "known_hosts",\n    "id_ecdsa", "id_dsa", ".dockerconfigjson",
 }
 BLOCKED_SUFFIXES = {".pem", ".key", ".p12", ".pfx", ".crt"}
 
@@ -40,7 +40,7 @@ def _validate_relative_path(value: Any) -> str:
     if any(part in BLOCKED_PARTS for part in parts):
         raise WorkspaceValidationError("Project bundle contains a blocked system or dependency directory.")
     filename = parts[-1]
-    if filename in BLOCKED_NAMES or filename.startswith(".env.") or PurePosixPath(filename).suffix in BLOCKED_SUFFIXES:
+    if filename in BLOCKED_NAMES or filename.startswith(".env") or PurePosixPath(filename).suffix in BLOCKED_SUFFIXES:
         raise WorkspaceValidationError("Project bundle cannot include secret or private-key files.")
     if filename in {".ds_store", "thumbs.db"}:
         raise WorkspaceValidationError("Project bundle contains an operating-system metadata file.")
