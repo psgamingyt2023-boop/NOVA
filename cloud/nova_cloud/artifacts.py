@@ -7,6 +7,14 @@ artifact persistence and delivery.
 from io import BytesIO
 import re
 from typing import Any
+from xml.sax.saxutils import escape
+
+from reportlab.lib import colors
+from reportlab.lib.enums import TA_CENTER
+from reportlab.lib.pagesizes import A4
+from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
+from reportlab.lib.units import mm
+from reportlab.platypus import HRFlowable, ListFlowable, ListItem, Paragraph, SimpleDocTemplate, Spacer
 
 from docx import Document
 from openpyxl import Workbook, load_workbook
@@ -180,3 +188,57 @@ def build_spreadsheet(spec: dict) -> dict:
     workbook.save(buffer)
     safe_name = re.sub(r"[^A-Za-z0-9_-]+", "-", title).strip("-")[:60] or "NOVA-Spreadsheet"
     return _finish(buffer, f"{safe_name}.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+
+def build_pdf(spec: dict) -> dict:
+    """Build a text-first PDF using Platypus; all user text is XML-escaped."""
+    spec = _exact_keys(spec, {"title", "sections"}, set(), "PDF")
+    title = _text(spec["title"], "PDF title", 180)
+    sections = spec["sections"]
+    if not isinstance(sections, list) or not 1 <= len(sections) <= 100:
+        raise ArtifactValidationError("PDF must contain 1 to 100 sections.")
+
+    styles = getSampleStyleSheet()
+    title_style = ParagraphStyle(
+        "NovaTitle", parent=styles["Title"], alignment=TA_CENTER,
+        fontName="Helvetica-Bold", fontSize=22, leading=27, spaceAfter=12,
+    )
+    heading_style = ParagraphStyle(
+        "NovaHeading", parent=styles["Heading2"], fontName="Helvetica-Bold",
+        fontSize=14, leading=18, spaceBefore=10, spaceAfter=5,
+    )
+    body_style = ParagraphStyle(
+        "NovaBody", parent=styles["BodyText"], fontName="Helvetica",
+        fontSize=10, leading=15, spaceAfter=6,
+    )
+    story = [Paragraph(escape(title), title_style), HRFlowable(width="100%", color=colors.HexColor("#7A8798")), Spacer(1, 7 * mm)]
+    for index, raw_section in enumerate(sections, start=1):
+        section = _exact_keys(raw_section, {"heading"}, {"paragraphs", "bullets"}, f"Section {index}")
+        heading = _text(section["heading"], f"Section {index} heading", 140)
+        paragraphs = section.get("paragraphs", [])
+        bullets = section.get("bullets", [])
+        if not isinstance(paragraphs, list) or len(paragraphs) > 20:
+            raise ArtifactValidationError(f"Section {index} has too many paragraphs.")
+        if not isinstance(bullets, list) or len(bullets) > 20:
+            raise ArtifactValidationError(f"Section {index} has too many bullets.")
+        if not paragraphs and not bullets:
+            raise ArtifactValidationError(f"Section {index} needs paragraph or bullet content.")
+        story.append(Paragraph(escape(heading), heading_style))
+        for paragraph in paragraphs:
+            story.append(Paragraph(escape(_text(paragraph, f"Section {index} paragraph", 4000)), body_style))
+        if bullets:
+            items = [
+                ListItem(Paragraph(escape(_text(bullet, f"Section {index} bullet", 800)), body_style))
+                for bullet in bullets
+            ]
+            story.append(ListFlowable(items, bulletType="bullet", leftIndent=16, bulletFontName="Helvetica"))
+            story.append(Spacer(1, 3 * mm))
+
+    buffer = BytesIO()
+    pdf = SimpleDocTemplate(
+        buffer, pagesize=A4, rightMargin=20 * mm, leftMargin=20 * mm,
+        topMargin=18 * mm, bottomMargin=18 * mm, title=title, author="NOVA",
+    )
+    pdf.build(story)
+    safe_name = re.sub(r"[^A-Za-z0-9_-]+", "-", title).strip("-")[:60] or "NOVA-Document"
+    return _finish(buffer, f"{safe_name}.pdf", "application/pdf")
