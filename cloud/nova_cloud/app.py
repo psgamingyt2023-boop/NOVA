@@ -12,7 +12,11 @@ from fastapi.responses import Response, StreamingResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field, model_validator
 
-from nova_cloud.artifacts import (\n    ArtifactValidationError, build_document, build_pdf, build_presentation, build_spreadsheet,\n)\nfrom nova_cloud.auth import AuthenticationConfigurationError, authenticate_bearer\nfrom nova_cloud.gateway import GatewayNotConfigured, GatewayRequestError, stream_chat
+from nova_cloud.artifacts import (
+    ArtifactValidationError, build_document, build_pdf, build_presentation, build_spreadsheet,
+)
+from nova_cloud.auth import AuthenticationConfigurationError, authenticate_bearer
+from nova_cloud.gateway import GatewayNotConfigured, GatewayRequestError, stream_chat
 from nova_cloud.orchestrator import PlanValidationError, plan_task
 
 app = FastAPI(
