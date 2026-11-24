@@ -7,7 +7,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@ai-sdk/gateway": "^2.0.0",
+    "@ai-sdk/gateway": "^4.0.153",
     "jose": "^6.1.0"
   },
   "devDependencies": {
