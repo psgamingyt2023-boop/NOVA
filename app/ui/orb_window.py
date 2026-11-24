@@ -1,29 +1,49 @@
 import math
 
-from PySide6.QtCore import QEasingCurve, QPoint, QPropertyAnimation, Qt, QTimer, Signal
+from PySide6.QtCore import (
+    QEasingCurve, QPoint, QPropertyAnimation, Qt, QTimer, Signal, QElapsedTimer
+)
 from PySide6.QtGui import QColor, QPainter, QPen, QRadialGradient
 from PySide6.QtWidgets import QWidget
 
 
 class OrbCanvas(QWidget):
+    """Low-cost, time-based orb animation targeting up to 120 Hz.
+
+    The timer runs only while the orb is visible. Qt and the display compositor
+    may deliver fewer frames on slower displays or under system load.
+    """
+
+    TARGET_FRAME_INTERVAL_MS = 8
+
     clicked = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.phase = 0
+        self.phase = 0.0
+        self.elapsed = QElapsedTimer()
         self.timer = QTimer(self)
-        self.timer.setInterval(16)
+        self.timer.setTimerType(Qt.TimerType.PreciseTimer)
+        self.timer.setInterval(self.TARGET_FRAME_INTERVAL_MS)
         self.timer.timeout.connect(self.advance)
 
     def start_animation(self):
         if not self.timer.isActive():
+            self.elapsed.start()
             self.timer.start()
 
     def stop_animation(self):
         self.timer.stop()
+        self.elapsed.invalidate()
 
     def advance(self):
-        self.phase = (self.phase + 1) % 360
+        if not self.isVisible():
+            self.stop_animation()
+            return
+        if self.elapsed.isValid():
+            # Derive animation phase from elapsed time, not timer tick count,
+            # so small scheduling delays do not make the pulse speed drift.
+            self.phase = (self.elapsed.elapsed() * 0.045) % (2 * math.pi)
         self.update()
 
     def mousePressEvent(self, event):
@@ -36,7 +56,7 @@ class OrbCanvas(QWidget):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         cx, cy = self.width() / 2, self.height() / 2
         radius = min(self.width(), self.height()) * .34
-        radius *= 1 + .018 * math.sin(self.phase * .07)
+        radius *= 1 + .018 * math.sin(self.phase)
 
         glow = QRadialGradient(cx, cy, radius * 1.7)
         glow.setColorAt(0, QColor(20, 110, 255, 65))
