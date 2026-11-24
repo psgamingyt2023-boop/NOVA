@@ -14,6 +14,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from nova_cloud.task_store import TaskNotFound, _database_path, _now, _initialize
+from nova_cloud.orchestrator import ARGUMENT_SCHEMAS, TOOL_POLICY, _validate_arguments
 
 
 class QueueNotConfigured(RuntimeError):
@@ -88,21 +89,77 @@ def _event(events: list, kind: str, message: str) -> str:
 
 
 def _validate_worker_plan(plan: dict, goal: str) -> dict:
-    if not isinstance(plan, dict) or plan.get("goal") != goal:
+    """Revalidate the complete plan at the queue trust boundary.
+
+    Never rely only on the planner having validated a payload: this function is
+    also called by the approval API and must reject forged or stale structures.
+    """
+    required_plan_keys = {"goal", "summary", "steps", "execution_enabled", "notice"}
+    if not isinstance(plan, dict) or set(plan) != required_plan_keys:
+        raise ValueError("The reviewed plan has an invalid structure.")
+    if plan.get("goal") != goal:
         raise ValueError("The reviewed plan must match the saved task goal.")
     if plan.get("execution_enabled") is not False:
         raise ValueError("Plans must remain disabled until the user approves them.")
+    summary = plan.get("summary")
+    notice = plan.get("notice")
+    if not isinstance(summary, str) or not summary.strip() or len(summary) > 800:
+        raise ValueError("The reviewed plan needs a concise summary.")
+    if not isinstance(notice, str) or not notice.strip() or len(notice) > 500:
+        raise ValueError("The reviewed plan notice is invalid.")
     steps = plan.get("steps")
     if not isinstance(steps, list) or not 1 <= len(steps) <= 12:
         raise ValueError("The plan must contain between 1 and 12 steps.")
-    for step in steps:
-        if not isinstance(step, dict) or step.get("tool") not in ALLOWED_WORKER_TOOLS:
+
+    required_step_keys = {
+        "id", "tool", "description", "arguments", "execution_zone",
+        "approval_required", "status",
+    }
+    normalized_steps = []
+    for index, step in enumerate(steps, start=1):
+        if not isinstance(step, dict) or set(step) != required_step_keys:
+            raise ValueError(f"Task step {index} has an invalid structure.")
+        tool = step.get("tool")
+        if not isinstance(tool, str) or tool not in ALLOWED_WORKER_TOOLS:
             raise ValueError("Only cloud-workspace capabilities can enter the worker queue.")
-        if step.get("execution_zone") != "cloud_workspace" or step.get("approval_required") is not False:
+        if type(step.get("id")) is not int or step["id"] != index:
+            raise ValueError("Task step identifiers must be sequential integers.")
+        description = step.get("description")
+        if (
+            not isinstance(description, str) or not description.strip()
+            or len(description) > 500
+            or any(ord(char) < 32 for char in description)
+        ):
+            raise ValueError(f"Task step {index} needs a short, single-line description.")
+        policy = TOOL_POLICY.get(tool)
+        if (
+            policy is None
+            or policy["zone"] != "cloud_workspace"
+            or step.get("execution_zone") != policy["zone"]
+            or step.get("approval_required") is not policy["approval"]
+        ):
             raise ValueError("The worker queue cannot run local-device or external-account actions.")
         if step.get("status") != "proposed":
             raise ValueError("Only unexecuted proposed steps can be approved.")
-    return plan
+        # Reuse the planner's closed schema validator so the queue cannot be
+        # tricked into accepting shell/script keys or malformed tool arguments.
+        arguments = _validate_arguments(tool, step.get("arguments"), index)
+        normalized_steps.append({
+            "id": index,
+            "tool": tool,
+            "description": " ".join(description.split()),
+            "arguments": arguments,
+            "execution_zone": "cloud_workspace",
+            "approval_required": False,
+            "status": "proposed",
+        })
+    return {
+        "goal": goal,
+        "summary": summary.strip(),
+        "steps": normalized_steps,
+        "execution_enabled": False,
+        "notice": notice.strip(),
+    }
 
 
 def save_reviewed_plan(owner_sub: str, task_id: str, plan: dict) -> dict:
