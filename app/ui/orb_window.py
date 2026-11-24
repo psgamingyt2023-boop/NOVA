@@ -43,7 +43,7 @@ class OrbCanvas(QWidget):
         if self.elapsed.isValid():
             # Derive animation phase from elapsed time, not timer tick count,
             # so small scheduling delays do not make the pulse speed drift.
-            self.phase = (self.elapsed.elapsed() * 0.045) % (2 * math.pi)
+            self.phase = (self.elapsed.elapsed() * 0.0044) % (2 * math.pi)
         self.update()
 
     def mousePressEvent(self, event):
