@@ -55,18 +55,10 @@ jobs:
         run: |
           & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" installer\NOVA.iss
 
-      - name: Upload Windows app folder
-        uses: actions/upload-artifact@v4
-        with:
-          name: NOVA-windows-x64-portable
-          path: dist/NOVA/
-          if-no-files-found: error
-          retention-days: 14
-
       - name: Upload Windows installer
         uses: actions/upload-artifact@v4
         with:
           name: NOVA-Setup-x64
           path: dist-installer/NOVA-Setup-x64.exe
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 3
