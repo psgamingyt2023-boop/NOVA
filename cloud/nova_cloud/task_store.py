@@ -84,16 +84,28 @@ def _initialize(connection: sqlite3.Connection) -> None:
 
 
 def _record(row: sqlite3.Row) -> dict:
+    status = row["status"]
+    notices = {
+        "received": "Task request saved. No worker has started.",
+        "awaiting_approval": "A plan is ready for review. No worker has started.",
+        "queued": "The reviewed plan is approved and queued. No worker has claimed it.",
+        "running": "A worker lease is active. Queue status does not prove that code or tools have executed.",
+        "completed": "A worker reported completion. Verify delivered files and test results independently.",
+        "cancelled": "The task was cancelled before completion.",
+        "failed": "The task stopped after its worker lease retry limit.",
+        "paused": "The task is paused.",
+    }
     return {
         "id": row["id"],
         "goal": row["goal"],
-        "status": row["status"],
+        "status": status,
         "progress": row["progress"],
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
         "events": json.loads(row["events_json"]),
+        "worker_claimed": status == "running",
         "execution_enabled": False,
-        "notice": "Task intent saved. No worker has started and no computer, file, account, or external action has been executed.",
+        "notice": notices.get(status, "Task status is not recognized."),
     }
 
 
