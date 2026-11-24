@@ -18,6 +18,7 @@ from nova_cloud.artifacts import (
 from nova_cloud.auth import AuthenticationConfigurationError, authenticate_bearer
 from nova_cloud.gateway import GatewayNotConfigured, GatewayRequestError, stream_chat
 from nova_cloud.orchestrator import PlanValidationError, plan_task
+from nova_cloud.research import ResearchNotConfigured, ResearchUnavailable, search_public_web
 from nova_cloud.workspace_store import (
     WorkspaceNotFound, WorkspaceQuotaExceeded, WorkspaceStoreNotConfigured,
     create_project, get_project, list_projects,
@@ -54,6 +55,11 @@ class ChatRequest(BaseModel):
 
 class PlanRequest(BaseModel):
     task: str = Field(min_length=1, max_length=4000)
+
+
+class ResearchRequest(BaseModel):
+    query: str = Field(min_length=1, max_length=500)
+    limit: int = Field(default=6, ge=1, le=10)
 
 
 def require_user(
@@ -124,6 +130,22 @@ def chat(
             "Connection": "keep-alive",
         },
     )
+
+
+@app.post("/v1/research")
+def research_public_web(
+    request: ResearchRequest,
+    _user: dict = Depends(require_user),
+):
+    """Search public web sources through NOVA's configured SearXNG instance."""
+    try:
+        return search_public_web(request.query, request.limit)
+    except ResearchNotConfigured as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
+    except ResearchUnavailable as error:
+        raise HTTPException(status_code=502, detail=str(error)) from error
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
 
 
 @app.post("/v1/plan")
