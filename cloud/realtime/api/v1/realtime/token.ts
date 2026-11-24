@@ -1,6 +1,6 @@
 import { gateway } from "@ai-sdk/gateway";
 import { verifyUserAccessToken } from "../../../src/auth.js";
-import { handleRealtimeTokenRequest } from "../../../../src/token-handler.js";
+import { handleRealtimeTokenRequest } from "../../../src/token-handler.js";
 
 type VercelRequest = {
   method?: string;
