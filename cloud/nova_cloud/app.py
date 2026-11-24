@@ -18,6 +18,10 @@ from nova_cloud.artifacts import (
 from nova_cloud.auth import AuthenticationConfigurationError, authenticate_bearer
 from nova_cloud.gateway import GatewayNotConfigured, GatewayRequestError, stream_chat
 from nova_cloud.orchestrator import PlanValidationError, plan_task
+from nova_cloud.workspace_store import (
+    WorkspaceNotFound, WorkspaceStoreNotConfigured, create_project, get_project, list_projects,
+)
+from nova_cloud.workspaces import WorkspaceValidationError
 
 app = FastAPI(
     title="NOVA Cloud",
@@ -151,7 +155,7 @@ ARTIFACT_BUILDERS = {
 MAX_ARTIFACT_REQUEST_BYTES = 1_000_000
 
 
-async def _read_bounded_json(request: Request) -> dict:
+async def _read_bounded_json(request: Request, max_bytes: int = MAX_ARTIFACT_REQUEST_BYTES) -> dict:
     """Read a JSON body with a hard streaming limit before parsing it."""
     content_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
     if content_type != "application/json":
@@ -159,7 +163,7 @@ async def _read_bounded_json(request: Request) -> dict:
     declared_length = request.headers.get("content-length")
     if declared_length:
         try:
-            if int(declared_length) > MAX_ARTIFACT_REQUEST_BYTES:
+            if int(declared_length) > max_bytes:
                 raise HTTPException(status_code=413, detail="Artifact specification is too large.")
         except ValueError as error:
             raise HTTPException(status_code=400, detail="Invalid Content-Length header.") from error
@@ -168,7 +172,7 @@ async def _read_bounded_json(request: Request) -> dict:
     total = 0
     async for chunk in request.stream():
         total += len(chunk)
-        if total > MAX_ARTIFACT_REQUEST_BYTES:
+        if total > max_bytes:
             raise HTTPException(status_code=413, detail="Artifact specification is too large.")
         chunks.append(chunk)
     try:
@@ -178,6 +182,53 @@ async def _read_bounded_json(request: Request) -> dict:
     if not isinstance(payload, dict):
         raise HTTPException(status_code=422, detail="Artifact specification must be a JSON object.")
     return payload
+
+
+@app.post("/v1/artifacts/{kind}")
+MAX_PROJECT_REQUEST_BYTES = 9_000_000
+
+
+@app.post("/v1/projects")
+async def save_project(
+    request: Request,
+    user: dict = Depends(require_user),
+):
+    """Persist a validated, user-scoped project manifest; never execute it."""
+    payload = await _read_bounded_json(request, MAX_PROJECT_REQUEST_BYTES)
+    try:
+        return create_project(user["sub"], payload)
+    except WorkspaceValidationError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    except WorkspaceStoreNotConfigured as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
+
+
+@app.get("/v1/projects")
+def projects(
+    limit: int = 50,
+    user: dict = Depends(require_user),
+):
+    if not 1 <= limit <= 100:
+        raise HTTPException(status_code=422, detail="Limit must be between 1 and 100.")
+    try:
+        return {"projects": list_projects(user["sub"], limit)}
+    except WorkspaceStoreNotConfigured as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
+
+
+@app.get("/v1/projects/{project_id}")
+def project_detail(
+    project_id: str,
+    user: dict = Depends(require_user),
+):
+    if len(project_id) > 36:
+        raise HTTPException(status_code=404, detail="Project was not found.")
+    try:
+        return get_project(user["sub"], project_id)
+    except WorkspaceNotFound as error:
+        raise HTTPException(status_code=404, detail="Project was not found.") from error
+    except WorkspaceStoreNotConfigured as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
 
 
 @app.post("/v1/artifacts/{kind}")
