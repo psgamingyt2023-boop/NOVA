@@ -15,7 +15,7 @@ The target product is a cloud-powered autonomous agent with a lightweight Window
 - [ ] Add desktop sign-in, secure streaming connection, task progress and cancellation.
 - [x] Remove local model/Ollama installation as a prerequisite for the default text-chat experience; cloud deployment/sign-in still pending.
 - [ ] Add cost quotas, transparent usage and explicit consent for billable actions.
-- [ ] Generate and validate PPTX, DOCX, XLSX and PDF deliverables in cloud workspaces.
+- [ ] Persist and validate PPTX, DOCX, XLSX and PDF deliverables inside cloud task workspaces.
 - [ ] Add isolated autonomous coding workspaces with dependency installation, iterative tests, builds, checkpoints and project export.
 - [ ] Add managed browser automation and safe local desktop action bridge.
 - [ ] Add voice without a separately downloaded local model where supported, plus microphone test and text fallback.
