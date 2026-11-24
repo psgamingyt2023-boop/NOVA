@@ -4,10 +4,12 @@ import pytest
 from docx import Document
 from openpyxl import load_workbook
 from pptx import Presentation
+from pypdf import PdfReader
 
 from nova_cloud.artifacts import (
     ArtifactValidationError,
     build_document,
+    build_pdf,
     build_presentation,
     build_spreadsheet,
 )
@@ -84,3 +86,21 @@ def test_spreadsheet_rejects_mismatched_rows_and_duplicate_sheet_names():
                 {"name": "data", "columns": ["A"], "rows": []},
             ],
         })
+
+
+def test_build_pdf_returns_valid_text_pdf_and_escapes_markup():
+    result = build_pdf({
+        "title": "Research Report",
+        "sections": [{
+            "heading": "Findings",
+            "paragraphs": ["A safe report containing <untrusted> text."],
+            "bullets": ["First result", "Second result"],
+        }],
+    })
+    reader = PdfReader(BytesIO(result["content"]))
+    assert len(reader.pages) >= 1
+    extracted = reader.pages[0].extract_text()
+    assert "Research Report" in extracted
+    assert "<untrusted>" in extracted
+    assert result["content"].startswith(b"%PDF-")
+    assert result["filename"].endswith(".pdf")
