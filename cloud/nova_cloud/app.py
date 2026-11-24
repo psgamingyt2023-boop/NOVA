@@ -184,7 +184,6 @@ async def _read_bounded_json(request: Request, max_bytes: int = MAX_ARTIFACT_REQ
     return payload
 
 
-@app.post("/v1/artifacts/{kind}")
 MAX_PROJECT_REQUEST_BYTES = 9_000_000
 
 
