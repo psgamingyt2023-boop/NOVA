@@ -16,11 +16,11 @@ It is deliberately separate from the Windows desktop runtime.
 - Server-owned execution-zone and approval policy; the model cannot downgrade an approval requirement.
 - Closed, capability-specific argument schemas; unsupported keys (including shell/script fields), missing required values, wrong types, control characters and credential-bearing form URLs are rejected.
 - Bounded conversation history and request validation.
-- Text-only project bundle validator with strict relative paths, secret-file and private-key exclusions, case-collision checks, and per-file/total size limits. It only validates manifests; it does not write or execute files.\n- Tests for authentication, validation, configuration and health checks.
+- Text-only project bundle validator with strict relative paths, secret-file and private-key exclusions, case-collision checks, and per-file/total size limits. It only validates manifests; it does not write or execute files.\n- In-memory editable PPTX, DOCX and XLSX generators with bounded schemas; spreadsheet strings are forced to literal text to prevent formula injection.\n- Tests for authentication, validation, configuration and health checks.
 
 ## What is not implemented yet
 
-This is **not** the autonomous agent release. It does not yet have durable task storage, a background worker, isolated coding sandboxes, browser automation, desktop tools, file generation, sign-in accounts, usage quotas, or billing controls. The chat endpoint cannot execute computer actions. The planner only proposes typed, schema-validated steps; it does not execute them. Do not present this service as a completed autonomous assistant.
+This is **not** the autonomous agent release. It does not yet have durable task storage, a background worker, isolated coding sandboxes, browser automation, desktop tools, artifact API/storage/downloads, PDF generation, sign-in screens/accounts, usage quotas, or billing controls. The chat endpoint cannot execute computer actions. The planner only proposes typed, schema-validated steps; it does not execute them. Do not present this service as a completed autonomous assistant.
 
 ## Configuration
 
