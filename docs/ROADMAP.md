@@ -9,14 +9,15 @@ The target product is a cloud-powered autonomous agent with a lightweight Window
 - [x] Define NOVA as the owner of task state, orchestration, permissions, verification and user-facing identity.
 - [x] Define cloud-first architecture, isolated workspaces, artifact factory, teacher mode and safety model.
 - [x] Add an authenticated FastAPI cloud service with server-side AI Gateway credentials and streamed chat.
-- [x] Add a bounded task-planning endpoint with capability-specific argument schemas and server-owned approval policy.\n- [x] Add a text-only project-bundle validator with path traversal, secret-file, collision and size protections; materialization and execution remain disabled.\n- [x] Add tested in-memory PPTX, DOCX, XLSX and text-first PDF builders; cloud workspace storage and API delivery remain pending.
+- [x] Add a bounded task-planning endpoint with capability-specific argument schemas and server-owned approval policy.\n- [x] Add a text-only project-bundle validator with path traversal, secret-file, collision and size protections.
+- [x] Add authenticated user-scoped SQLite project-manifest storage, list/detail APIs and per-account count/byte quotas; requires a persistent private volume and does not materialize or execute code.\n- [x] Add tested in-memory PPTX, DOCX, XLSX and text-first PDF builders; cloud workspace storage and API delivery remain pending.
 - [x] Add separate GitHub Actions tests for the cloud API and planner.
 - [ ] Deploy the cloud API with private access; store provider keys only server-side.
 - [ ] Add desktop sign-in, secure streaming connection, task progress and cancellation.
 - [x] Remove local model/Ollama installation as a prerequisite for the default text-chat experience; cloud deployment/sign-in still pending.
 - [ ] Add cost quotas, transparent usage and explicit consent for billable actions.
 - [ ] Persist and validate PPTX, DOCX, XLSX and PDF deliverables inside cloud task workspaces.
-- [ ] Add isolated autonomous coding workspaces with dependency installation, iterative tests, builds, checkpoints and project export.
+- [ ] Add isolated autonomous coding workspaces with dependency installation, iterative tests, builds, checkpoints and project export. Current project storage is manifest-only; no code execution exists.
 - [ ] Add managed browser automation and safe local desktop action bridge.
 - [ ] Add voice without a separately downloaded local model where supported, plus microphone test and text fallback.
 - [ ] Add teacher/classroom workflow templates, source verification and inspectable deliverables.
