@@ -70,17 +70,22 @@ def test_plan_limits_step_count():
         validate_plan(raw, "Research something.")
 
 
-def test_plan_rejects_non_json_arguments():
+def test_plan_rejects_oversized_arguments():
     raw = json.dumps({
-        "summary": "Bad arguments.",
+        "summary": "Create a project with an oversized feature list.",
         "steps": [{
-            "tool": "research",
-            "description": "Research.",
-            "arguments": {"payload": "x" * 9000},
+            "tool": "create_code_project",
+            "description": "Prepare a project specification.",
+            "arguments": {
+                "project_name": "demo",
+                "language": "python",
+                "description": "A demo project.",
+                "features": ["x" * 300 for _ in range(30)],
+            },
         }],
     })
-    with pytest.raises(PlanValidationError):
-        validate_plan(raw, "Research something.")
+    with pytest.raises(PlanValidationError, match="too large"):
+        validate_plan(raw, "Create a demo project.")
 
 def test_plan_rejects_unregistered_argument_keys():
     raw = json.dumps({
@@ -121,7 +126,7 @@ def test_plan_rejects_invalid_file_operation():
             },
         }],
     })
-    with pytest.raises(PlanValidationError, match="copy or move"):
+    with pytest.raises(PlanValidationError, match="File operation"):
         validate_plan(raw, "Delete a file.")
 
 
