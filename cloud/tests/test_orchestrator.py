@@ -62,7 +62,7 @@ def test_plan_limits_step_count():
     raw = json.dumps({
         "summary": "Too many steps.",
         "steps": [
-            {"tool": "research", "description": "Research.", "arguments": {}}
+            {"tool": "research", "description": "Research.", "arguments": {"query": "research topic"}}
             for _ in range(13)
         ],
     })
@@ -81,3 +81,58 @@ def test_plan_rejects_non_json_arguments():
     })
     with pytest.raises(PlanValidationError):
         validate_plan(raw, "Research something.")
+
+def test_plan_rejects_unregistered_argument_keys():
+    raw = json.dumps({
+        "summary": "Research a topic.",
+        "steps": [{
+            "tool": "research",
+            "description": "Search for background information.",
+            "arguments": {"query": "climate", "shell_command": "del *"},
+        }],
+    })
+    with pytest.raises(PlanValidationError, match="unsupported arguments"):
+        validate_plan(raw, "Research climate.")
+
+
+def test_plan_rejects_missing_required_arguments():
+    raw = json.dumps({
+        "summary": "Research a topic.",
+        "steps": [{
+            "tool": "research",
+            "description": "Search for background information.",
+            "arguments": {},
+        }],
+    })
+    with pytest.raises(PlanValidationError, match="missing or unsupported"):
+        validate_plan(raw, "Research climate.")
+
+
+def test_plan_rejects_invalid_file_operation():
+    raw = json.dumps({
+        "summary": "Modify a file.",
+        "steps": [{
+            "tool": "change_local_files",
+            "description": "Delete an old file.",
+            "arguments": {
+                "operation": "delete",
+                "source_path": "C:/temp/a.txt",
+                "destination_path": "C:/temp/archive/a.txt",
+            },
+        }],
+    })
+    with pytest.raises(PlanValidationError, match="copy or move"):
+        validate_plan(raw, "Delete a file.")
+
+
+def test_plan_rejects_wrong_typed_arguments():
+    raw = json.dumps({
+        "summary": "Create slides.",
+        "steps": [{
+            "tool": "create_presentation",
+            "description": "Create a presentation.",
+            "arguments": {"title": "Climate", "brief": "Explain climate.", "slide_count": "12"},
+        }],
+    })
+    with pytest.raises(PlanValidationError, match="slide_count"):
+        validate_plan(raw, "Create a climate presentation.")
