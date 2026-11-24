@@ -44,6 +44,16 @@ Set these variables in the cloud host's encrypted environment settings:
 
 Never commit real values to Git or put the Gateway key in the desktop application. Configure both SQLite paths on private persistent storage; the service creates the database files and parent directories. Use a unique high-entropy access token and rotate it if exposed. The OIDC validator is only an authentication foundation. The desktop sign-in/PKCE flow, refresh-token lifecycle, account linking and user revocation controls are not implemented; do not distribute this preview broadly.
 
+### Optional Firebase Authentication
+
+The existing OIDC/JWKS validator can be configured to accept Firebase Authentication ID tokens without adding a Firebase Admin SDK dependency to the API. For a Firebase project whose ID is `YOUR_FIREBASE_PROJECT_ID`, configure:
+
+- `NOVA_OIDC_ISSUER=https://securetoken.google.com/YOUR_FIREBASE_PROJECT_ID`
+- `NOVA_OIDC_AUDIENCE=YOUR_FIREBASE_PROJECT_ID`
+- `NOVA_OIDC_JWKS_URL=https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com`
+
+The desktop/client must obtain a Firebase **ID token** through Firebase Authentication and send it as the bearer token. This is an optional identity-provider configuration, not a Firebase database integration. Before production use, add Firebase-specific token-claim checks (including recent-authentication checks for sensitive account operations), test key rotation and revocation behavior, and complete NOVA's desktop PKCE/session lifecycle. Never ship a Firebase service-account private key in NOVA's desktop installer.
+
 Public web research uses the configured SearXNG service and has no per-query Google API key requirement, but hosting and search-engine availability still depend on that service and its configured engines. Task history and project manifests use SQLite in this prototype; Firebase is not currently wired in. Firebase Authentication could be adopted as an OIDC identity provider after issuer/JWKS compatibility is verified, while Firestore would require a deliberate storage migration and security-rules design. Public search results are not private Google account access. AI Gateway requests may incur model-provider charges. An account holder must approve and configure billing before enabling live inference. Set provider/model budgets and usage alerts in the hosting/provider dashboards.
 
 ## Run locally for development
