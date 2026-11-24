@@ -107,7 +107,7 @@ The current wake-word prototype uses an optional Vosk model and Windows micropho
 
 Output: dist\NOVA\NOVA.exe.
 
-GitHub Actions runs tests, builds the Windows app and creates a per-user installer. Download the NOVA-Setup-x64 artifact from a successful workflow run. The installer is unsigned. It must be installed and tested on the target Dynabook Portégé X30L-J before being treated as release-ready.
+GitHub Actions runs tests and builds the Windows app and installer. To create a downloadable private-repository preview, manually run **Actions → NOVA preview installer release → Run workflow**. That workflow reruns the full tests and build, then publishes the installer as a prerelease asset in the repository's Releases section (it avoids the exhausted Actions-artifact storage quota). The installer is unsigned. It must be installed and tested on the target Dynabook Portégé X30L-J before being treated as release-ready.
 
 ## Privacy and safety
 
