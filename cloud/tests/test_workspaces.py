@@ -29,7 +29,7 @@ def test_valid_bundle_is_normalized_without_execution():
     ".git/config",
     "node_modules/pkg/index.js",
     ".env",
-    ".env.production",
+    ".env.production",\n    ".envrc",\n    ".npmrc",
     "secrets.json",
     "private/key.pem",
     "private/id_rsa",
@@ -84,3 +84,17 @@ def test_bundle_rejects_invalid_project_name_and_top_level_fields():
     extra_field["commands"] = ["python main.py"]
     with pytest.raises(WorkspaceValidationError, match="only project_name and files"):
         validate_project_bundle(extra_field)
+
+
+def test_bundle_rejects_null_bytes_and_total_size_overflow():
+    with pytest.raises(WorkspaceValidationError, match="null bytes"):
+        validate_project_bundle(bundle([
+            {"path": "main.py", "content": "print('a')\\x00"},
+        ]))
+
+    files = [
+        {"path": f"large-{i}.txt", "content": "x" * 500_000}
+        for i in range(17)
+    ]
+    with pytest.raises(WorkspaceValidationError, match="total size"):
+        validate_project_bundle(bundle(files))
