@@ -31,7 +31,7 @@ class WorkspaceValidationError(ValueError):
 def _validate_relative_path(value: Any) -> str:
     if not isinstance(value, str) or not value or len(value) > MAX_PATH_LENGTH:
         raise WorkspaceValidationError("Each project file needs a short relative path.")
-    if "\x00" in value or "\\" in value or value.startswith("/"):
+    if "\x00" in value or "\\" in value or value.startswith("/") or re.match(r"^[A-Za-z]:", value):
         raise WorkspaceValidationError("Project paths must use safe relative POSIX paths.")
     path = PurePosixPath(value)
     if path.is_absolute() or any(part in {"", ".", ".."} for part in value.split("/")):
