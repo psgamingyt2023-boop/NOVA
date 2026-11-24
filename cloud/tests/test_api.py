@@ -411,3 +411,32 @@ def test_plan_endpoint_rejects_local_device_actions(monkeypatch, tmp_path):
         json={"plan": plan},
     )
     assert response.status_code == 422
+
+
+def test_worker_can_acknowledge_user_cancellation(monkeypatch, tmp_path):
+    monkeypatch.setenv("NOVA_TASK_DB_PATH", str(tmp_path / "tasks.sqlite3"))
+    monkeypatch.setenv("NOVA_WORKER_TOKEN", "w" * 48)
+    created = client.post("/v1/tasks", headers=AUTH, json={"goal": "Build a tiny notes app."})
+    task_id = created.json()["id"]
+    proposed = {"summary": "Create a small Python project.", "steps": [{
+        "tool": "create_code_project", "description": "Create project files.",
+        "arguments": {"project_name": "tiny-notes", "language": "python", "description": "A small notes app with tests."},
+    }]}
+    planned = client.post(f"/v1/tasks/{task_id}/plan", headers=AUTH, json={"plan": proposed})
+    assert planned.status_code == 200
+    approved = client.post(f"/v1/tasks/{task_id}/approve", headers=AUTH, json={"plan_hash": planned.json()["plan_hash"]})
+    assert approved.status_code == 200
+    worker_headers = {"X-NOVA-Worker-Token": "w" * 48}
+    claim = client.post("/v1/worker/claim", headers=worker_headers, json={"worker_id": "worker-a"})
+    assert claim.status_code == 200
+    cancelled = client.post(f"/v1/tasks/{task_id}/cancel", headers=AUTH)
+    assert cancelled.status_code == 200
+    assert cancelled.json()["status"] == "cancel_requested"
+    heartbeat = client.post(f"/v1/worker/{task_id}/heartbeat", headers=worker_headers, json={
+        "worker_id": "worker-a", "progress": 50, "message": "Stopped at checkpoint."
+    })
+    assert heartbeat.status_code == 200
+    assert heartbeat.json()["cancellation_requested"] is True
+    ack = client.post(f"/v1/worker/{task_id}/cancelled", headers=worker_headers, json={"worker_id": "worker-a"})
+    assert ack.status_code == 200
+    assert ack.json()["state"] == "cancelled"
