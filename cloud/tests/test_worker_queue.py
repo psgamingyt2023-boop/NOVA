@@ -203,3 +203,14 @@ def test_only_owning_worker_can_acknowledge_cancellation(monkeypatch, tmp_path):
     cancel_task("user-one", task["id"])
     with pytest.raises(QueueConflict, match="does not own"):
         acknowledge_cancellation("worker-b", task["id"])
+
+
+
+def test_worker_event_history_is_bounded():
+    from nova_cloud.worker_queue import MAX_TASK_EVENTS, _event
+
+    events = [{"at": "old", "type": "progress", "message": str(index)} for index in range(MAX_TASK_EVENTS + 10)]
+    encoded = _event(events, "progress", "latest")
+    retained = json.loads(encoded)
+    assert len(retained) == MAX_TASK_EVENTS
+    assert retained[-1]["message"] == "latest"
