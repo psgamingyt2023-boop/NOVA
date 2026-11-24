@@ -1,3 +1,5 @@
+import json
+
 import pytest
 
 from nova_cloud.task_store import TaskNotFound, create_task
