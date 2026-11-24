@@ -6,6 +6,7 @@ is a local-development escape hatch and is disabled in production.
 from functools import lru_cache
 import hmac
 import os
+import time
 from urllib.parse import urlsplit
 
 import jwt
@@ -43,18 +44,31 @@ def authenticate_bearer(token: str) -> dict:
         if not token or len(token) > 16384:
             raise InvalidTokenError("Invalid access token.")
         signing_key = _jwks_client(jwks_url).get_signing_key_from_jwt(token).key
+        is_firebase = issuer.startswith("https://securetoken.google.com/")
+        if is_firebase:
+            project_id = issuer.removeprefix("https://securetoken.google.com/")
+            if not project_id or "/" in project_id or audience != project_id:
+                raise AuthenticationConfigurationError(
+                    "Firebase issuer project ID and audience must match exactly."
+                )
+        required_claims = ["exp", "iat", "sub"] + (["auth_time"] if is_firebase else [])
         claims = jwt.decode(
             token,
             signing_key,
             algorithms=["RS256"],
             audience=audience,
             issuer=issuer,
-            options={"require": ["exp", "iat", "sub"]},
+            options={"require": required_claims},
             leeway=30,
         )
         subject = claims.get("sub")
-        if not isinstance(subject, str) or not subject or len(subject) > 255:
+        if not isinstance(subject, str) or not subject or len(subject) > (128 if is_firebase else 255):
             raise InvalidTokenError("Invalid subject.")
+        if is_firebase:
+            auth_time = claims.get("auth_time")
+            if type(auth_time) is not int or auth_time < 0 or auth_time > time.time() + 30:
+                raise InvalidTokenError("Invalid Firebase authentication time.")
+            return {"sub": subject, "auth_mode": "firebase"}
         return {"sub": subject, "auth_mode": "oidc"}
 
     if os.getenv("NOVA_ENV", "production").strip().lower() == "production":
