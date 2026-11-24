@@ -72,3 +72,91 @@ def test_chat_requires_gateway_configuration():
         json={"messages": [{"role": "user", "content": "Hello NOVA"}]},
     )
     assert response.status_code == 503
+
+
+
+AUTH = {"Authorization": "Bearer test-token-that-is-at-least-32-characters-long"}
+
+
+def test_artifact_endpoints_require_authentication():
+    response = client.post(
+        "/v1/artifacts/document",
+        json={"title": "Notes", "sections": [{"heading": "Intro", "paragraphs": ["Hello"]}]},
+    )
+    assert response.status_code == 401
+
+
+def test_artifact_downloads_are_generated_for_all_supported_types():
+    cases = [
+        (
+            "presentation",
+            {"title": "Class Project", "slides": [{"heading": "Overview", "bullets": ["Point one"]}]},
+            "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+            "Class-Project.pptx",
+            b"PK",
+        ),
+        (
+            "document",
+            {"title": "Class Notes", "sections": [{"heading": "Overview", "paragraphs": ["A paragraph"]}]},
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            "Class-Notes.docx",
+            b"PK",
+        ),
+        (
+            "spreadsheet",
+            {"title": "Marks", "sheets": [{"name": "Results", "columns": ["Subject"], "rows": [["Science"]]}]},
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            "Marks.xlsx",
+            b"PK",
+        ),
+        (
+            "pdf",
+            {"title": "Study Guide", "sections": [{"heading": "Overview", "paragraphs": ["A paragraph"]}]},
+            "application/pdf",
+            "Study-Guide.pdf",
+            b"%PDF",
+        ),
+    ]
+    for kind, spec, media_type, filename, signature in cases:
+        response = client.post(f"/v1/artifacts/{kind}", headers=AUTH, json=spec)
+        assert response.status_code == 200
+        assert response.content.startswith(signature)
+        assert response.headers["content-type"].startswith(media_type)
+        assert f'filename="{filename}"' in response.headers["content-disposition"]
+        assert response.headers["cache-control"] == "private, no-store"
+        assert response.headers["x-content-type-options"] == "nosniff"
+        assert int(response.headers["content-length"]) == len(response.content)
+
+
+def test_artifact_endpoint_rejects_invalid_specification():
+    response = client.post(
+        "/v1/artifacts/document",
+        headers=AUTH,
+        json={"title": "Bad", "sections": [], "unexpected": "field"},
+    )
+    assert response.status_code == 422
+
+
+def test_artifact_endpoint_rejects_unknown_kind():
+    response = client.post("/v1/artifacts/executable", headers=AUTH, json={})
+    assert response.status_code == 404
+
+
+def test_artifact_endpoint_rejects_non_json_content_type():
+    response = client.post(
+        "/v1/artifacts/document",
+        headers={**AUTH, "Content-Type": "text/plain"},
+        content=b"not json",
+    )
+    assert response.status_code == 415
+
+
+def test_artifact_endpoint_enforces_streaming_body_limit():
+    from nova_cloud.app import MAX_ARTIFACT_REQUEST_BYTES
+
+    response = client.post(
+        "/v1/artifacts/document",
+        headers={**AUTH, "Content-Type": "application/json"},
+        content=b" " * (MAX_ARTIFACT_REQUEST_BYTES + 1),
+    )
+    assert response.status_code == 413
