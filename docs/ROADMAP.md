@@ -9,11 +9,11 @@ The target product is a cloud-powered autonomous agent with a lightweight Window
 - [x] Define NOVA as the owner of task state, orchestration, permissions, verification and user-facing identity.
 - [x] Define cloud-first architecture, isolated workspaces, artifact factory, teacher mode and safety model.
 - [x] Add an authenticated FastAPI cloud service with server-side AI Gateway credentials and streamed chat.
-- [x] Add a bounded task-planning endpoint with strict capability validation and server-owned approval policy.
+- [x] Add a bounded task-planning endpoint with capability-specific argument schemas and server-owned approval policy.\n- [x] Add a text-only project-bundle validator with path traversal, secret-file, collision and size protections; materialization and execution remain disabled.
 - [x] Add separate GitHub Actions tests for the cloud API and planner.
 - [ ] Deploy the cloud API with private access; store provider keys only server-side.
 - [ ] Add desktop sign-in, secure streaming connection, task progress and cancellation.
-- [ ] Remove local model/Ollama installation as a prerequisite for the default experience.
+- [x] Remove local model/Ollama installation as a prerequisite for the default text-chat experience; cloud deployment/sign-in still pending.
 - [ ] Add cost quotas, transparent usage and explicit consent for billable actions.
 - [ ] Generate and validate PPTX, DOCX, XLSX and PDF deliverables in cloud workspaces.
 - [ ] Add isolated autonomous coding workspaces with dependency installation, iterative tests, builds, checkpoints and project export.
