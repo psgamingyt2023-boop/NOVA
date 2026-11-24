@@ -68,6 +68,20 @@ def _db():
         connection.close()
 
 
+
+def _append_task_event(db: sqlite3.Connection, task_id: str, kind: str, message: str, at: str | None = None) -> None:
+    timestamp = at or _now()
+    row = db.execute("SELECT events_json FROM tasks WHERE id = ?", (task_id,)).fetchone()
+    if row is None:
+        return
+    events = json.loads(row["events_json"])
+    events.append({"at": timestamp, "type": kind, "message": message[:300]})
+    db.execute(
+        "UPDATE tasks SET events_json = ?, updated_at = ? WHERE id = ?",
+        (json.dumps(events, ensure_ascii=False), timestamp, task_id),
+    )
+
+
 def _event(events: list, kind: str, message: str) -> str:
     events.append({"at": _now(), "type": kind, "message": message[:300]})
     return json.dumps(events, ensure_ascii=False)
@@ -116,6 +130,7 @@ def save_reviewed_plan(owner_sub: str, task_id: str, plan: dict) -> dict:
             "UPDATE tasks SET status = 'awaiting_approval', updated_at = ? WHERE id = ? AND owner_sub = ?",
             (now, task_id, owner_sub),
         )
+        _append_task_event(db, task_id, "plan_ready", "A cloud-workspace plan is ready for your review.", now)
     return {"task_id": task_id, "state": "awaiting_approval", "plan": normalized, "plan_hash": digest}
 
 
@@ -145,6 +160,7 @@ def approve_reviewed_plan(owner_sub: str, task_id: str, plan_hash: str) -> dict:
             "UPDATE tasks SET status = 'queued', updated_at = ? WHERE id = ? AND owner_sub = ?",
             (now, task_id, owner_sub),
         )
+        _append_task_event(db, task_id, "approved", "You approved this exact plan for cloud-workspace execution.", now)
     return {"task_id": task_id, "state": "queued", "approved_at": now}
 
 
@@ -182,6 +198,7 @@ def claim_next_task(worker_id: str, lease_seconds: int = 90) -> dict | None:
                 "UPDATE tasks SET status = ?, updated_at = ? WHERE id = ?",
                 (task_state, now, item["task_id"]),
             )
+            _append_task_event(db, item["task_id"], kind, message, now)
         row = db.execute("""
             SELECT e.*, t.goal FROM task_execution e
             JOIN tasks t ON t.id = e.task_id
@@ -201,6 +218,7 @@ def claim_next_task(worker_id: str, lease_seconds: int = 90) -> dict | None:
             "UPDATE tasks SET status = 'running', updated_at = ? WHERE id = ?",
             (now, row["task_id"]),
         )
+        _append_task_event(db, row["task_id"], "claimed", "A trusted worker claimed this approved task.", now)
         return {
             "task_id": row["task_id"],
             "goal": row["goal"],
@@ -243,6 +261,7 @@ def heartbeat_task(worker_id: str, task_id: str, progress: int, message: str, le
             "UPDATE tasks SET progress = ?, updated_at = ? WHERE id = ?",
             (progress, now_dt.isoformat(), task_id),
         )
+        _append_task_event(db, task_id, "progress", message, now_dt.isoformat())
     return {"task_id": task_id, "progress": progress, "lease_expires_at": expires}
 
 
@@ -269,4 +288,5 @@ def finish_task(worker_id: str, task_id: str, result_summary: str) -> dict:
             "UPDATE tasks SET status = 'completed', progress = 100, updated_at = ? WHERE id = ?",
             (now, task_id),
         )
+        _append_task_event(db, task_id, "completed", result_summary, now)
     return {"task_id": task_id, "state": "completed", "progress": 100, "result_summary": result_summary}
