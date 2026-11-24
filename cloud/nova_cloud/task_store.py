@@ -26,6 +26,7 @@ class TaskConflict(RuntimeError):
 
 
 MAX_TASKS_PER_USER = 100
+MAX_TASK_EVENTS = 250
 
 
 def _database_path() -> Path:
@@ -214,6 +215,7 @@ def cancel_task(owner_sub: str, task_id: str) -> dict:
         events = json.loads(row["events_json"])
         event_type = "cancellation_requested" if new_status == "cancel_requested" else "cancelled"
         events.append({"at": now, "type": event_type, "message": message})
+        events = events[-MAX_TASK_EVENTS:]
         connection.execute(
             "UPDATE tasks SET status = ?, updated_at = ?, events_json = ? WHERE id = ? AND owner_sub = ?",
             (new_status, now, json.dumps(events, ensure_ascii=False), task_id, owner_sub),
