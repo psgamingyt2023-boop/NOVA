@@ -14,12 +14,13 @@ It is deliberately separate from the Windows desktop runtime.
 - Server-sent events (SSE) for streamed assistant text.
 - An authenticated `/v1/plan` endpoint that turns a task into a bounded, typed proposal.
 - Server-owned execution-zone and approval policy; the model cannot downgrade an approval requirement.
+- Closed, capability-specific argument schemas; unsupported keys (including shell/script fields), missing required values, wrong types, control characters and credential-bearing form URLs are rejected.
 - Bounded conversation history and request validation.
 - Tests for authentication, validation, configuration and health checks.
 
 ## What is not implemented yet
 
-This is **not** the autonomous agent release. It does not yet have durable task storage, a background worker, isolated coding sandboxes, browser automation, desktop tools, file generation, sign-in accounts, usage quotas, or billing controls. The chat endpoint cannot execute computer actions. Do not present this service as a completed autonomous assistant.
+This is **not** the autonomous agent release. It does not yet have durable task storage, a background worker, isolated coding sandboxes, browser automation, desktop tools, file generation, sign-in accounts, usage quotas, or billing controls. The chat endpoint cannot execute computer actions. The planner only proposes typed, schema-validated steps; it does not execute them. Do not present this service as a completed autonomous assistant.
 
 ## Configuration
 
@@ -33,7 +34,7 @@ Set these variables in the cloud host's encrypted environment settings:
 - `AI_GATEWAY_API_KEY`: a Vercel AI Gateway key. Keep it server-side only.
 - `NOVA_MODEL`: a currently supported Gateway model identifier (provider/model format).
 
-Never commit real values to Git or put the Gateway key in the desktop application. Use a unique high-entropy access token and rotate it if exposed. This v1 token is a single-service credential, not a multi-user login system; per-user accounts and revocation are required before broad classroom distribution.
+Never commit real values to Git or put the Gateway key in the desktop application. Use a unique high-entropy access token and rotate it if exposed. The OIDC validator is only an authentication foundation. The desktop sign-in/PKCE flow, refresh-token lifecycle, account linking and user revocation controls are not implemented; do not distribute this preview broadly.
 
 AI Gateway requests may incur model-provider charges. An account holder must approve and configure billing before enabling live inference. Set provider/model budgets and usage alerts in the hosting/provider dashboards.
 
