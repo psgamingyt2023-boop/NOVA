@@ -1,7 +1,7 @@
 """Authentication for NOVA Cloud.
 
-Production accepts short-lived OIDC access tokens only. The static bearer token
-is a local-development escape hatch and is disabled in production.
+Production accepts short-lived OIDC access tokens or Firebase Authentication ID tokens.
+The static bearer token is a local-development escape hatch and is disabled in production.
 """
 from functools import lru_cache
 import hmac
