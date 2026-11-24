@@ -19,7 +19,8 @@ from nova_cloud.auth import AuthenticationConfigurationError, authenticate_beare
 from nova_cloud.gateway import GatewayNotConfigured, GatewayRequestError, stream_chat
 from nova_cloud.orchestrator import PlanValidationError, plan_task
 from nova_cloud.workspace_store import (
-    WorkspaceNotFound, WorkspaceStoreNotConfigured, create_project, get_project, list_projects,
+    WorkspaceNotFound, WorkspaceQuotaExceeded, WorkspaceStoreNotConfigured,
+    create_project, get_project, list_projects,
 )
 from nova_cloud.workspaces import WorkspaceValidationError
 
@@ -200,6 +201,8 @@ async def save_project(
         raise HTTPException(status_code=422, detail=str(error)) from error
     except WorkspaceStoreNotConfigured as error:
         raise HTTPException(status_code=503, detail=str(error)) from error
+    except WorkspaceQuotaExceeded as error:
+        raise HTTPException(status_code=429, detail=str(error)) from error
 
 
 @app.get("/v1/projects")
