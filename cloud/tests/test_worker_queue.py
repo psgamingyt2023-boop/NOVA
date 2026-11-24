@@ -108,3 +108,39 @@ def test_plan_storage_is_user_scoped(monkeypatch, tmp_path):
     task = setup_task(monkeypatch, tmp_path)
     with pytest.raises(TaskNotFound):
         save_reviewed_plan("other-user", task["id"], plan_for())
+
+
+def test_task_history_tracks_plan_approval_claim_and_progress(monkeypatch, tmp_path):
+    from nova_cloud.task_store import get_task
+
+    task = setup_task(monkeypatch, tmp_path)
+    saved = save_reviewed_plan("user-one", task["id"], plan_for())
+    assert get_task("user-one", task["id"])["status"] == "awaiting_approval"
+    approve_reviewed_plan("user-one", task["id"], saved["plan_hash"])
+    queued = get_task("user-one", task["id"])
+    assert queued["status"] == "queued"
+    assert queued["worker_claimed"] is False
+    claim_next_task("worker-a")
+    running = get_task("user-one", task["id"])
+    assert running["worker_claimed"] is True
+    heartbeat_task("worker-a", task["id"], 50, "Halfway through the task")
+    assert get_task("user-one", task["id"])["progress"] == 50
+    finish_task("worker-a", task["id"], "Finished.")
+    completed = get_task("user-one", task["id"])
+    assert completed["status"] == "completed"
+    assert completed["progress"] == 100
+    assert [event["type"] for event in completed["events"]] == [
+        "received", "plan_ready", "approved", "claimed", "progress", "completed"
+    ]
+
+
+def test_queued_task_can_be_cancelled_before_worker_claim(monkeypatch, tmp_path):
+    from nova_cloud.task_store import cancel_task, get_task
+
+    task = setup_task(monkeypatch, tmp_path)
+    saved = save_reviewed_plan("user-one", task["id"], plan_for())
+    approve_reviewed_plan("user-one", task["id"], saved["plan_hash"])
+    cancelled = cancel_task("user-one", task["id"])
+    assert cancelled["status"] == "cancelled"
+    assert claim_next_task("worker-a") is None
+    assert get_task("user-one", task["id"])["status"] == "cancelled"
