@@ -27,6 +27,7 @@ class QueueConflict(RuntimeError):
 
 MAX_LEASE_SECONDS = 300
 MAX_ATTEMPTS = 3
+MAX_TASK_EVENTS = 250
 ALLOWED_WORKER_TOOLS = {
     "research", "create_presentation", "create_document",
     "create_spreadsheet", "create_code_project", "run_project_tests",
@@ -77,6 +78,7 @@ def _append_task_event(db: sqlite3.Connection, task_id: str, kind: str, message:
         return
     events = json.loads(row["events_json"])
     events.append({"at": timestamp, "type": kind, "message": message[:300]})
+    events = events[-MAX_TASK_EVENTS:]
     db.execute(
         "UPDATE tasks SET events_json = ?, updated_at = ? WHERE id = ?",
         (json.dumps(events, ensure_ascii=False), timestamp, task_id),
@@ -85,7 +87,7 @@ def _append_task_event(db: sqlite3.Connection, task_id: str, kind: str, message:
 
 def _event(events: list, kind: str, message: str) -> str:
     events.append({"at": _now(), "type": kind, "message": message[:300]})
-    return json.dumps(events, ensure_ascii=False)
+    return json.dumps(events[-MAX_TASK_EVENTS:], ensure_ascii=False)
 
 
 def _validate_worker_plan(plan: dict, goal: str) -> dict:
