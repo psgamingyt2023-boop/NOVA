@@ -43,7 +43,6 @@ def authenticate_bearer(token: str) -> dict:
             raise AuthenticationConfigurationError("OIDC issuer and JWKS endpoints must use HTTPS.")
         if not token or len(token) > 16384:
             raise InvalidTokenError("Invalid access token.")
-        signing_key = _jwks_client(jwks_url).get_signing_key_from_jwt(token).key
         is_firebase = issuer.startswith("https://securetoken.google.com/")
         if is_firebase:
             project_id = issuer.removeprefix("https://securetoken.google.com/")
@@ -51,6 +50,7 @@ def authenticate_bearer(token: str) -> dict:
                 raise AuthenticationConfigurationError(
                     "Firebase issuer project ID and audience must match exactly."
                 )
+        signing_key = _jwks_client(jwks_url).get_signing_key_from_jwt(token).key
         required_claims = ["exp", "iat", "sub"] + (["auth_time"] if is_firebase else [])
         claims = jwt.decode(
             token,
