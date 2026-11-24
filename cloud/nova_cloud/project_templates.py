@@ -15,7 +15,7 @@ MAX_FEATURES = 20
 
 def _markdown_text(value: str) -> str:
     # Keep user-provided text as plain paragraph/list text, not Markdown syntax.
-    return value.replace("\\", "\\\\").replace("\`", "\\\`").replace("<", "&lt;").replace(">", "&gt;")
+    return value.replace("\\", "\\\\").replace(chr(96), "&#96;").replace("<", "&lt;").replace(">", "&gt;")
 
 
 def build_project_scaffold(spec: dict) -> dict:
