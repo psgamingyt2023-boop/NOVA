@@ -19,6 +19,10 @@ from nova_cloud.auth import AuthenticationConfigurationError, authenticate_beare
 from nova_cloud.gateway import GatewayNotConfigured, GatewayRequestError, stream_chat
 from nova_cloud.orchestrator import PlanValidationError, plan_task
 from nova_cloud.research import ResearchNotConfigured, ResearchUnavailable, search_public_web
+from nova_cloud.task_store import (
+    TaskConflict, TaskNotFound, TaskStoreNotConfigured,
+    cancel_task, create_task, get_task, list_tasks,
+)
 from nova_cloud.workspace_store import (
     WorkspaceNotFound, WorkspaceQuotaExceeded, WorkspaceStoreNotConfigured,
     create_project, get_project, list_projects,
@@ -60,6 +64,10 @@ class PlanRequest(BaseModel):
 class ResearchRequest(BaseModel):
     query: str = Field(min_length=1, max_length=500)
     limit: int = Field(default=6, ge=1, le=10)
+
+
+class CreateTaskRequest(BaseModel):
+    goal: str = Field(min_length=1, max_length=4000)
 
 
 def require_user(
@@ -167,6 +175,70 @@ def create_plan(
             detail=str(error),
         ) from error
 
+
+
+@app.post("/v1/tasks", status_code=status.HTTP_201_CREATED)
+def submit_task(
+    request: CreateTaskRequest,
+    user: dict = Depends(require_user),
+):
+    """Save a task request in NOVA's durable control-plane ledger.
+
+    This endpoint deliberately does not start a worker or execute the request.
+    """
+    try:
+        return create_task(user["sub"], request.goal)
+    except TaskStoreNotConfigured as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
+    except TaskConflict as error:
+        raise HTTPException(status_code=429, detail=str(error)) from error
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+
+
+@app.get("/v1/tasks")
+def task_history(
+    limit: int = 50,
+    user: dict = Depends(require_user),
+):
+    if not 1 <= limit <= 100:
+        raise HTTPException(status_code=422, detail="Limit must be between 1 and 100.")
+    try:
+        return {"tasks": list_tasks(user["sub"], limit)}
+    except TaskStoreNotConfigured as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
+
+
+@app.get("/v1/tasks/{task_id}")
+def task_detail(
+    task_id: str,
+    user: dict = Depends(require_user),
+):
+    if len(task_id) > 36:
+        raise HTTPException(status_code=404, detail="Task was not found.")
+    try:
+        return get_task(user["sub"], task_id)
+    except TaskNotFound as error:
+        raise HTTPException(status_code=404, detail="Task was not found.") from error
+    except TaskStoreNotConfigured as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
+
+
+@app.post("/v1/tasks/{task_id}/cancel")
+def stop_task(
+    task_id: str,
+    user: dict = Depends(require_user),
+):
+    if len(task_id) > 36:
+        raise HTTPException(status_code=404, detail="Task was not found.")
+    try:
+        return cancel_task(user["sub"], task_id)
+    except TaskNotFound as error:
+        raise HTTPException(status_code=404, detail="Task was not found.") from error
+    except TaskConflict as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+    except TaskStoreNotConfigured as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
 
 
 ARTIFACT_BUILDERS = {
