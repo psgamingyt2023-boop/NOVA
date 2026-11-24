@@ -25,7 +25,7 @@ This folder contains the first independently deployable cloud-service component.
 
 ## What is not implemented yet
 
-This is **not** the autonomous agent release. It does not yet have durable task storage, a background worker, isolated coding sandboxes, browser automation, desktop tools, persistent artifact storage, desktop sign-in/PKCE screens, usage quotas, or billing controls. Generated artifacts are returned directly from memory and are not saved in cloud workspaces. The chat endpoint cannot execute computer actions. The planner only proposes typed, schema-validated steps; it does not execute them. Do not present this service as a completed autonomous assistant.
+This is **not** the autonomous agent release. The durable task ledger records task intent and cancellation, but there is not yet a background worker to plan, claim, or execute tasks. It also does not yet have isolated coding sandboxes, browser automation, desktop tools, persistent artifact storage, desktop sign-in/PKCE screens, usage quotas, or billing controls. Generated artifacts are returned directly from memory and are not saved in cloud workspaces. The chat endpoint cannot execute computer actions. The planner only proposes typed, schema-validated steps; it does not execute them. Do not present this service as a completed autonomous assistant.
 
 ## Configuration
 
@@ -86,7 +86,7 @@ python -m pytest -q
 
 ## Deployment notes
 
-Deploy this folder as a Python ASGI service on a host that supports long-lived HTTP streaming. Configure the required authentication and AI Gateway environment variables above in the host dashboard, not in Git. Before exposing it to real users, complete the desktop OIDC sign-in/PKCE flow, refresh-token lifecycle, user revocation, durable storage/queueing, quotas, rate limiting, origin/network restrictions where applicable, monitoring, data-retention controls and an incident-response process. The first release should use private preview access only.
+Deploy this folder as a Python ASGI service on a host that supports long-lived HTTP streaming. Configure the required authentication and AI Gateway environment variables above in the host dashboard, not in Git. Before exposing it to real users, complete the desktop OIDC sign-in/PKCE flow, refresh-token lifecycle, user revocation, a trusted background worker and isolated coding sandbox, quotas, rate limiting, origin/network restrictions where applicable, monitoring, data-retention controls and an incident-response process. Use private persistent volumes for both SQLite paths; do not use ephemeral serverless storage for task or project records. The first release should use private preview access only.
 
 ## Continuous integration
 
