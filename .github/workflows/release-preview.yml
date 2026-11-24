@@ -49,7 +49,7 @@ jobs:
       - name: Create Windows installer
         shell: pwsh
         run: |
-          & "$env:ProgramFiles(x86)\Inno Setup 6\ISCC.exe" installer\NOVA.iss
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" installer\NOVA.iss
           if (-not (Test-Path "dist-installer\NOVA-Setup-x64.exe")) {
             throw "Expected NOVA installer was not created."
           }
