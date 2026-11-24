@@ -16,11 +16,13 @@ It is deliberately separate from the Windows desktop runtime.
 - Server-owned execution-zone and approval policy; the model cannot downgrade an approval requirement.
 - Closed, capability-specific argument schemas; unsupported keys (including shell/script fields), missing required values, wrong types, control characters and credential-bearing form URLs are rejected.
 - Bounded conversation history and request validation.
-- Text-only project bundle validator with strict relative paths, secret-file and private-key exclusions, case-collision checks, and per-file/total size limits. It only validates manifests; it does not write or execute files.\n- In-memory editable PPTX, DOCX, XLSX and text-first PDF generators with bounded schemas; spreadsheet strings are forced to literal text to prevent formula injection.\n- Tests for authentication, validation, configuration and health checks.
+- Text-only project bundle validator with strict relative paths, secret-file and private-key exclusions, case-collision checks, and per-file/total size limits. It only validates manifests; it does not write or execute files.
+- Authenticated `/v1/artifacts/{kind}` downloads for editable PPTX, DOCX, XLSX and text-first PDF files. Request bodies are streamed with a 1 MB limit; builders use bounded schemas and spreadsheet strings are forced to literal text to prevent formula injection.
+- Tests for authentication, validation, configuration and health checks.
 
 ## What is not implemented yet
 
-This is **not** the autonomous agent release. It does not yet have durable task storage, a background worker, isolated coding sandboxes, browser automation, desktop tools, artifact API/storage/downloads, sign-in screens/accounts, usage quotas, or billing controls. The chat endpoint cannot execute computer actions. The planner only proposes typed, schema-validated steps; it does not execute them. Do not present this service as a completed autonomous assistant.
+This is **not** the autonomous agent release. It does not yet have durable task storage, a background worker, isolated coding sandboxes, browser automation, desktop tools, artifact persistence/storage, sign-in screens/accounts, usage quotas, or billing controls. The chat endpoint cannot execute computer actions. The planner only proposes typed, schema-validated steps; it does not execute them. Do not present this service as a completed autonomous assistant.
 
 ## Configuration
 
@@ -85,3 +87,25 @@ Deploy this folder as a Python ASGI service on a host that supports long-lived H
 GitHub Actions runs the cloud API test suite independently when files under this folder change. A green test run validates the API contract and basic authentication behavior; it does not mean a cloud deployment or live model request has been provisioned.
 
 Authenticated task planning: `POST http://127.0.0.1:8765/v1/plan` with `{"task":"Create a PowerPoint about the water cycle."}`. The service returns a maximum of 12 proposed steps. NOVA's cloud service assigns approval requirements and execution zones using server-owned policy; the endpoint does not run any step.
+
+
+## Office artifact downloads
+
+The authenticated endpoint `POST /v1/artifacts/{kind}` supports `presentation`, `document`, `spreadsheet`, and `pdf`. Send a JSON specification matching the corresponding builder schema in `nova_cloud/artifacts.py`. The response is the file itself with an attachment filename, `private, no-store` caching, and `nosniff`. Request bodies are limited to 1 MB and generated files to 25 MB. Files are generated in memory and are not retained by the service.
+
+Example document request:
+
+```json
+{
+  "title": "Study Notes",
+  "sections": [
+    {
+      "heading": "Introduction",
+      "paragraphs": ["A short introduction."],
+      "bullets": ["First point", "Second point"]
+    }
+  ]
+}
+```
+
+Use `Authorization: Bearer <access-token>` and `Content-Type: application/json`. A successful response is a binary download, not JSON. Authentication is required for every artifact type.
