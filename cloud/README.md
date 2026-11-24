@@ -20,7 +20,7 @@ It is deliberately separate from the Windows desktop runtime.
 
 ## What is not implemented yet
 
-This is **not** the autonomous agent release. It does not yet have durable task storage, a background worker, isolated coding sandboxes, browser automation, desktop tools, artifact API/storage/downloads, artifact API/storage/downloads, sign-in screens/accounts, usage quotas, or billing controls. The chat endpoint cannot execute computer actions. The planner only proposes typed, schema-validated steps; it does not execute them. Do not present this service as a completed autonomous assistant.
+This is **not** the autonomous agent release. It does not yet have durable task storage, a background worker, isolated coding sandboxes, browser automation, desktop tools, artifact API/storage/downloads, sign-in screens/accounts, usage quotas, or billing controls. The chat endpoint cannot execute computer actions. The planner only proposes typed, schema-validated steps; it does not execute them. Do not present this service as a completed autonomous assistant.
 
 ## Configuration
 
