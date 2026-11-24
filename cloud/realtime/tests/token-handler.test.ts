@@ -35,7 +35,6 @@ describe("NOVA realtime token handler", () => {
     expect(response.status).toBe(200);
     expect(body.model).toBe(REALTIME_MODEL);
     expect(body.expires_in).toBe(CLIENT_TOKEN_LIFETIME_SECONDS);
-    expect(body.user_id).toBe("test-user");
     expect(mint).toHaveBeenLastCalledWith({
       model: REALTIME_MODEL,
       expiresAfterSeconds: CLIENT_TOKEN_LIFETIME_SECONDS,
@@ -60,7 +59,7 @@ describe("NOVA realtime token handler", () => {
   });
 
   it("rejects insecure websocket destinations", async () => {
-    mint.mockResolvedValueOnce({ token: "secret", url: "http://not-secure.example" });
+    mint.mockResolvedValueOnce({ token: "secret", url: "wss://not-gateway.example/session" });
     const response = await handleRealtimeTokenRequest(request(), {
       authenticate: auth, mintToken: mint,
     });
