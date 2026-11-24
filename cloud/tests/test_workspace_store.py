@@ -38,6 +38,9 @@ def test_project_storage_enforces_per_user_count_quota(monkeypatch, tmp_path):
 
 def test_project_storage_enforces_per_user_byte_quota(monkeypatch, tmp_path):
     monkeypatch.setenv("NOVA_WORKSPACE_DB_PATH", str(tmp_path / "nova.sqlite3"))
-    create_project("user-a", manifest(content="x" * 500_000))
+    import nova_cloud.workspace_store as store
+
+    monkeypatch.setattr(store, "MAX_USER_STORAGE_BYTES", 100)
+    create_project("user-a", manifest(content="x" * 80))
     with pytest.raises(WorkspaceQuotaExceeded, match="storage limit"):
-        create_project("user-a", manifest(name="another", content="y" * 500_000))
+        create_project("user-a", manifest(name="another", content="y" * 30))
