@@ -8,6 +8,7 @@ import json
 import os
 import sqlite3
 import uuid
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -32,14 +33,22 @@ def _database_path() -> Path:
     return path
 
 
-def _connect() -> sqlite3.Connection:
+@contextmanager
+def _database():
     path = _database_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     connection = sqlite3.connect(path, timeout=5)
     connection.row_factory = sqlite3.Row
-    connection.execute("PRAGMA foreign_keys = ON")
-    connection.execute("PRAGMA busy_timeout = 5000")
-    return connection
+    try:
+        connection.execute("PRAGMA foreign_keys = ON")
+        connection.execute("PRAGMA busy_timeout = 5000")
+        yield connection
+        connection.commit()
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        connection.close()
 
 
 def _initialize(connection: sqlite3.Connection) -> None:
@@ -60,7 +69,6 @@ def _initialize(connection: sqlite3.Connection) -> None:
         "CREATE INDEX IF NOT EXISTS idx_projects_owner_created "
         "ON projects(owner_sub, created_at DESC)"
     )
-    connection.commit()
 
 
 def _record(row: sqlite3.Row) -> dict:
@@ -83,7 +91,7 @@ def create_project(owner_sub: str, raw_manifest: dict) -> dict:
     project_id = str(uuid.uuid4())
     created_at = datetime.now(timezone.utc).isoformat()
     manifest_json = json.dumps(manifest["files"], ensure_ascii=False, separators=(",", ":"))
-    with _connect() as connection:
+    with _database() as connection:
         _initialize(connection)
         connection.execute(
             """
@@ -106,7 +114,7 @@ def create_project(owner_sub: str, raw_manifest: dict) -> dict:
 def list_projects(owner_sub: str, limit: int = 50) -> list[dict]:
     if type(limit) is not int or not 1 <= limit <= 100:
         raise ValueError("Project list limit must be between 1 and 100.")
-    with _connect() as connection:
+    with _database() as connection:
         _initialize(connection)
         rows = connection.execute(
             "SELECT * FROM projects WHERE owner_sub = ? ORDER BY created_at DESC LIMIT ?",
@@ -126,7 +134,7 @@ def list_projects(owner_sub: str, limit: int = 50) -> list[dict]:
 
 
 def get_project(owner_sub: str, project_id: str) -> dict:
-    with _connect() as connection:
+    with _database() as connection:
         _initialize(connection)
         row = connection.execute(
             "SELECT * FROM projects WHERE id = ? AND owner_sub = ?",
