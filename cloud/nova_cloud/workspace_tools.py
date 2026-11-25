@@ -1,8 +1,8 @@
 """Typed cloud-workspace capability handlers.
 
-Only capabilities with concrete, reviewed handlers are executable here. This
-registry is not wired to the queue or an autonomous worker. It never accepts
-shell commands and never executes generated project code.
+Only capabilities with concrete, reviewed handlers are executable here. The
+worker runtime invokes this registry only after checking a valid approved task
+lease. It never accepts shell commands or executes generated project code.
 """
 from nova_cloud.orchestrator import _validate_arguments
 from nova_cloud.project_templates import build_project_scaffold
@@ -16,7 +16,7 @@ class WorkspaceToolError(ValueError):
 IMPLEMENTED_TOOLS = {"create_code_project"}
 
 
-def execute_workspace_step(owner_sub: str, step: dict) -> dict:
+def execute_workspace_step(owner_sub: str, step: dict, idempotency_key: str | None = None) -> dict:
     if not isinstance(step, dict) or set(step) != {"tool", "arguments"}:
         raise WorkspaceToolError("Workspace tool request has an invalid structure.")
     tool = step["tool"]
@@ -33,7 +33,7 @@ def execute_workspace_step(owner_sub: str, step: dict) -> dict:
         project = create_project(owner_sub, {
             "project_name": manifest["project_name"],
             "files": manifest["files"],
-        })
+        }, idempotency_key=idempotency_key)
     except (KeyError, TypeError, ValueError) as error:
         raise WorkspaceToolError(str(error)) from error
 
@@ -43,6 +43,7 @@ def execute_workspace_step(owner_sub: str, step: dict) -> dict:
         "project_name": project["project_name"],
         "file_count": project["file_count"],
         "total_bytes": project["total_bytes"],
+        "idempotent_replay": project.get("idempotent_replay", False),
         "execution_enabled": False,
         "notice": "Starter files were generated and stored. No code was run, no dependencies were installed, and no local computer was changed.",
     }

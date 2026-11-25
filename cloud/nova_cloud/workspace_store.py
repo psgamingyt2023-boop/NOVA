@@ -4,6 +4,7 @@ This is a storage foundation only: it does not materialize files or execute code
 Use a persistent private volume for the configured SQLite database. Do not point
 this at a shared/public directory or an ephemeral serverless filesystem.
 """
+import hashlib
 import json
 import os
 import sqlite3
@@ -25,6 +26,10 @@ class WorkspaceNotFound(LookupError):
 
 class WorkspaceQuotaExceeded(RuntimeError):
     """Raised when a user reaches the configured prototype storage quota."""
+
+
+class WorkspaceIdempotencyConflict(RuntimeError):
+    """Raised when an idempotency key is reused for a different request."""
 
 
 MAX_PROJECTS_PER_USER = 50
@@ -82,6 +87,15 @@ def _initialize(connection: sqlite3.Connection) -> None:
         "CREATE INDEX IF NOT EXISTS idx_projects_owner_created "
         "ON projects(owner_sub, created_at DESC)"
     )
+    connection.execute(
+        """CREATE TABLE IF NOT EXISTS project_operations (
+            idempotency_key TEXT PRIMARY KEY,
+            owner_sub TEXT NOT NULL,
+            request_hash TEXT NOT NULL,
+            project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+            created_at TEXT NOT NULL
+        )"""
+    )
 
 
 def _record(row: sqlite3.Row) -> dict:
@@ -97,15 +111,46 @@ def _record(row: sqlite3.Row) -> dict:
     }
 
 
-def create_project(owner_sub: str, raw_manifest: dict) -> dict:
+def create_project(owner_sub: str, raw_manifest: dict, idempotency_key: str | None = None) -> dict:
     if not isinstance(owner_sub, str) or not owner_sub or len(owner_sub) > 256:
         raise ValueError("Authenticated user identifier is invalid.")
+    if idempotency_key is not None and (
+        not isinstance(idempotency_key, str) or not 1 <= len(idempotency_key) <= 160
+        or any(ord(char) < 33 or ord(char) > 126 for char in idempotency_key)
+    ):
+        raise ValueError("Project idempotency key is invalid.")
     manifest = validate_project_bundle(raw_manifest)
     project_id = str(uuid.uuid4())
     created_at = datetime.now(timezone.utc).isoformat()
     manifest_json = json.dumps(manifest["files"], ensure_ascii=False, separators=(",", ":"))
+    request_hash = hashlib.sha256(
+        json.dumps(
+            {"project_name": manifest["project_name"], "files": manifest["files"]},
+            ensure_ascii=False, sort_keys=True, separators=(",", ":"),
+        ).encode("utf-8")
+    ).hexdigest()
     with _database() as connection:
         _initialize(connection)
+        if idempotency_key is not None:
+            operation = connection.execute(
+                "SELECT * FROM project_operations WHERE idempotency_key = ?",
+                (idempotency_key,),
+            ).fetchone()
+            if operation is not None:
+                if operation["owner_sub"] != owner_sub or operation["request_hash"] != request_hash:
+                    raise WorkspaceIdempotencyConflict(
+                        "This idempotency key was already used for a different project request."
+                    )
+                existing = connection.execute(
+                    "SELECT * FROM projects WHERE id = ? AND owner_sub = ?",
+                    (operation["project_id"], owner_sub),
+                ).fetchone()
+                if existing is None:
+                    raise WorkspaceIdempotencyConflict("The original idempotent project record is unavailable.")
+                result = _record(existing)
+                result["idempotent_replay"] = True
+                return result
+
         usage = connection.execute(
             "SELECT COUNT(*) AS project_count, COALESCE(SUM(total_bytes), 0) AS stored_bytes "
             "FROM projects WHERE owner_sub = ?",
@@ -126,11 +171,20 @@ def create_project(owner_sub: str, raw_manifest: dict) -> dict:
                 manifest["file_count"], manifest["total_bytes"], created_at,
             ),
         )
+        if idempotency_key is not None:
+            connection.execute(
+                """INSERT INTO project_operations
+                (idempotency_key, owner_sub, request_hash, project_id, created_at)
+                VALUES (?, ?, ?, ?, ?)""",
+                (idempotency_key, owner_sub, request_hash, project_id, created_at),
+            )
         row = connection.execute(
             "SELECT * FROM projects WHERE id = ? AND owner_sub = ?",
             (project_id, owner_sub),
         ).fetchone()
-    return _record(row)
+    result = _record(row)
+    result["idempotent_replay"] = False
+    return result
 
 
 def list_projects(owner_sub: str, limit: int = 50) -> list[dict]:

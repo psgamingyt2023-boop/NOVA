@@ -24,6 +24,8 @@ from nova_cloud.worker_queue import (
     QueueConflict, QueueNotConfigured, approve_reviewed_plan, claim_next_task,
     acknowledge_cancellation, finish_task, heartbeat_task, save_reviewed_plan,
 )
+from nova_cloud.worker_runtime import execute_claimed_step
+from nova_cloud.workspace_tools import WorkspaceToolError
 from nova_cloud.task_store import (
     TaskConflict, TaskNotFound, TaskStoreNotConfigured,
     cancel_task, create_task, get_task, list_tasks,
@@ -360,6 +362,32 @@ def worker_heartbeat(
         raise HTTPException(status_code=422, detail=str(error)) from error
     except TaskStoreNotConfigured as error:
         raise HTTPException(status_code=503, detail=str(error)) from error
+
+
+@app.post("/v1/worker/{task_id}/steps/{step_id}/execute")
+def worker_execute_step(
+    task_id: str,
+    step_id: int,
+    request: WorkerClaimRequest,
+    _worker: bool = Depends(require_worker),
+):
+    """Execute one typed step from an approved task under its active worker lease."""
+    if len(task_id) > 36:
+        raise HTTPException(status_code=404, detail="Task was not found.")
+    try:
+        return execute_claimed_step(request.worker_id, task_id, step_id)
+    except TaskNotFound as error:
+        raise HTTPException(status_code=404, detail="Task was not found.") from error
+    except QueueConflict as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+    except WorkspaceToolError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    except WorkspaceStoreNotConfigured as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
+    except WorkspaceQuotaExceeded as error:
+        raise HTTPException(status_code=429, detail=str(error)) from error
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
 
 
 @app.post("/v1/worker/{task_id}/finish")

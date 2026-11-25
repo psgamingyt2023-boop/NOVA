@@ -575,3 +575,116 @@ def test_project_scaffold_requires_authentication():
         json={"project_name": "demo", "language": "html", "description": "A page."},
     )
     assert response.status_code == 401
+
+
+def test_worker_step_executes_only_approved_typed_project_tool(monkeypatch, tmp_path):
+    monkeypatch.setenv("NOVA_TASK_DB_PATH", str(tmp_path / "tasks.sqlite3"))
+    monkeypatch.setenv("NOVA_WORKSPACE_DB_PATH", str(tmp_path / "projects.sqlite3"))
+    monkeypatch.setenv("NOVA_WORKER_TOKEN", "w" * 48)
+    created = client.post("/v1/tasks", headers=AUTH, json={"goal": "Build a tiny notes app."})
+    task_id = created.json()["id"]
+    plan = {"summary": "Create a small Python project.", "steps": [{
+        "tool": "create_code_project",
+        "description": "Create project starter files.",
+        "arguments": {
+            "project_name": "tiny-notes",
+            "language": "python",
+            "description": "A small notes app with a basic test suite.",
+        },
+    }]}
+    proposed = client.post(f"/v1/tasks/{task_id}/plan", headers=AUTH, json={"plan": plan})
+    assert proposed.status_code == 200, proposed.text
+    worker_headers = {"X-NOVA-Worker-Token": "w" * 48}
+    not_approved = client.post(
+        f"/v1/worker/{task_id}/steps/1/execute",
+        headers=worker_headers,
+        json={"worker_id": "worker-a"},
+    )
+    assert not_approved.status_code == 409
+
+    approved = client.post(
+        f"/v1/tasks/{task_id}/approve",
+        headers=AUTH,
+        json={"plan_hash": proposed.json()["plan_hash"]},
+    )
+    assert approved.status_code == 200
+    claimed = client.post("/v1/worker/claim", headers=worker_headers, json={"worker_id": "worker-a"})
+    assert claimed.status_code == 200
+
+    first = client.post(
+        f"/v1/worker/{task_id}/steps/1/execute",
+        headers=worker_headers,
+        json={"worker_id": "worker-a"},
+    )
+    assert first.status_code == 200, first.text
+    result = first.json()["result"]
+    assert result["project_name"] == "tiny-notes"
+    assert result["file_count"] == 5
+    assert result["idempotent_replay"] is False
+    assert result["execution_enabled"] is False
+    assert "No code was run" in result["notice"]
+
+    # Simulate a lost HTTP response: retrying the same step must return the
+    # original project instead of consuming another project quota slot.
+    retry = client.post(
+        f"/v1/worker/{task_id}/steps/1/execute",
+        headers=worker_headers,
+        json={"worker_id": "worker-a"},
+    )
+    assert retry.status_code == 200
+    assert retry.json()["result"]["project_id"] == result["project_id"]
+    assert retry.json()["result"]["idempotent_replay"] is True
+    projects = client.get("/v1/projects", headers=AUTH)
+    assert len(projects.json()["projects"]) == 1
+
+
+def test_worker_step_requires_lease_owner_and_active_lease(monkeypatch, tmp_path):
+    monkeypatch.setenv("NOVA_TASK_DB_PATH", str(tmp_path / "tasks.sqlite3"))
+    monkeypatch.setenv("NOVA_WORKSPACE_DB_PATH", str(tmp_path / "projects.sqlite3"))
+    monkeypatch.setenv("NOVA_WORKER_TOKEN", "w" * 48)
+    created = client.post("/v1/tasks", headers=AUTH, json={"goal": "Build a tiny notes app."})
+    task_id = created.json()["id"]
+    plan = {"summary": "Create a small Python project.", "steps": [{
+        "tool": "create_code_project", "description": "Create project files.",
+        "arguments": {"project_name": "tiny-notes", "language": "python", "description": "A small notes app."},
+    }]}
+    proposed = client.post(f"/v1/tasks/{task_id}/plan", headers=AUTH, json={"plan": plan})
+    client.post(f"/v1/tasks/{task_id}/approve", headers=AUTH, json={"plan_hash": proposed.json()["plan_hash"]})
+    worker_headers = {"X-NOVA-Worker-Token": "w" * 48}
+    client.post("/v1/worker/claim", headers=worker_headers, json={"worker_id": "worker-a"})
+    wrong_worker = client.post(
+        f"/v1/worker/{task_id}/steps/1/execute",
+        headers=worker_headers,
+        json={"worker_id": "worker-b"},
+    )
+    assert wrong_worker.status_code == 409
+    invalid_step = client.post(
+        f"/v1/worker/{task_id}/steps/2/execute",
+        headers=worker_headers,
+        json={"worker_id": "worker-a"},
+    )
+    assert invalid_step.status_code == 422
+
+
+def test_worker_step_cannot_start_after_cancellation(monkeypatch, tmp_path):
+    monkeypatch.setenv("NOVA_TASK_DB_PATH", str(tmp_path / "tasks.sqlite3"))
+    monkeypatch.setenv("NOVA_WORKSPACE_DB_PATH", str(tmp_path / "projects.sqlite3"))
+    monkeypatch.setenv("NOVA_WORKER_TOKEN", "w" * 48)
+    created = client.post("/v1/tasks", headers=AUTH, json={"goal": "Build a tiny notes app."})
+    task_id = created.json()["id"]
+    plan = {"summary": "Create a small Python project.", "steps": [{
+        "tool": "create_code_project", "description": "Create project files.",
+        "arguments": {"project_name": "tiny-notes", "language": "python", "description": "A small notes app."},
+    }]}
+    proposed = client.post(f"/v1/tasks/{task_id}/plan", headers=AUTH, json={"plan": plan})
+    client.post(f"/v1/tasks/{task_id}/approve", headers=AUTH, json={"plan_hash": proposed.json()["plan_hash"]})
+    worker_headers = {"X-NOVA-Worker-Token": "w" * 48}
+    client.post("/v1/worker/claim", headers=worker_headers, json={"worker_id": "worker-a"})
+    client.post(f"/v1/tasks/{task_id}/cancel", headers=AUTH)
+    stopped = client.post(
+        f"/v1/worker/{task_id}/steps/1/execute",
+        headers=worker_headers,
+        json={"worker_id": "worker-a"},
+    )
+    assert stopped.status_code == 409
+    assert client.get("/v1/projects", headers=AUTH).json()["projects"] == []
