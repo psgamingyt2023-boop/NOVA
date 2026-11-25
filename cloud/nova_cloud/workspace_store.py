@@ -132,6 +132,8 @@ def create_project(owner_sub: str, raw_manifest: dict, idempotency_key: str | No
     with _database() as connection:
         _initialize(connection)
         if idempotency_key is not None:
+            connection.execute("BEGIN IMMEDIATE")
+        if idempotency_key is not None:
             operation = connection.execute(
                 "SELECT * FROM project_operations WHERE idempotency_key = ?",
                 (idempotency_key,),

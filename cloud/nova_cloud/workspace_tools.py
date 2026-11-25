@@ -6,7 +6,7 @@ lease. It never accepts shell commands or executes generated project code.
 """
 from nova_cloud.orchestrator import _validate_arguments
 from nova_cloud.project_templates import build_project_scaffold
-from nova_cloud.workspace_store import create_project
+from nova_cloud.workspace_store import WorkspaceIdempotencyConflict, create_project
 
 
 class WorkspaceToolError(ValueError):
@@ -34,7 +34,7 @@ def execute_workspace_step(owner_sub: str, step: dict, idempotency_key: str | No
             "project_name": manifest["project_name"],
             "files": manifest["files"],
         }, idempotency_key=idempotency_key)
-    except (KeyError, TypeError, ValueError) as error:
+    except (KeyError, TypeError, ValueError, WorkspaceIdempotencyConflict) as error:
         raise WorkspaceToolError(str(error)) from error
 
     return {

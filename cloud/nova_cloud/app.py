@@ -92,6 +92,10 @@ class WorkerClaimRequest(BaseModel):
     lease_seconds: int = Field(default=90, ge=15, le=300)
 
 
+class WorkerStepRequest(BaseModel):
+    worker_id: str = Field(min_length=1, max_length=100)
+
+
 class WorkerHeartbeatRequest(BaseModel):
     worker_id: str = Field(min_length=1, max_length=100)
     progress: int = Field(ge=0, le=99)
@@ -368,7 +372,7 @@ def worker_heartbeat(
 def worker_execute_step(
     task_id: str,
     step_id: int,
-    request: WorkerClaimRequest,
+    request: WorkerStepRequest,
     _worker: bool = Depends(require_worker),
 ):
     """Execute one typed step from an approved task under its active worker lease."""
