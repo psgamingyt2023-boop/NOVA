@@ -119,13 +119,14 @@ def _safe_extract(archive_bytes, destination_root, delivery):
     if target.is_symlink():
         archive.close()
         raise CloudDeliveryError("The project destination is a symbolic link; refusing to use it.")
-    if target.is_dir() and marker.is_file():
-        try:
-            if json.loads(marker.read_text(encoding="utf-8")).get("task_id") == task_id:
-                archive.close()
-                return target
-        except (OSError, ValueError):
-            pass
+    if target.exists():
+        if target.is_dir() and marker.is_file():
+            try:
+                if json.loads(marker.read_text(encoding="utf-8")).get("task_id") == task_id:
+                    archive.close()
+                    return target
+            except (OSError, ValueError):
+                pass
         archive.close()
         raise CloudDeliveryError("A folder with this delivery name already exists; refusing to overwrite it.")
 
