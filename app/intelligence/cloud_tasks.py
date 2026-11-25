@@ -32,6 +32,11 @@ def prepare_cloud_task(goal):
     plan = _json_request(base, token, "/v1/plan", method="POST", body={"task": goal.strip()})
     if not isinstance(plan.get("summary"), str) or not isinstance(plan.get("steps"), list):
         raise CloudTaskError("NOVA Cloud returned a plan with an invalid structure.")
+    if len(plan["steps"]) != 1 or plan["steps"][0].get("tool") != "create_code_project":
+        raise CloudTaskError(
+            "The current cloud worker supports one code-project starter step per task. "
+            "Other capabilities and multi-step projects are not enabled yet."
+        )
     task = _json_request(base, token, "/v1/tasks", method="POST", body={"goal": goal.strip()})
     task_id = task.get("id", "")
     if not re.fullmatch(r"[0-9a-fA-F-]{36}", str(task_id)):

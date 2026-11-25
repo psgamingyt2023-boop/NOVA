@@ -9,9 +9,7 @@ import os
 import signal
 import socket
 import threading
-import time
 
-from nova_cloud.task_store import acknowledge_task_delivery
 from nova_cloud.worker_queue import (
     QueueConflict,
     acknowledge_cancellation,

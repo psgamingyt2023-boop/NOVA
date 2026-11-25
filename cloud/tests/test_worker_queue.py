@@ -226,3 +226,13 @@ def test_queue_rejects_cloud_capabilities_without_implemented_handlers(monkeypat
     with pytest.raises(ValueError, match="Only cloud-workspace capabilities"):
         save_reviewed_plan("user-one", task["id"], unsupported)
     assert claim_next_task("worker-a") is None
+
+
+def test_queue_rejects_multiple_steps_until_multi_project_delivery_is_supported(monkeypatch, tmp_path):
+    task = setup_task(monkeypatch, tmp_path)
+    plan = plan_for()
+    second = dict(plan["steps"][0])
+    second["id"] = 2
+    plan["steps"].append(second)
+    with pytest.raises(ValueError, match="exactly one project-generation step"):
+        save_reviewed_plan("user-one", task["id"], plan)

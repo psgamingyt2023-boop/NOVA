@@ -106,8 +106,8 @@ def _validate_worker_plan(plan: dict, goal: str) -> dict:
     if not isinstance(notice, str) or not notice.strip() or len(notice) > 500:
         raise ValueError("The reviewed plan notice is invalid.")
     steps = plan.get("steps")
-    if not isinstance(steps, list) or not 1 <= len(steps) <= 12:
-        raise ValueError("The plan must contain between 1 and 12 steps.")
+    if not isinstance(steps, list) or len(steps) != 1:
+        raise ValueError("The current worker supports exactly one project-generation step per task.")
 
     required_step_keys = {
         "id", "tool", "description", "arguments", "execution_zone",

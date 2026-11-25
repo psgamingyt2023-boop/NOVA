@@ -546,8 +546,8 @@ class MainWindow(QWidget):
         heading = QLabel("NOVA Cloud Tasks")
         heading.setFont(QFont("Segoe UI", 19, QFont.Weight.DemiBold))
         note = QLabel(
-            "Prepare a cloud task, inspect every proposed step, then approve the exact plan. "
-            "The cloud worker must be deployed and online before queued tasks can run."
+            "Prepare a code-project starter task, inspect its exact proposed step, then approve it. "
+            "Only one starter-project step is currently supported. The cloud worker must be deployed and online."
         )
         note.setObjectName("muted")
         note.setWordWrap(True)
