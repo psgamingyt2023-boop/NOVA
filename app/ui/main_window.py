@@ -16,6 +16,7 @@ from app.file_intelligence.worker import FileIndexWorker
 from app.file_intelligence.duplicate_worker import DuplicateWorker
 from app.intelligence.providers import provider_status
 from app.intelligence.cloud_deliveries import CloudDeliveryWorker
+from app.intelligence.cloud_tasks import CloudTaskWorker
 from app.intelligence.core import NOVAEngine
 from app.intelligence.ollama_setup import OllamaModelWorker
 from app.core.memory_store import MemoryStore, suggest_memory, infer_category
@@ -60,6 +61,8 @@ class MainWindow(QWidget):
         default_voice_model = Path(app_data) / "voice" / MODEL_NAME
         if not self.voice_model_path and default_voice_model.is_dir():
             self.voice_model_path = str(default_voice_model)
+        self.cloud_task_worker = None
+        self.pending_cloud_plan = None
         self.cloud_delivery_worker = None
         self.cloud_delivery_queue = []
         self.cloud_delivery_deferred = set()
@@ -106,6 +109,7 @@ class MainWindow(QWidget):
         self.tabs = QTabWidget()
         self.tabs.addTab(self._build_home_tab(), "Overview")
         self.tabs.addTab(self._build_chat_tab(), "Assistant")
+        self.tabs.addTab(self._build_cloud_tasks_tab(), "Cloud Tasks")
         self.tabs.addTab(self._build_files_tab(), "File intelligence")
         self.tabs.addTab(self._build_tools_tab(), "PC tools")
         self.tabs.addTab(self._build_automation_tab(), "Automation")
@@ -535,6 +539,173 @@ class MainWindow(QWidget):
             self.stop_ai_button.setEnabled(False)
         self.agent_stop_button.setEnabled(False)
         self.status.setText("Ready · local tools available")
+
+    def _build_cloud_tasks_tab(self):
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        heading = QLabel("NOVA Cloud Tasks")
+        heading.setFont(QFont("Segoe UI", 19, QFont.Weight.DemiBold))
+        note = QLabel(
+            "Prepare a cloud task, inspect every proposed step, then approve the exact plan. "
+            "The cloud worker must be deployed and online before queued tasks can run."
+        )
+        note.setObjectName("muted")
+        note.setWordWrap(True)
+        layout.addWidget(heading)
+        layout.addWidget(note)
+        cost_note = QLabel(
+            "Planning may use a hosted AI model and cloud execution uses hosted compute. "
+            "These can incur charges. Only continue when the account holder has approved the setup."
+        )
+        cost_note.setObjectName("muted")
+        cost_note.setWordWrap(True)
+        layout.addWidget(cost_note)
+        self.cloud_task_goal = QPlainTextEdit()
+        self.cloud_task_goal.setPlaceholderText(
+            "Describe a project or task for NOVA to prepare in its private cloud workspace..."
+        )
+        self.cloud_task_goal.setMaximumHeight(120)
+        layout.addWidget(self.cloud_task_goal)
+        self.cloud_task_prepare_button = QPushButton("Prepare plan for review")
+        self.cloud_task_prepare_button.clicked.connect(self.prepare_cloud_task)
+        layout.addWidget(self.cloud_task_prepare_button)
+        self.cloud_task_preview = QPlainTextEdit()
+        self.cloud_task_preview.setReadOnly(True)
+        self.cloud_task_preview.setPlaceholderText(
+            "NOVA's proposed plan and exact arguments will appear here. Nothing runs before approval."
+        )
+        layout.addWidget(self.cloud_task_preview, 1)
+        row = QHBoxLayout()
+        self.cloud_task_status = QLabel("Cloud task service is not connected.")
+        self.cloud_task_status.setObjectName("muted")
+        self.cloud_task_approve_button = QPushButton("Approve exact plan and queue")
+        self.cloud_task_approve_button.setEnabled(False)
+        self.cloud_task_approve_button.clicked.connect(self.approve_cloud_task)
+        row.addWidget(self.cloud_task_status, 1)
+        row.addWidget(self.cloud_task_approve_button)
+        layout.addLayout(row)
+        return page
+
+    def prepare_cloud_task(self):
+        goal = self.cloud_task_goal.toPlainText().strip()
+        if not goal:
+            QMessageBox.information(self, "NOVA Cloud task", "Sir, describe the task first.")
+            return
+        if not os.getenv("NOVA_CLOUD_URL", "").strip() or len(
+            os.getenv("NOVA_CLOUD_ACCESS_TOKEN", "").strip()
+        ) < 32:
+            QMessageBox.information(
+                self, "NOVA Cloud not connected",
+                "Sir, individual NOVA Cloud sign-in is not configured yet. "
+                "No task was sent.",
+            )
+            return
+        answer = QMessageBox.warning(
+            self,
+            "Prepare a cloud task?",
+            "Sir, preparing this plan sends the task description to the configured NOVA Cloud "
+            "planner. Hosted model usage may incur charges. No project action starts until you "
+            "review and separately approve the exact plan. Continue only if the account holder "
+            "has authorised the cloud service and its costs.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        if self.cloud_task_worker and self.cloud_task_worker.isRunning():
+            return
+        self.pending_cloud_plan = None
+        self.cloud_task_approve_button.setEnabled(False)
+        self.cloud_task_prepare_button.setEnabled(False)
+        self.cloud_task_status.setText("NOVA is preparing a plan...")
+        worker = CloudTaskWorker("prepare", goal=goal, parent=self)
+        self.cloud_task_worker = worker
+        worker.prepared.connect(self.on_cloud_task_prepared)
+        worker.failed.connect(self.on_cloud_task_failed)
+        worker.finished.connect(lambda worker=worker: self._clear_cloud_task_worker(worker))
+        worker.start()
+
+    def on_cloud_task_prepared(self, payload):
+        task = payload["task"]
+        review = payload["review"]
+        plan = review["plan"]
+        self.pending_cloud_plan = {
+            "task_id": task["id"],
+            "plan_hash": review["plan_hash"],
+        }
+        lines = [
+            "PLAN READY — NOT RUNNING",
+            "",
+            plan["summary"],
+            "",
+        ]
+        for step in plan["steps"]:
+            lines.extend([
+                f"Step {step['id']}: {step['description']}",
+                f"Capability: {step['tool']}",
+                "Arguments:",
+                json.dumps(step["arguments"], ensure_ascii=False, indent=2),
+                f"Execution zone: {step['execution_zone']}",
+                "",
+            ])
+        lines.extend([
+            plan["notice"],
+            "",
+            f"Task ID: {task['id']}",
+            f"Plan hash: {review['plan_hash']}",
+        ])
+        self.cloud_task_preview.setPlainText("\n".join(lines))
+        self.cloud_task_status.setText("Review every step. Nothing has started.")
+        self.cloud_task_approve_button.setEnabled(True)
+
+    def approve_cloud_task(self):
+        if not self.pending_cloud_plan:
+            return
+        answer = QMessageBox.warning(
+            self,
+            "Approve this exact cloud plan?",
+            "Sir, approving will place this reviewed plan in the NOVA Cloud worker queue. "
+            "A configured cloud worker may then process its supported steps. "
+            "This does not grant permission for purchases, publishing, local PC changes, "
+            "or arbitrary code execution.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        if self.cloud_task_worker and self.cloud_task_worker.isRunning():
+            return
+        self.cloud_task_approve_button.setEnabled(False)
+        self.cloud_task_status.setText("Submitting your approval...")
+        worker = CloudTaskWorker(
+            "approve",
+            task_id=self.pending_cloud_plan["task_id"],
+            plan_hash=self.pending_cloud_plan["plan_hash"],
+            parent=self,
+        )
+        self.cloud_task_worker = worker
+        worker.approved.connect(self.on_cloud_task_approved)
+        worker.failed.connect(self.on_cloud_task_failed)
+        worker.finished.connect(lambda worker=worker: self._clear_cloud_task_worker(worker))
+        worker.start()
+
+    def on_cloud_task_approved(self, result):
+        self.pending_cloud_plan = None
+        self.cloud_task_status.setText(
+            "Approved and queued. The task waits for a deployed cloud worker."
+        )
+        self.cloud_task_approve_button.setEnabled(False)
+        self.status.setText("NOVA Cloud task approved and queued.")
+
+    def on_cloud_task_failed(self, message):
+        self.cloud_task_status.setText("Cloud task could not be completed.")
+        self.cloud_task_approve_button.setEnabled(bool(self.pending_cloud_plan))
+        QMessageBox.warning(self, "NOVA Cloud task", message)
+
+    def _clear_cloud_task_worker(self, worker):
+        if self.cloud_task_worker is worker:
+            self.cloud_task_worker = None
+        self.cloud_task_prepare_button.setEnabled(True)
 
     def _build_files_tab(self):
         page = QWidget()
@@ -1207,6 +1378,12 @@ class MainWindow(QWidget):
         if self.worker and self.worker.isRunning():
             self.worker.cancel()
             self.worker.wait()
+        if self.cloud_task_worker and self.cloud_task_worker.isRunning():
+            self.cloud_task_worker.wait(25_000)
+        if self.cloud_delivery_worker and self.cloud_delivery_worker.isRunning():
+            self.cloud_delivery_worker.wait(25_000)
+        if self.cloud_delivery_download_worker and self.cloud_delivery_download_worker.isRunning():
+            self.cloud_delivery_download_worker.wait(25_000)
         if self.ai_worker and self.ai_worker.isRunning():
             self.ai_worker.cancel()
             self.ai_worker.wait()
