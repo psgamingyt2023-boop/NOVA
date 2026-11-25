@@ -1,6 +1,6 @@
 # NOVA — Windows Desktop AI Assistant
 
-> **Product direction update (23 Nov 2026):** NOVA is moving to a cloud-first autonomous-agent architecture. The target is a lightweight Windows companion connected to a hosted NOVA orchestrator, with isolated cloud workspaces for coding and document generation. The current repository does **not** yet contain the deployed cloud service, autonomous coding loop, full browser agent, or PPTX/DOCX/XLSX artifact factory. The existing desktop build is an early foundation, not the finished assistant. See [the cloud architecture](docs/CLOUD_AGENT_ARCHITECTURE.md) and [roadmap](docs/ROADMAP.md). A cloud service will require authorised hosting and model access; provider costs must be visible and approved.
+> **Product direction update (25 Nov 2026):** NOVA is moving to a cloud-first assistant architecture. The repository now contains a cloud API, document/presentation/spreadsheet artifact generation, private project storage, an approval-gated task ledger, and a lease-checked typed workspace-step runtime. The current implementation is still a prototype: the cloud service and worker are not deployed, the only executable workspace capability creates deterministic starter-project files, generated code is not run, and isolated coding sandboxes, autonomous coding loops, and a full browser agent are not implemented. The Windows desktop remains an early foundation, not the finished assistant. See [the cloud architecture](docs/CLOUD_AGENT_ARCHITECTURE.md) and [roadmap](docs/ROADMAP.md). Any hosted inference or compute costs must be visible and authorised.
 
 NOVA is a native Windows desktop assistant built with Python and PySide6.
 
@@ -87,6 +87,19 @@ NOVA stores user-approved memories in a local SQLite database under its per-user
 - Passwords, API keys, financial identifiers and several sensitive personal-data categories are rejected by the local memory filter.
 - Relevant saved memories are included in a cloud AI request only after the normal per-request confirmation, which explicitly mentions them. Local files are not scanned into memory.
 - Recall currently uses local keyword and topic-category matching, not embeddings. The candidate detector covers a limited set of phrasing patterns and will improve over time.
+
+## Cloud task execution status
+
+The private cloud prototype now supports this bounded flow:
+
+1. Save a user-scoped task.
+2. Attach a schema-validated plan and show its exact contents for review.
+3. Approve the exact plan hash.
+4. A separately authenticated worker claims a time-limited lease.
+5. The worker can invoke the registered `create_code_project` handler through a lease-checked endpoint.
+6. The handler stores a deterministic starter manifest in the user's private workspace. Repeated calls for the same task step return the original project using a persistent idempotency receipt.
+
+Only `create_code_project` is currently admitted to the worker queue. This creates Python, JavaScript, or HTML starter files; it does not execute code, install packages, run tests, or change the local Windows computer. The worker process, isolated execution sandbox, multi-hour coding loop, and cloud deployment are not yet present. The endpoint is a runtime primitive for a future worker, not proof of a running autonomous agent.
 
 ## Cloud-first AI setup
 

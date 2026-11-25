@@ -1,8 +1,8 @@
-"""Approval-gated execution queue primitives for NOVA Cloud.
+"""Approval-gated queue primitives for NOVA Cloud.
 
-This module stores only validated, reviewed cloud-workspace plans. It does not
-execute code or invoke tools. A future isolated worker must enforce the same
-capability policy inside its sandbox.
+The queue admits only capabilities with implemented, typed handlers. The
+worker runtime performs lease-checked dispatch; generated project code is never
+executed by this module or the current workspace handler.
 """
 import hashlib
 import json
@@ -28,11 +28,7 @@ class QueueConflict(RuntimeError):
 MAX_LEASE_SECONDS = 300
 MAX_ATTEMPTS = 3
 MAX_TASK_EVENTS = 250
-ALLOWED_WORKER_TOOLS = {
-    "research", "create_presentation", "create_document",
-    "create_spreadsheet", "create_code_project", "run_project_tests",
-    "package_project",
-}
+ALLOWED_WORKER_TOOLS = {"create_code_project"}
 
 
 @contextmanager

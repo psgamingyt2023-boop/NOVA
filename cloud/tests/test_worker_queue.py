@@ -216,3 +216,13 @@ def test_worker_event_history_is_bounded():
     retained = json.loads(encoded)
     assert len(retained) == MAX_TASK_EVENTS
     assert retained[-1]["message"] == "latest"
+
+
+def test_queue_rejects_cloud_capabilities_without_implemented_handlers(monkeypatch, tmp_path):
+    task = setup_task(monkeypatch, tmp_path)
+    unsupported = plan_for()
+    unsupported["steps"][0]["tool"] = "create_document"
+    unsupported["steps"][0]["arguments"] = {"title": "Notes", "brief": "Create notes."}
+    with pytest.raises(ValueError, match="Only cloud-workspace capabilities"):
+        save_reviewed_plan("user-one", task["id"], unsupported)
+    assert claim_next_task("worker-a") is None
