@@ -89,3 +89,23 @@ def test_run_forever_waits_when_idle_and_stops(monkeypatch):
 def test_worker_poll_interval_is_bounded():
     with pytest.raises(ValueError):
         worker_service.run_forever("worker-a", 0)
+
+
+def test_process_task_never_moves_progress_backwards_on_retry(monkeypatch):
+    progress_values = []
+    task = _task()
+    task["progress"] = 90
+    monkeypatch.setattr(worker_service, "heartbeat_task", lambda worker, task_id, progress, message: (
+        progress_values.append(progress) or {"cancellation_requested": False}
+    ))
+    monkeypatch.setattr(worker_service, "execute_claimed_step", lambda *args: {
+        "cancellation_requested": False,
+        "result": {"project_name": "notes-app"},
+    })
+    monkeypatch.setattr(worker_service, "finish_task", lambda worker, task_id, summary: {
+        "task_id": task_id, "state": "completed", "result_summary": summary,
+    })
+    result = worker_service.process_task("worker-a", task)
+    assert result["state"] == "completed"
+    assert progress_values
+    assert all(value >= 90 for value in progress_values)

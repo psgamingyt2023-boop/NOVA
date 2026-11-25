@@ -547,7 +547,8 @@ class MainWindow(QWidget):
         heading.setFont(QFont("Segoe UI", 19, QFont.Weight.DemiBold))
         note = QLabel(
             "Prepare a code-project starter task, inspect its exact proposed step, then approve it. "
-            "Only one starter-project step is currently supported. The cloud worker must be deployed and online."
+            "Only one starter-project step is currently supported. The cloud worker must be deployed and online. "
+            "Enable Start NOVA with Windows in the tray menu for prompts after a full restart."
         )
         note.setObjectName("muted")
         note.setWordWrap(True)
@@ -1448,7 +1449,7 @@ class MainWindow(QWidget):
             f"Project: {delivery['project_name']}\n\n"
             "Would you like NOVA to download the completed project and open its folder?",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.Yes,
+            QMessageBox.StandardButton.No,
         )
         self._cloud_delivery_prompt_active = False
         if answer != QMessageBox.StandardButton.Yes:

@@ -4,9 +4,8 @@ This runtime executes only registered typed handlers. It does not accept shell
 commands, install dependencies, run generated code, or access a user's device.
 """
 import json
-from datetime import datetime, timezone
 
-from nova_cloud.task_store import TaskNotFound, _now, attach_task_delivery
+from nova_cloud.task_store import TaskNotFound, _now
 from nova_cloud.worker_queue import QueueConflict, _append_task_event, _db, _event, _validate_worker_plan
 from nova_cloud.workspace_tools import WorkspaceToolError, execute_workspace_step
 
@@ -48,12 +47,6 @@ def execute_claimed_step(worker_id: str, task_id: str, step_id: int) -> dict:
         idempotency_key=f"nova-task:{task_id}:step:{step_id}",
     )
 
-    attach_task_delivery(owner_sub, task_id, {
-        "kind": "project",
-        "project_id": result["project_id"],
-        "project_name": result["project_name"],
-    })
-
     with _db() as db:
         db.execute("BEGIN IMMEDIATE")
         current = db.execute(
@@ -64,7 +57,28 @@ def execute_claimed_step(worker_id: str, task_id: str, step_id: int) -> dict:
             raise QueueConflict("Worker lease changed while the step was executing.")
         if current["state"] not in {"leased", "cancel_requested"}:
             raise QueueConflict("Task is no longer active.")
+        if current["lease_expires_at"] is None or current["lease_expires_at"] < _now():
+            raise QueueConflict("Task lease expired while the workspace step was running.")
         cancellation_requested = current["state"] == "cancel_requested"
+        if not cancellation_requested:
+            delivery = {
+                "kind": "project",
+                "project_id": result["project_id"],
+                "project_name": result["project_name"],
+            }
+            encoded_delivery = json.dumps(delivery, sort_keys=True, separators=(",", ":"))
+            task_row = db.execute(
+                "SELECT owner_sub, status, delivery_json FROM tasks WHERE id = ?",
+                (task_id,),
+            ).fetchone()
+            if task_row is None or task_row["owner_sub"] != owner_sub or task_row["status"] != "running":
+                raise QueueConflict("Task ownership or status changed before delivery could be attached.")
+            if task_row["delivery_json"] and task_row["delivery_json"] != encoded_delivery:
+                raise QueueConflict("Task already has a different project delivery attached.")
+            db.execute(
+                "UPDATE tasks SET delivery_json = ?, updated_at = ? WHERE id = ? AND owner_sub = ?",
+                (encoded_delivery, _now(), task_id, owner_sub),
+            )
         if not result.get("idempotent_replay"):
             message = f"Step {step_id} completed: {result['project_name']} ({result['file_count']} files)."
             events = _event(json.loads(current["events_json"]), "step_completed", message)

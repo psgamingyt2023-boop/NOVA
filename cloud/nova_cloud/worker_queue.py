@@ -260,7 +260,7 @@ def claim_next_task(worker_id: str, lease_seconds: int = 90) -> dict | None:
             )
             _append_task_event(db, item["task_id"], kind, message, now)
         row = db.execute("""
-            SELECT e.*, t.goal FROM task_execution e
+            SELECT e.*, t.goal, t.progress AS task_progress FROM task_execution e
             JOIN tasks t ON t.id = e.task_id
             WHERE e.state = 'queued' AND e.attempts < ?
             ORDER BY e.updated_at ASC LIMIT 1
@@ -284,8 +284,9 @@ def claim_next_task(worker_id: str, lease_seconds: int = 90) -> dict | None:
             "goal": row["goal"],
             "plan": json.loads(row["plan_json"]),
             "attempt": row["attempts"] + 1,
+            "progress": row["task_progress"],
             "lease_expires_at": expires,
-            "notice": "Lease granted for a reviewed cloud-workspace plan only. This API does not execute the plan.",
+            "notice": "Lease granted for an approved task. The worker may dispatch only registered typed capabilities.",
         }
 
 

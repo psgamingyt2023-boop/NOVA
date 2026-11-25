@@ -31,7 +31,8 @@ def process_task(worker_id: str, task: dict) -> dict:
 
     summaries = []
     for index, step in enumerate(steps, start=1):
-        before_progress = int((index - 1) * 90 / len(steps))
+        starting_progress = max(0, min(99, int(task.get("progress", 0))))
+        before_progress = max(starting_progress, int((index - 1) * 90 / len(steps)))
         heartbeat = heartbeat_task(
             worker_id,
             task_id,
@@ -49,7 +50,7 @@ def process_task(worker_id: str, task: dict) -> dict:
         summaries.append(
             f"{step['tool']}: {tool_result.get('project_name', 'completed')}"
         )
-        after_progress = int(index * 90 / len(steps))
+        after_progress = max(starting_progress, int(index * 90 / len(steps)))
         heartbeat = heartbeat_task(
             worker_id,
             task_id,
