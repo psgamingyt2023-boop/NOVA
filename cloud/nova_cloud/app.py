@@ -29,6 +29,7 @@ from nova_cloud.workspace_tools import WorkspaceToolError
 from nova_cloud.task_store import (
     TaskConflict, TaskNotFound, TaskStoreNotConfigured,
     cancel_task, create_task, get_task, list_tasks,
+    list_pending_deliveries, acknowledge_task_delivery,
 )
 from nova_cloud.project_archive import build_project_archive
 from nova_cloud.project_templates import build_project_scaffold
@@ -263,6 +264,37 @@ def task_detail(
         return get_task(user["sub"], task_id)
     except TaskNotFound as error:
         raise HTTPException(status_code=404, detail="Task was not found.") from error
+    except TaskStoreNotConfigured as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
+
+
+@app.get("/v1/deliveries")
+def pending_task_deliveries(
+    limit: int = 10,
+    user: dict = Depends(require_user),
+):
+    """List completed project deliveries not yet acknowledged by this desktop."""
+    if not 1 <= limit <= 50:
+        raise HTTPException(status_code=422, detail="Limit must be between 1 and 50.")
+    try:
+        return {"deliveries": list_pending_deliveries(user["sub"], limit)}
+    except TaskStoreNotConfigured as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
+
+
+@app.post("/v1/tasks/{task_id}/delivery/ack")
+def acknowledge_delivery(
+    task_id: str,
+    user: dict = Depends(require_user),
+):
+    if len(task_id) > 36:
+        raise HTTPException(status_code=404, detail="Task was not found.")
+    try:
+        return acknowledge_task_delivery(user["sub"], task_id)
+    except TaskNotFound as error:
+        raise HTTPException(status_code=404, detail="Task was not found.") from error
+    except TaskConflict as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
     except TaskStoreNotConfigured as error:
         raise HTTPException(status_code=503, detail=str(error)) from error
 

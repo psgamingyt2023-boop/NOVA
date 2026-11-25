@@ -68,3 +68,54 @@ def test_task_event_history_is_bounded(monkeypatch, tmp_path):
     cancelled = cancel_task("user-one", task["id"])
     assert len(cancelled["events"]) == MAX_TASK_EVENTS
     assert cancelled["events"][-1]["type"] == "cancelled"
+
+
+def test_task_delivery_is_available_until_acknowledged(monkeypatch, tmp_path):
+    import uuid
+    from nova_cloud.task_store import (
+        acknowledge_task_delivery, attach_task_delivery, list_pending_deliveries,
+    )
+    monkeypatch.setenv("NOVA_TASK_DB_PATH", str(tmp_path / "tasks.sqlite3"))
+    task = create_task("user-one", "Build a notes app.")
+    from nova_cloud.task_store import _database, _initialize
+    with _database() as connection:
+        _initialize(connection)
+        connection.execute("UPDATE tasks SET status = 'running' WHERE id = ?", (task["id"],))
+    delivery = {
+        "kind": "project",
+        "project_id": str(uuid.uuid4()),
+        "project_name": "notes-app",
+    }
+    attach_task_delivery("user-one", task["id"], delivery)
+    assert list_pending_deliveries("user-one") == []
+    with _database() as connection:
+        connection.execute("UPDATE tasks SET status = 'completed' WHERE id = ?", (task["id"],))
+    pending = list_pending_deliveries("user-one")
+    assert len(pending) == 1
+    assert pending[0]["task_id"] == task["id"]
+    assert pending[0]["project_id"] == delivery["project_id"]
+    assert list_pending_deliveries("user-two") == []
+    assert acknowledge_task_delivery("user-one", task["id"])["acknowledged"] is True
+    assert list_pending_deliveries("user-one") == []
+    assert acknowledge_task_delivery("user-one", task["id"])["acknowledged"] is True
+
+
+def test_task_delivery_rejects_invalid_or_conflicting_metadata(monkeypatch, tmp_path):
+    import uuid
+    from nova_cloud.task_store import TaskConflict, attach_task_delivery
+    monkeypatch.setenv("NOVA_TASK_DB_PATH", str(tmp_path / "tasks.sqlite3"))
+    task = create_task("user-one", "Build a notes app.")
+    from nova_cloud.task_store import _database, _initialize
+    with _database() as connection:
+        _initialize(connection)
+        connection.execute("UPDATE tasks SET status = 'running' WHERE id = ?", (task["id"],))
+    with pytest.raises(ValueError):
+        attach_task_delivery("user-one", task["id"], {
+            "kind": "project", "project_id": "not-a-uuid", "project_name": "../outside",
+        })
+    first = {"kind": "project", "project_id": str(uuid.uuid4()), "project_name": "notes"}
+    attach_task_delivery("user-one", task["id"], first)
+    with pytest.raises(TaskConflict):
+        attach_task_delivery("user-one", task["id"], {
+            "kind": "project", "project_id": str(uuid.uuid4()), "project_name": "other",
+        })

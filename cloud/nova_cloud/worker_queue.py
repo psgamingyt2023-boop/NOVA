@@ -285,7 +285,7 @@ def claim_next_task(worker_id: str, lease_seconds: int = 90) -> dict | None:
             "plan": json.loads(row["plan_json"]),
             "attempt": row["attempts"] + 1,
             "lease_expires_at": expires,
-            "notice": "Lease granted for a reviewed plan. Execute only its registered typed steps through the lease-checked step endpoint; generated code is not run.",
+            "notice": "Lease granted for a reviewed cloud-workspace plan only. This API does not execute the plan.",
         }
 
 

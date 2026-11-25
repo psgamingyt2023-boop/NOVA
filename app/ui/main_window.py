@@ -1,8 +1,9 @@
 import html
 import json
+import os
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QUrl, QStandardPaths, QSettings, Signal
+from PySide6.QtCore import Qt, QUrl, QStandardPaths, QSettings, Signal, QTimer
 from PySide6.QtGui import QDesktopServices, QFont, QPixmap
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton,
@@ -14,6 +15,7 @@ from app.file_intelligence.indexer import search_index, list_files_by_extension
 from app.file_intelligence.worker import FileIndexWorker
 from app.file_intelligence.duplicate_worker import DuplicateWorker
 from app.intelligence.providers import provider_status
+from app.intelligence.cloud_deliveries import CloudDeliveryWorker
 from app.intelligence.core import NOVAEngine
 from app.intelligence.ollama_setup import OllamaModelWorker
 from app.core.memory_store import MemoryStore, suggest_memory, infer_category
@@ -58,8 +60,19 @@ class MainWindow(QWidget):
         default_voice_model = Path(app_data) / "voice" / MODEL_NAME
         if not self.voice_model_path and default_voice_model.is_dir():
             self.voice_model_path = str(default_voice_model)
+        self.cloud_delivery_worker = None
+        self.cloud_delivery_queue = []
+        self.cloud_delivery_deferred = set()
+        self.cloud_delivery_download_worker = None
+        self._cloud_delivery_prompt_active = False
+        self.cloud_projects_dir = Path(app_data) / "Projects"
         self._build_ui()
         self._restore_chat()
+        self.cloud_delivery_timer = QTimer(self)
+        self.cloud_delivery_timer.setInterval(60_000)
+        self.cloud_delivery_timer.timeout.connect(self.check_cloud_deliveries)
+        self.cloud_delivery_timer.start()
+        QTimer.singleShot(2200, self.check_cloud_deliveries)
 
     def _build_ui(self):
         self.setStyleSheet("""
@@ -1209,10 +1222,96 @@ class MainWindow(QWidget):
         if self.speech_worker and self.speech_worker.isRunning():
             self.speech_worker.wait()
 
+    def check_cloud_deliveries(self):
+        """Poll the private cloud inbox after startup and after the PC resumes."""
+        if not os.getenv("NOVA_CLOUD_URL", "").strip() or len(
+            os.getenv("NOVA_CLOUD_ACCESS_TOKEN", "").strip()
+        ) < 32:
+            return
+        if self.cloud_delivery_worker is not None and self.cloud_delivery_worker.isRunning():
+            return
+        if self.cloud_delivery_download_worker is not None and self.cloud_delivery_download_worker.isRunning():
+            return
+        worker = CloudDeliveryWorker("check", parent=self)
+        self.cloud_delivery_worker = worker
+        worker.deliveries_ready.connect(self.on_cloud_deliveries_ready)
+        worker.failed.connect(self.on_cloud_delivery_check_failed)
+        worker.finished.connect(lambda worker=worker: self._clear_cloud_check_worker(worker))
+        worker.start()
+
+    def _clear_cloud_check_worker(self, worker):
+        if self.cloud_delivery_worker is worker:
+            self.cloud_delivery_worker = None
+
+    def _clear_cloud_download_worker(self, worker):
+        if self.cloud_delivery_download_worker is worker:
+            self.cloud_delivery_download_worker = None
+
+    def on_cloud_delivery_check_failed(self, message):
+        self.status.setText("NOVA Cloud inbox will retry when connected.")
+
+    def on_cloud_deliveries_ready(self, deliveries):
+        known = {item["task_id"] for item in self.cloud_delivery_queue}
+        self.cloud_delivery_queue.extend(
+            item for item in deliveries
+            if item["task_id"] not in known and item["task_id"] not in self.cloud_delivery_deferred
+        )
+        QTimer.singleShot(0, self.prompt_next_cloud_delivery)
+
+    def prompt_next_cloud_delivery(self):
+        if self._cloud_delivery_prompt_active or not self.cloud_delivery_queue:
+            return
+        self._cloud_delivery_prompt_active = True
+        delivery = self.cloud_delivery_queue.pop(0)
+        answer = QMessageBox.question(
+            self,
+            "NOVA · Cloud task completed",
+            "Sir, your cloud task is complete.\n\n"
+            f"Task: {delivery['goal']}\n"
+            f"Project: {delivery['project_name']}\n\n"
+            "Would you like NOVA to download the completed project and open its folder?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.Yes,
+        )
+        self._cloud_delivery_prompt_active = False
+        if answer != QMessageBox.StandardButton.Yes:
+            self.cloud_delivery_deferred.add(delivery["task_id"])
+            return
+        worker = CloudDeliveryWorker(
+            "download",
+            delivery=delivery,
+            destination_root=self.cloud_projects_dir,
+            parent=self,
+        )
+        self.cloud_delivery_download_worker = worker
+        worker.delivery_ready.connect(self.on_cloud_delivery_opened)
+        worker.failed.connect(self.on_cloud_delivery_download_failed)
+        worker.finished.connect(lambda worker=worker: self._clear_cloud_download_worker(worker))
+        worker.start()
+
+    def on_cloud_delivery_opened(self, task_id, folder):
+        opened = QDesktopServices.openUrl(QUrl.fromLocalFile(folder))
+        if opened:
+            self.status.setText("Completed NOVA project opened in File Explorer.")
+        else:
+            QMessageBox.information(
+                self, "NOVA project downloaded",
+                f"Sir, the project is ready here:\n{folder}",
+            )
+        QTimer.singleShot(300, self.prompt_next_cloud_delivery)
+
+    def on_cloud_delivery_download_failed(self, message):
+        QMessageBox.warning(
+            self, "NOVA project delivery",
+            "Sir, NOVA could not download or open this completed project. "
+            "The delivery remains pending and can be retried.\n\n" + message,
+        )
+
     def show_and_raise(self):
         self.show()
         self.raise_()
         self.activateWindow()
+        self.check_cloud_deliveries()
 
     def closeEvent(self, event):
         event.ignore()

@@ -6,7 +6,7 @@ commands, install dependencies, run generated code, or access a user's device.
 import json
 from datetime import datetime, timezone
 
-from nova_cloud.task_store import TaskNotFound, _now
+from nova_cloud.task_store import TaskNotFound, _now, attach_task_delivery
 from nova_cloud.worker_queue import QueueConflict, _append_task_event, _db, _event, _validate_worker_plan
 from nova_cloud.workspace_tools import WorkspaceToolError, execute_workspace_step
 
@@ -47,6 +47,12 @@ def execute_claimed_step(worker_id: str, task_id: str, step_id: int) -> dict:
         {"tool": selected["tool"], "arguments": selected["arguments"]},
         idempotency_key=f"nova-task:{task_id}:step:{step_id}",
     )
+
+    attach_task_delivery(owner_sub, task_id, {
+        "kind": "project",
+        "project_id": result["project_id"],
+        "project_name": result["project_name"],
+    })
 
     with _db() as db:
         db.execute("BEGIN IMMEDIATE")

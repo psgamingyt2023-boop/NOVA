@@ -99,7 +99,7 @@ The private cloud prototype now supports this bounded flow:
 5. The worker can invoke the registered `create_code_project` handler through a lease-checked endpoint.
 6. The handler stores a deterministic starter manifest in the user's private workspace. Repeated calls for the same task step return the original project using a persistent idempotency receipt.
 
-Only `create_code_project` is currently admitted to the worker queue. This creates Python, JavaScript, or HTML starter files; it does not execute code, install packages, run tests, or change the local Windows computer. The worker process, isolated execution sandbox, multi-hour coding loop, and cloud deployment are not yet present. The endpoint is a runtime primitive for a future worker, not proof of a running autonomous agent.
+Only `create_code_project` is currently admitted to the worker queue. This creates Python, JavaScript, or HTML starter files; it does not execute code, install packages, run tests, or change the local Windows computer. The worker process, isolated execution sandbox, multi-hour coding loop, and cloud deployment are not yet present. The desktop can now check a user-scoped completed-delivery inbox on startup, ask before downloading a project, safely extract it into the local NOVA Projects folder, open that folder, and acknowledge the delivery. This notification path requires NOVA Cloud sign-in and a deployed service; it does not make a powered-off laptop run local work. The endpoint is a runtime primitive for a future worker, not proof of a running autonomous agent.
 
 ## Cloud-first AI setup
 

@@ -688,3 +688,54 @@ def test_worker_step_cannot_start_after_cancellation(monkeypatch, tmp_path):
     )
     assert stopped.status_code == 409
     assert client.get("/v1/projects", headers=AUTH).json()["projects"] == []
+
+
+def test_completed_task_delivery_inbox_and_acknowledgement(monkeypatch, tmp_path):
+    monkeypatch.setenv("NOVA_TASK_DB_PATH", str(tmp_path / "tasks.sqlite3"))
+    monkeypatch.setenv("NOVA_WORKSPACE_DB_PATH", str(tmp_path / "projects.sqlite3"))
+    monkeypatch.setenv("NOVA_WORKER_TOKEN", "w" * 48)
+    created = client.post("/v1/tasks", headers=AUTH, json={"goal": "Build a small notes app."})
+    task_id = created.json()["id"]
+    plan = {"summary": "Create a small Python starter.", "steps": [{
+        "tool": "create_code_project",
+        "description": "Create project files.",
+        "arguments": {"project_name": "notes-app", "language": "python", "description": "A notes app."},
+    }]}
+    proposed = client.post(f"/v1/tasks/{task_id}/plan", headers=AUTH, json={"plan": plan})
+    assert proposed.status_code == 200
+    approved = client.post(
+        f"/v1/tasks/{task_id}/approve", headers=AUTH,
+        json={"plan_hash": proposed.json()["plan_hash"]},
+    )
+    assert approved.status_code == 200
+    worker_headers = {"X-NOVA-Worker-Token": "w" * 48}
+    claimed = client.post("/v1/worker/claim", headers=worker_headers, json={"worker_id": "worker-a"})
+    assert claimed.status_code == 200
+    executed = client.post(
+        f"/v1/worker/{task_id}/steps/1/execute",
+        headers=worker_headers, json={"worker_id": "worker-a"},
+    )
+    assert executed.status_code == 200
+    assert client.get("/v1/deliveries", headers=AUTH).json()["deliveries"] == []
+    finished = client.post(
+        f"/v1/worker/{task_id}/finish",
+        headers=worker_headers,
+        json={"worker_id": "worker-a", "result_summary": "Starter project created."},
+    )
+    assert finished.status_code == 200
+    inbox = client.get("/v1/deliveries", headers=AUTH)
+    assert inbox.status_code == 200
+    assert len(inbox.json()["deliveries"]) == 1
+    delivery = inbox.json()["deliveries"][0]
+    assert delivery["task_id"] == task_id
+    assert delivery["project_name"] == "notes-app"
+    assert delivery["project_id"] == executed.json()["result"]["project_id"]
+    assert client.get("/v1/deliveries", headers={"Authorization": "Bearer another-user-token-that-is-long-enough"}).status_code in (401, 503)
+    ack = client.post(f"/v1/tasks/{task_id}/delivery/ack", headers=AUTH)
+    assert ack.status_code == 200
+    assert ack.json()["acknowledged"] is True
+    assert client.get("/v1/deliveries", headers=AUTH).json()["deliveries"] == []
+
+
+def test_delivery_inbox_requires_authentication():
+    assert client.get("/v1/deliveries").status_code == 401

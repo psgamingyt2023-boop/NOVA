@@ -58,7 +58,7 @@ def test_only_exact_approved_cloud_plan_can_be_claimed(monkeypatch, tmp_path):
     assert claimed["task_id"] == task["id"]
     assert claimed["plan"]["goal"] == task["goal"]
     assert claimed["attempt"] == 1
-    assert "registered typed steps" in claimed["notice"]
+    assert "does not execute" in claimed["notice"]
     assert claim_next_task("worker-b") is None
 
 
