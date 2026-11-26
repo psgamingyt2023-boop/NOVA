@@ -1,0 +1,31 @@
+from types import SimpleNamespace
+
+import pytest
+
+from app.voice.speaker import select_voice
+
+
+def test_select_voice_matches_explicit_female_gender():
+    voice = SimpleNamespace(name="Windows Voice", gender="Female", id="female-1")
+    assert select_voice([voice], "female") is voice
+
+
+def test_select_voice_matches_known_female_voice_name_when_gender_missing():
+    voice = SimpleNamespace(name="Microsoft Zira Desktop", id="zira")
+    assert select_voice([voice], "female") is voice
+
+
+def test_female_preference_fails_instead_of_silently_using_default():
+    default_voice = SimpleNamespace(name="Microsoft David Desktop", gender="Male", id="david")
+    with pytest.raises(RuntimeError, match="No supported female Windows speech voice"):
+        select_voice([default_voice], "female")
+
+
+def test_windows_default_preference_keeps_system_default():
+    voice = SimpleNamespace(name="Microsoft David Desktop", gender="Male", id="david")
+    assert select_voice([voice], "default") is None
+
+
+def test_empty_voice_list_fails_for_female_preference():
+    with pytest.raises(RuntimeError, match="No supported female Windows speech voice"):
+        select_voice([], "female")
