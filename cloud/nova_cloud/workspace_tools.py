@@ -5,6 +5,7 @@ worker runtime invokes this registry only after checking a valid approved task
 lease. It never accepts shell commands or executes generated project code.
 """
 from nova_cloud.orchestrator import _validate_arguments
+from nova_cloud.project_quality import inspect_project_files
 from nova_cloud.project_templates import build_project_scaffold
 from nova_cloud.workspace_store import create_project
 
@@ -30,11 +31,19 @@ def execute_workspace_step(owner_sub: str, step: dict, idempotency_key: str | No
             "description": arguments["description"],
             "features": arguments.get("features", []),
         })
+        quality = inspect_project_files(manifest["files"])
+        if not quality["passed"]:
+            first_issue = quality["issues"][0]
+            raise WorkspaceToolError(
+                f"Generated project failed static validation in {first_issue['path']}: {first_issue['message']}"
+            )
         project = create_project(owner_sub, {
             "project_name": manifest["project_name"],
             "files": manifest["files"],
         }, idempotency_key=idempotency_key)
     except (KeyError, TypeError, ValueError) as error:
+        if isinstance(error, WorkspaceToolError):
+            raise
         raise WorkspaceToolError(str(error)) from error
 
     return {
@@ -43,7 +52,8 @@ def execute_workspace_step(owner_sub: str, step: dict, idempotency_key: str | No
         "project_name": project["project_name"],
         "file_count": project["file_count"],
         "total_bytes": project["total_bytes"],
+        "static_validation": quality,
         "idempotent_replay": project.get("idempotent_replay", False),
         "execution_enabled": False,
-        "notice": "Starter files were generated and stored. No code was run, no dependencies were installed, and no local computer was changed.",
+        "notice": "Starter files passed static parsing and were stored. No code was run, no dependencies were installed, and no local computer was changed.",
     }
