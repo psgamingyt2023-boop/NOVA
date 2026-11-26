@@ -18,7 +18,7 @@ def test_typed_workspace_tool_creates_project_without_execution(monkeypatch, tmp
     assert result["project_name"] == "typed-demo"
     assert result["file_count"] == 5
     assert result["static_validation"]["passed"] is True
-    assert result["static_validation"]["checked_file_count"] == 3
+    assert result["static_validation"]["checked_file_count"] == 4
     assert result["execution_enabled"] is False
     assert "No code was run" in result["notice"]
 
