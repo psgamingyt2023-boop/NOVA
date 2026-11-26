@@ -1,10 +1,27 @@
-"""Optional local Windows speech output with best-effort female voice selection."""
+"""Optional local Windows speech output with explicit voice selection."""
 from PySide6.QtCore import QThread, Signal
 
 FEMALE_VOICE_HINTS = (
     "female", "zira", "susan", "hazel", "aria", "jenny",
     "samantha", "heera", "kalpana", "neerja", "sonia",
 )
+
+
+def select_voice(voices, preference="female"):
+    """Return a matching SAPI voice or fail clearly when the preference is unavailable."""
+    if preference != "female":
+        return None
+    for voice in voices or []:
+        name = str(getattr(voice, "name", "")).casefold()
+        gender = str(getattr(voice, "gender", "")).casefold()
+        if gender == "female" or any(hint in name for hint in FEMALE_VOICE_HINTS):
+            return voice
+    raise RuntimeError(
+        "No supported female Windows speech voice is installed. "
+        "Install a female voice in Windows Settings > Time & language > Speech, "
+        "or select Windows default voice in NOVA."
+    )
+
 
 class SpeechWorker(QThread):
     failed = Signal(str)
@@ -27,18 +44,9 @@ class SpeechWorker(QThread):
             engine = pyttsx3.init(driverName="sapi5")
             engine.setProperty("rate", 178)
             voices = engine.getProperty("voices") or []
-            if self.voice_preference == "female":
-                selected = None
-                for voice in voices:
-                    name = str(getattr(voice, "name", "")).lower()
-                    gender = str(getattr(voice, "gender", "")).lower()
-                    if gender == "female" or any(hint in name for hint in FEMALE_VOICE_HINTS):
-                        selected = voice
-                        break
-                # Prefer a female system voice when available. If none is
-                # installed, retain the Windows default so speech still works.
-                if selected is not None:
-                    engine.setProperty("voice", selected.id)
+            selected = select_voice(voices, self.voice_preference)
+            if selected is not None:
+                engine.setProperty("voice", selected.id)
             engine.say(self.text)
             engine.runAndWait()
             engine.stop()
