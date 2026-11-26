@@ -171,3 +171,27 @@ def test_process_task_never_moves_progress_backwards_on_retry(monkeypatch):
     assert result["state"] == "completed"
     assert progress_values
     assert all(value >= 90 for value in progress_values)
+
+
+
+def test_process_task_includes_static_validation_in_completion_summary(monkeypatch):
+    monkeypatch.setattr(worker_service, "LEASE_RENEW_INTERVAL_SECONDS", 1)
+    monkeypatch.setattr(worker_service, "heartbeat_task", lambda *args, **kwargs: {
+        "cancellation_requested": False,
+    })
+    monkeypatch.setattr(worker_service, "execute_claimed_step", lambda *args: {
+        "cancellation_requested": False,
+        "result": {
+            "project_name": "validated-app",
+            "static_validation": {
+                "passed": True,
+                "checked_file_count": 4,
+                "skipped_file_count": 1,
+            },
+        },
+    })
+    monkeypatch.setattr(worker_service, "finish_task", lambda worker, task, summary: {
+        "task_id": task, "state": "completed", "result_summary": summary,
+    })
+    result = worker_service.process_task("worker-a", _task())
+    assert "static checks passed: 4 files checked, 1 skipped" in result["result_summary"]

@@ -100,9 +100,13 @@ def process_task(worker_id: str, task: dict) -> dict:
             return acknowledge_cancellation(worker_id, task_id)
 
         tool_result = result["result"]
-        summaries.append(
-            f"{step['tool']}: {tool_result.get('project_name', 'completed')}"
-        )
+        detail = f"{step['tool']}: {tool_result.get('project_name', 'completed')}"
+        validation = tool_result.get("static_validation")
+        if isinstance(validation, dict) and validation.get("passed") is True:
+            checked = validation.get("checked_file_count", 0)
+            skipped = validation.get("skipped_file_count", 0)
+            detail += f" (static checks passed: {checked} files checked, {skipped} skipped)"
+        summaries.append(detail)
         after_progress = max(starting_progress, int(index * 90 / len(steps)))
         heartbeat = heartbeat_task(
             worker_id,
