@@ -1267,6 +1267,31 @@ class MainWindow(QWidget):
         self.voice_status = QLabel("Cloud speech is not connected. Microphone is not in use.")
         self.voice_status.setObjectName("muted")
         layout.addWidget(self.voice_status)
+
+        mic_note = QLabel(
+            "Microphone diagnostics are available locally. A short recording is made "
+            "only when you press the test button; it is measured in memory, never saved "
+            "or uploaded, and then discarded."
+        )
+        mic_note.setObjectName("muted")
+        mic_note.setWordWrap(True)
+        layout.addWidget(mic_note)
+        mic_row = QHBoxLayout()
+        self.mic_device = QComboBox()
+        self.mic_device.addItem("Windows default microphone", None)
+        self.mic_refresh_button = QPushButton("Refresh microphones")
+        self.mic_test_button = QPushButton("Test microphone · 1.25 sec")
+        self.mic_refresh_button.clicked.connect(self.refresh_microphone_devices)
+        self.mic_test_button.clicked.connect(self.test_microphone)
+        mic_row.addWidget(self.mic_device, 1)
+        mic_row.addWidget(self.mic_refresh_button)
+        mic_row.addWidget(self.mic_test_button)
+        layout.addLayout(mic_row)
+        self.mic_status = QLabel("Microphone diagnostics have not run.")
+        self.mic_status.setObjectName("muted")
+        self.mic_status.setWordWrap(True)
+        layout.addWidget(self.mic_status)
+        self.mic_worker = None
         test_voice = QPushButton("Test spoken response")
         test_voice.clicked.connect(
             lambda: self.speak("Certainly, Sir. NOVA voice output is working.")
@@ -1274,6 +1299,45 @@ class MainWindow(QWidget):
         layout.addWidget(test_voice)
         layout.addStretch()
         return page
+
+    def refresh_microphone_devices(self):
+        try:
+            import sounddevice as sd
+            from app.voice.microphone import input_device_choices
+            devices = input_device_choices(sd.query_devices())
+            self.mic_device.clear()
+            self.mic_device.addItem("Windows default microphone", None)
+            for device in devices:
+                self.mic_device.addItem(
+                    f"{device['name']} · {device['channels']} input channel(s)",
+                    device["index"],
+                )
+            self.mic_status.setText(
+                f"Found {len(devices)} microphone input device(s). "
+                "No microphone is active until you run a test."
+            )
+        except Exception as error:
+            self.mic_status.setText("Could not list microphones: " + str(error))
+
+    def test_microphone(self):
+        if self.mic_worker and self.mic_worker.isRunning():
+            return
+        from app.voice.microphone import MicrophoneTestWorker
+        self.mic_test_button.setEnabled(False)
+        self.mic_status.setText(
+            "Testing microphone for 1.25 seconds. Audio stays on this PC and is discarded..."
+        )
+        self.mic_worker = MicrophoneTestWorker(self.mic_device.currentData(), self)
+        self.mic_worker.completed.connect(self.on_microphone_test_completed)
+        self.mic_worker.failed.connect(self.on_microphone_test_failed)
+        self.mic_worker.finished.connect(lambda: self.mic_test_button.setEnabled(True))
+        self.mic_worker.start()
+
+    def on_microphone_test_completed(self, message):
+        self.mic_status.setText(message)
+
+    def on_microphone_test_failed(self, message):
+        self.mic_status.setText(message)
 
     def on_voice_model_downloaded(self, path):
         self.voice_model_path = path
