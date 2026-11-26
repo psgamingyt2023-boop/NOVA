@@ -1250,7 +1250,7 @@ class MainWindow(QWidget):
         voice_row = QHBoxLayout()
         voice_row.addWidget(QLabel("Speech voice"))
         self.voice_preference = QComboBox()
-        self.voice_preference.addItem("Female voice (best available)", "female")
+        self.voice_preference.addItem("Female voice (requires installed female voice)", "female")
         self.voice_preference.addItem("Windows default voice", "default")
         saved_voice = self.settings.value("voice/output_preference", "female", str)
         saved_index = self.voice_preference.findData(saved_voice)
