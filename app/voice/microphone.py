@@ -44,7 +44,6 @@ class MicrophoneTestWorker(QThread):
                 raise RuntimeError("The selected device has no microphone input.")
             sample_rate = int(info.get("default_samplerate") or 44100)
             capture_channels = 1
-            self.completed.emit if False else None
             audio = sd.rec(
                 int(sample_rate * 1.25),
                 samplerate=sample_rate,
