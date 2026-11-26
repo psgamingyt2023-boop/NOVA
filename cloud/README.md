@@ -29,6 +29,22 @@ This folder contains the first independently deployable cloud-service component.
 
 This is **not** the autonomous agent release. A persistent worker process exists and can poll the queue, but its only executable capability is a deterministic project-starter scaffold. It does not run generated code, install dependencies, invoke arbitrary shell commands, or provide an isolated coding sandbox. The current desktop Cloud Tasks panel also admits only one project-generation step per task. Static validation does not prove runtime correctness, and JavaScript source is currently reported as skipped rather than executed. There is no isolated runtime sandbox yet. It also does not yet have browser automation, desktop tools, persistent artifact storage, desktop sign-in/PKCE screens, usage quotas, or billing controls. Generated artifacts are returned directly from memory and are not saved in cloud workspaces. The chat endpoint cannot execute computer actions. The planner can propose typed steps, but only the registered worker capability is executable. Do not present this service as a completed autonomous assistant.
 
+### Isolated execution boundary (not enabled)
+
+`nova_cloud.sandbox_contract` now defines a fail-closed contract for a future
+project runner. It accepts only named execution profiles (never arbitrary
+commands), validates strict wall-clock, memory, CPU, process and workspace
+limits, and requires network access to be disabled. The capability report
+explicitly lists the isolation controls required before implementation.
+
+**This is a policy boundary, not a sandbox.** There is no container or microVM
+launcher, no generated-code execution, and no dependency installation. The
+module always reports execution as unavailable; setting an environment
+variable cannot turn it on. A future backend must provide a separately reviewed
+isolation boundary, ephemeral per-task storage, no host mounts or credentials,
+resource enforcement, bounded logs and verified teardown before any execution
+capability is registered.
+
 ## Configuration
 
 Set these variables in the cloud host's encrypted environment settings:
