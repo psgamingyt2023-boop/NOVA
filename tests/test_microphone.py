@@ -74,3 +74,14 @@ def test_voice_listener_accepts_explicit_selected_device_and_parent():
     listener = VoiceListener("model-folder", 7)
     assert listener.model_path == "model-folder"
     assert listener.device_index == 7
+
+
+def test_listener_can_suppress_its_own_speech_output():
+    from app.voice.listener import VoiceListener
+
+    listener = VoiceListener("model-folder")
+    assert listener._speech_active is False
+    listener.set_speech_active(True)
+    assert listener._speech_active is True
+    listener.set_speech_active(False)
+    assert listener._speech_active is False

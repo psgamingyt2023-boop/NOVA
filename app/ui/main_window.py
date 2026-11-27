@@ -1459,11 +1459,18 @@ class MainWindow(QWidget):
     def speak(self, text):
         if self.speech_worker and self.speech_worker.isRunning():
             return
+        if self.voice_worker and self.voice_worker.isRunning():
+            self.voice_worker.set_speech_active(True)
         self.speech_worker = SpeechWorker(text, self.voice_preference.currentData(), self)
         self.speech_worker.failed.connect(
             lambda error: self.status.setText("Speech output unavailable: " + error)
         )
+        self.speech_worker.finished.connect(self.on_speech_finished)
         self.speech_worker.start()
+
+    def on_speech_finished(self):
+        if self.voice_worker and self.voice_worker.isRunning():
+            self.voice_worker.set_speech_active(False)
 
     def stop_background_tasks(self):
         # Stop cooperative desktop execution before the Qt app tears down its

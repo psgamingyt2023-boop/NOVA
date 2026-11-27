@@ -62,9 +62,15 @@ class VoiceListener(QThread):
         self.model_path = model_path
         self.device_index = device_index
         self._stop = False
+        self._speech_active = False
 
     def stop(self):
         self._stop = True
+
+    def set_speech_active(self, active):
+        # The UI toggles this while NOVA speaks so the microphone cannot
+        # mistake its own TTS output for the user's next command.
+        self._speech_active = bool(active)
 
     def run(self):
         try:
@@ -115,6 +121,10 @@ class VoiceListener(QThread):
                             continue
                         raise
                     if overflowed:
+                        continue
+                    if self._speech_active:
+                        recognizer.Reset()
+                        awake_until = 0.0
                         continue
                     if recognizer.AcceptWaveform(bytes(data)):
                         result = json.loads(recognizer.Result())
