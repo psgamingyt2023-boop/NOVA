@@ -15,7 +15,7 @@ from PySide6.QtCore import QSettings, QThread, Signal
 
 def is_stop_phrase(phrase):
     normalized = " ".join(str(phrase).lower().split())
-    return bool(re.search(r"\\b(?:nova\\s+stop|stop\\s+nova)\\b", normalized))
+    return bool(re.search(r"\b(?:nova\s+stop|stop\s+nova)\b", normalized))
 
 
 def choose_input_format(sounddevice, device_index=None):
@@ -128,7 +128,7 @@ class VoiceListener(QThread):
                             self.command_recognized.emit("nova stop")
                             awake_until = 0.0
                             continue
-                        match = re.search(r"\\bhey nova\\b", phrase)
+                        match = re.search(r"\bhey nova\b", phrase)
                         if match:
                             remainder = phrase[match.end():].strip()
                             self.wake_detected.emit(bool(remainder))
