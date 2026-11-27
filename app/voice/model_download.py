@@ -3,7 +3,7 @@ import os
 import shutil
 import tempfile
 import zipfile
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from urllib.request import Request, urlopen
 
 from PySide6.QtCore import QThread, Signal
@@ -24,10 +24,10 @@ def validate_model_archive_members(members):
     if expanded > MAX_EXPANDED_BYTES:
         raise RuntimeError("Voice model archive expands beyond the allowed size.")
     for item in members:
-        normalized = item.filename.replace("\\", "/")
-        member_path = PurePosixPath(normalized)
+        member_path = Path(item.filename)
         if member_path.is_absolute() or ".." in member_path.parts:
             raise RuntimeError("Voice model archive contains an unsafe path.")
+        normalized = item.filename.replace("\\\\", "/")
         if normalized in ("", "."):
             continue
         if not normalized.startswith(MODEL_NAME + "/"):

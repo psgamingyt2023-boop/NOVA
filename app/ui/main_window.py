@@ -1438,6 +1438,8 @@ class MainWindow(QWidget):
         self.voice_model_path = path
         self.settings.setValue("voice/model_path", path)
         self.voice_model_label.setText(path)
+        self.voice_model_download_button.setText("Offline speech model installed")
+        self.voice_model_download_button.setEnabled(False)
         self.voice_model_progress.setValue(100)
         self.voice_status.setText("Offline speech model ready. Enable 'Hey NOVA' listening when you're ready.")
         self.status.setText("Offline voice model installed locally.")
@@ -1453,6 +1455,8 @@ class MainWindow(QWidget):
             self.voice_model_path = folder
             self.settings.setValue("voice/model_path", folder)
             self.voice_model_label.setText(folder)
+        self.voice_model_download_button.setText("Install offline speech model · approx. 40 MB")
+        self.voice_model_download_button.setEnabled(True)
 
     def toggle_voice(self, enabled):
         if not enabled:
@@ -1466,8 +1470,8 @@ class MainWindow(QWidget):
         if not self.voice_model_path or not Path(self.voice_model_path).is_dir():
             QMessageBox.information(
                 self, "Vosk model required",
-                "Sir, choose an extracted Vosk model folder first. "
-                "NOVA does not download a speech model automatically."
+                "Sir, install the offline speech model using the button above, or choose an existing extracted Vosk model folder. "
+                "Microphone listening will remain off until you enable it."
             )
             self.voice_enabled.setChecked(False)
             return
