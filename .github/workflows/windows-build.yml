@@ -54,3 +54,12 @@ jobs:
         shell: pwsh
         run: |
           & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" installer\NOVA.iss
+
+      
+      - name: Upload Windows installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: NOVA-Windows-Installer
+          path: dist-installer/NOVA-Setup-x64.exe
+          if-no-files-found: error
+          retention-days: 7

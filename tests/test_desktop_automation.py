@@ -50,7 +50,7 @@ def test_open_website_does_not_open_invalid_address(monkeypatch):
 def test_agent_text_entry_rejects_non_ascii_and_control_characters_before_input(monkeypatch):
     called = []
     monkeypatch.setattr(desktop_automation, "_pyautogui", lambda: called.append(True))
-    for value in ("line1\\nline2", "café", " "):
+    for value in ("line1" + chr(10) + "line2", "café", " "):
         with pytest.raises(ValueError):
             desktop_automation.type_into_active_window(value)
     assert called == []
