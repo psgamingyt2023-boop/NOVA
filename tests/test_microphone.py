@@ -1,4 +1,5 @@
 from app.voice.microphone import input_device_choices
+from app.voice.listener import choose_input_format, is_stop_phrase
 
 
 def test_lists_only_devices_with_input_channels():
@@ -18,7 +19,50 @@ def test_handles_missing_or_malformed_device_data():
     assert input_device_choices([None, {"name": "Broken", "max_input_channels": "bad"}]) == []
 
 
-def test_missing_name_gets_stable_fallback():
-    assert input_device_choices([{"max_input_channels": 1}]) == [
+def test_missing_name_or_invalid_sample_rate_gets_safe_fallback():
+    assert input_device_choices([{"max_input_channels": 1, "default_samplerate": "bad"}]) == [
         {"index": 0, "name": "Input device 0", "channels": 1, "sample_rate": 0}
     ]
+
+
+class FakeSoundDevice:
+    def __init__(self, supported):
+        self.supported = set(supported)
+        self.checked = []
+
+    def query_devices(self, device, kind):
+        assert kind == "input"
+        return {"name": "Test mic", "max_input_channels": 1, "default_samplerate": 44100}
+
+    def check_input_settings(self, **kwargs):
+        self.checked.append(kwargs["samplerate"])
+        if kwargs["samplerate"] not in self.supported:
+            raise ValueError("unsupported")
+
+
+def test_listener_prefers_supported_device_default_rate():
+    sd = FakeSoundDevice({44100, 16000})
+    assert choose_input_format(sd, 3) == 44100
+    assert sd.checked == [44100]
+
+
+def test_listener_falls_back_to_16khz_when_default_is_unsupported():
+    sd = FakeSoundDevice({16000})
+    assert choose_input_format(sd, 2) == 16000
+    assert sd.checked == [44100, 16000]
+
+
+def test_listener_rejects_device_without_supported_format():
+    sd = FakeSoundDevice(set())
+    try:
+        choose_input_format(sd, 0)
+    except RuntimeError as error:
+        assert "compatible mono input format" in str(error)
+    else:
+        raise AssertionError("expected unsupported microphone format to fail")
+
+
+def test_stop_phrase_detection_is_case_and_whitespace_insensitive():
+    assert is_stop_phrase("  NOVA   STOP ")
+    assert is_stop_phrase("stop nova")
+    assert not is_stop_phrase("please stop the music")
