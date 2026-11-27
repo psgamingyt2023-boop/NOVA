@@ -85,3 +85,34 @@ def test_listener_can_suppress_its_own_speech_output():
     assert listener._speech_active is True
     listener.set_speech_active(False)
     assert listener._speech_active is False
+
+
+def test_voice_model_archive_rejects_path_traversal():
+    from zipfile import ZipInfo
+    from app.voice.model_download import validate_model_archive_members
+
+    try:
+        validate_model_archive_members([ZipInfo("../escape.txt")])
+    except RuntimeError as error:
+        assert "unsafe path" in str(error)
+    else:
+        raise AssertionError("expected path traversal to be rejected")
+
+
+def test_voice_model_archive_rejects_unexpected_root():
+    from zipfile import ZipInfo
+    from app.voice.model_download import validate_model_archive_members
+
+    try:
+        validate_model_archive_members([ZipInfo("other-model/file.bin")])
+    except RuntimeError as error:
+        assert "Unexpected folder" in str(error)
+    else:
+        raise AssertionError("expected unexpected archive root to be rejected")
+
+
+def test_voice_model_archive_accepts_expected_root():
+    from zipfile import ZipInfo
+    from app.voice.model_download import validate_model_archive_members, MODEL_NAME
+
+    validate_model_archive_members([ZipInfo(MODEL_NAME + "/am/final.mdl")])

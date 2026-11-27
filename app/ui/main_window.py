@@ -1255,6 +1255,25 @@ class MainWindow(QWidget):
         model_row.addWidget(choose_model)
         layout.addLayout(model_row)
 
+        download_row = QHBoxLayout()
+        self.voice_model_download_button = QPushButton("Install offline speech model · approx. 40 MB")
+        self.voice_model_download_button.setToolTip(
+            "Downloads the small English Vosk model directly into NOVA's local app-data folder. "
+            "No manual browser download or extraction is needed."
+        )
+        self.voice_model_download_button.clicked.connect(self.download_voice_model)
+        self.voice_model_cancel_button = QPushButton("Cancel download")
+        self.voice_model_cancel_button.setEnabled(False)
+        self.voice_model_cancel_button.clicked.connect(self.cancel_voice_model_download)
+        download_row.addWidget(self.voice_model_download_button)
+        download_row.addWidget(self.voice_model_cancel_button)
+        layout.addLayout(download_row)
+        self.voice_model_progress = QProgressBar()
+        self.voice_model_progress.setRange(0, 100)
+        self.voice_model_progress.setValue(0)
+        self.voice_model_progress.setVisible(False)
+        layout.addWidget(self.voice_model_progress)
+
         self.speak_replies = QCheckBox("Speak NOVA's replies using an installed Windows voice")
         self.speak_replies.setChecked(self.settings.value("voice/speak_replies", True, bool))
         self.speak_replies.toggled.connect(
@@ -1371,16 +1390,62 @@ class MainWindow(QWidget):
     def on_microphone_test_failed(self, message):
         self.mic_status.setText(message)
 
+    def download_voice_model(self):
+        if self.voice_model_download_worker and self.voice_model_download_worker.isRunning():
+            return
+        if self.voice_model_path and (Path(self.voice_model_path) / "am").is_dir():
+            QMessageBox.information(self, "Offline speech is ready", "Sir, a Vosk model is already selected.")
+            return
+        answer = QMessageBox.question(
+            self, "Install offline speech model",
+            "Sir, NOVA will download the small English offline speech model (approximately 40 MB) "
+            "from the official Vosk model host and store it locally. Microphone listening will "
+            "remain off until you enable it. Continue?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        from app.voice.model_download import VoiceModelDownloadWorker, MODEL_NAME
+        destination = Path(QStandardPaths.writableLocation(
+            QStandardPaths.StandardLocation.AppLocalDataLocation
+        )) / "voice"
+        self.voice_model_download_button.setEnabled(False)
+        self.voice_model_cancel_button.setEnabled(True)
+        self.voice_model_progress.setValue(0)
+        self.voice_model_progress.setVisible(True)
+        self.voice_status.setText("Downloading offline speech model. Microphone remains off.")
+        self.voice_model_download_worker = VoiceModelDownloadWorker(destination, self)
+        self.voice_model_download_worker.progress.connect(self.voice_model_progress.setValue)
+        self.voice_model_download_worker.completed.connect(self.on_voice_model_downloaded)
+        self.voice_model_download_worker.failed.connect(self.on_voice_model_download_failed)
+        self.voice_model_download_worker.finished.connect(self.on_voice_model_download_finished)
+        self.voice_model_download_worker.start()
+
+    def cancel_voice_model_download(self):
+        worker = self.voice_model_download_worker
+        if worker and worker.isRunning():
+            worker.requestInterruption()
+            self.voice_model_cancel_button.setEnabled(False)
+            self.voice_status.setText("Cancelling offline speech model download...")
+
+    def on_voice_model_download_finished(self):
+        self.voice_model_download_button.setEnabled(True)
+        self.voice_model_cancel_button.setEnabled(False)
+        self.voice_model_download_worker = None
+
     def on_voice_model_downloaded(self, path):
         self.voice_model_path = path
         self.settings.setValue("voice/model_path", path)
         self.voice_model_label.setText(path)
+        self.voice_model_progress.setValue(100)
         self.voice_status.setText("Offline speech model ready. Enable 'Hey NOVA' listening when you're ready.")
         self.status.setText("Offline voice model installed locally.")
 
     def on_voice_model_download_failed(self, message):
         self.voice_status.setText("Voice model download failed: " + message)
-        QMessageBox.warning(self, "Voice model download failed", message)
+        if "cancel" not in message.casefold():
+            QMessageBox.warning(self, "Voice model download failed", message)
 
     def choose_voice_model(self):
         folder = QFileDialog.getExistingDirectory(self, "Choose extracted Vosk model folder")
