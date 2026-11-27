@@ -66,3 +66,11 @@ def test_stop_phrase_detection_is_case_and_whitespace_insensitive():
     assert is_stop_phrase("  NOVA   STOP ")
     assert is_stop_phrase("stop nova")
     assert not is_stop_phrase("please stop the music")
+
+
+def test_voice_listener_accepts_explicit_selected_device_and_parent():
+    from app.voice.listener import VoiceListener
+
+    listener = VoiceListener("model-folder", 7)
+    assert listener.model_path == "model-folder"
+    assert listener.device_index == 7

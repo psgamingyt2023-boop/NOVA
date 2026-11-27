@@ -1224,21 +1224,36 @@ class MainWindow(QWidget):
         title = QLabel("NOVA Voice")
         title.setFont(QFont("Segoe UI", 19, QFont.Weight.DemiBold))
         note = QLabel(
-            "Cloud speech recognition and the hands-free 'Hey NOVA' conversation loop "
-            "are still being built. NOVA will not ask you to download a local speech model. "
-            "Microphone access will remain off until you explicitly enable it after cloud "
-            "voice is available."
+            "Optional offline wake-word listening runs on this PC using a Vosk model folder "
+            "you choose. Microphone access stays off until you enable it. Wake detection "
+            "does not upload audio; spoken requests use NOVA's normal permission and provider "
+            "checks before any online reasoning or desktop action."
         )
         note.setObjectName("muted")
         note.setWordWrap(True)
         layout.addWidget(title)
         layout.addWidget(note)
 
-        self.voice_enabled = QCheckBox("Enable 'Hey NOVA' cloud listening (coming soon)")
+        self.voice_enabled = QCheckBox("Enable offline 'Hey NOVA' wake listening")
         self.voice_enabled.setChecked(False)
-        self.voice_enabled.setEnabled(False)
-        self.voice_enabled.setToolTip("Cloud speech recognition is not connected yet.")
+        self.voice_enabled.setToolTip(
+            "Uses the selected local microphone and the Vosk model folder you choose. "
+            "Listening starts only while this option is enabled."
+        )
+        self.voice_enabled.toggled.connect(self.toggle_voice)
         layout.addWidget(self.voice_enabled)
+
+        model_row = QHBoxLayout()
+        self.voice_model_label = QLabel(
+            self.voice_model_path if self.voice_model_path else "No offline speech model selected"
+        )
+        self.voice_model_label.setObjectName("muted")
+        self.voice_model_label.setWordWrap(True)
+        choose_model = QPushButton("Choose Vosk model folder")
+        choose_model.clicked.connect(self.choose_voice_model)
+        model_row.addWidget(self.voice_model_label, 1)
+        model_row.addWidget(choose_model)
+        layout.addLayout(model_row)
 
         self.speak_replies = QCheckBox("Speak NOVA's replies using an installed Windows voice")
         self.speak_replies.setChecked(self.settings.value("voice/speak_replies", True, bool))
@@ -1264,7 +1279,7 @@ class MainWindow(QWidget):
         voice_row.addWidget(self.voice_preference, 1)
         layout.addLayout(voice_row)
 
-        self.voice_status = QLabel("Cloud speech is not connected. Microphone is not in use.")
+        self.voice_status = QLabel("Voice is off. Microphone is not in use.")
         self.voice_status.setObjectName("muted")
         layout.addWidget(self.voice_status)
 
@@ -1292,6 +1307,8 @@ class MainWindow(QWidget):
         self.mic_status.setWordWrap(True)
         layout.addWidget(self.mic_status)
         self.mic_worker = None
+        self.mic_device.currentIndexChanged.connect(self.save_microphone_selection)
+        self.refresh_microphone_devices()
         test_voice = QPushButton("Test spoken response")
         test_voice.clicked.connect(
             lambda: self.speak("Certainly, Sir. NOVA voice output is working.")
@@ -1305,6 +1322,8 @@ class MainWindow(QWidget):
             import sounddevice as sd
             from app.voice.microphone import input_device_choices
             devices = input_device_choices(sd.query_devices())
+            saved_device = self.settings.value("voice/input_device", None)
+            self.mic_device.blockSignals(True)
             self.mic_device.clear()
             self.mic_device.addItem("Windows default microphone", None)
             for device in devices:
@@ -1312,12 +1331,25 @@ class MainWindow(QWidget):
                     f"{device['name']} · {device['channels']} input channel(s)",
                     device["index"],
                 )
+            selected_index = self.mic_device.findData(
+                int(saved_device) if saved_device not in (None, "", "default") else None
+            )
+            self.mic_device.setCurrentIndex(max(0, selected_index))
+            self.mic_device.blockSignals(False)
             self.mic_status.setText(
                 f"Found {len(devices)} microphone input device(s). "
-                "No microphone is active until you run a test."
+                "The selected device is remembered locally; listening remains off "
+                "until you enable it."
             )
         except Exception as error:
             self.mic_status.setText("Could not list microphones: " + str(error))
+
+    def save_microphone_selection(self, _index=None):
+        device_index = self.mic_device.currentData()
+        if device_index is None:
+            self.settings.remove("voice/input_device")
+        else:
+            self.settings.setValue("voice/input_device", int(device_index))
 
     def test_microphone(self):
         if self.mic_worker and self.mic_worker.isRunning():
@@ -1369,14 +1401,17 @@ class MainWindow(QWidget):
         if not self.voice_model_path or not Path(self.voice_model_path).is_dir():
             QMessageBox.information(
                 self, "Vosk model required",
-                "Sir, first click 'Download free offline voice model' on this tab. "
-                "Once the download finishes, enable Hey NOVA listening."
+                "Sir, choose an extracted Vosk model folder first. "
+                "NOVA does not download a speech model automatically."
             )
             self.voice_enabled.setChecked(False)
             return
         if self.voice_worker and self.voice_worker.isRunning():
             return
-        self.voice_worker = VoiceListener(self.voice_model_path, self)
+        self.save_microphone_selection()
+        self.voice_worker = VoiceListener(
+            self.voice_model_path, self.mic_device.currentData(), self
+        )
         self.voice_worker.finished.connect(self.on_voice_finished)
         self.voice_worker.status_changed.connect(self.voice_status.setText)
         self.voice_worker.wake_detected.connect(self.on_voice_wake)
