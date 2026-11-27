@@ -92,7 +92,7 @@ def test_voice_model_archive_rejects_path_traversal():
     from app.voice.model_download import validate_model_archive_members
 
     try:
-        validate_model_archive_members([ZipInfo("../escape.txt")])
+        validate_model_archive_members([ZipInfo(r"..\escape.txt")])
     except RuntimeError as error:
         assert "unsafe path" in str(error)
     else:
