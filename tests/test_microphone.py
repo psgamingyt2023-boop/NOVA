@@ -116,3 +116,15 @@ def test_voice_model_archive_accepts_expected_root():
     from app.voice.model_download import validate_model_archive_members, MODEL_NAME
 
     validate_model_archive_members([ZipInfo(MODEL_NAME + "/am/final.mdl")])
+
+
+def test_voice_model_archive_rejects_windows_style_path_traversal():
+    from zipfile import ZipInfo
+    from app.voice.model_download import validate_model_archive_members
+
+    try:
+        validate_model_archive_members([ZipInfo("..\\\\escape.txt")])
+    except RuntimeError as error:
+        assert "unsafe path" in str(error)
+    else:
+        raise AssertionError("expected Windows-style path traversal to be rejected")
