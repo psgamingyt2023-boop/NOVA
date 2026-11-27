@@ -6,9 +6,11 @@ def test_registry_exposes_only_registered_reviewable_desktop_actions():
         open_target=lambda target: f"opened:{target}",
         get_windows=lambda: ["Notepad"],
         focus_window=lambda title: f"focused:{title}",
+        visit_website=lambda address: f"visited:{address}",
     )
-    assert set(registry) == {"open_app", "list_windows", "focus_window", "run_diagnostic"}
+    assert set(registry) == {"open_app", "open_website", "list_windows", "focus_window", "run_diagnostic"}
     assert registry["open_app"](target="notepad") == "opened:notepad"
+    assert registry["open_website"](address="https://example.com") == "visited:https://example.com"
     assert registry["list_windows"]() == ["Notepad"]
     assert registry["focus_window"](title="Notepad") == "focused:Notepad"
 

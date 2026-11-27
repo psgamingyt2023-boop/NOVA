@@ -123,3 +123,26 @@ def test_parser_rejects_destructive_or_chained_diagnostics():
     for command in ("format C:", "whoami & shutdown /s", "powershell Remove-Item C:\\\\"):
         with pytest.raises(PlanValidationError):
             parse_plan(_response("run_diagnostic", {"command": command}))
+
+
+
+def test_planner_accepts_only_user_supplied_website_domain():
+    response = _response("open_website", {"address": "https://example.com"})
+    provider, plan = plan_with_ai(
+        "open https://example.com",
+        lambda prompt: ("local", response),
+    )
+    assert provider == "local"
+    assert plan.steps[0].arguments == {"address": "https://example.com"}
+    assert plan.steps[0].requires_approval is True
+
+
+def test_planner_rejects_model_invented_website_domain():
+    response = _response("open_website", {"address": "https://example.com"})
+    with pytest.raises(PlanValidationError, match="include its exact domain"):
+        plan_with_ai("open a website for me", lambda prompt: ("local", response))
+
+
+def test_parser_rejects_non_http_website_schemes():
+    with pytest.raises(PlanValidationError):
+        parse_plan(_response("open_website", {"address": "javascript:alert(1)"}))

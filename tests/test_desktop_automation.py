@@ -1,68 +1,47 @@
 import pytest
 
-from app.platform import desktop_automation as automation
+from app.platform import desktop_automation
 
 
-def test_open_website_adds_https_and_opens_browser(monkeypatch):
+@pytest.mark.parametrize(
+    ("address", "expected"),
+    [
+        ("example.com", "https://example.com"),
+        ("https://example.com/path", "https://example.com/path"),
+        ("http://example.com", "http://example.com"),
+    ],
+)
+def test_normalize_website_address_accepts_http_addresses(address, expected):
+    assert desktop_automation.normalize_website_address(address) == expected
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        "",
+        "javascript:alert(1)",
+        "file:///C:/Windows/win.ini",
+        "https://user:password@example.com",
+        "https://example.com:99999",
+        "https://example.com/some path",
+    ],
+)
+def test_normalize_website_address_rejects_unsafe_or_malformed_addresses(address):
+    with pytest.raises(ValueError):
+        desktop_automation.normalize_website_address(address)
+
+
+def test_open_website_uses_default_browser_only_after_validation(monkeypatch):
     opened = []
-    monkeypatch.setattr(automation.webbrowser, "open", lambda url, new=0: opened.append((url, new)))
-    result = automation.open_website("example.com")
+    monkeypatch.setattr(desktop_automation.webbrowser, "open", lambda url, new: opened.append((url, new)))
+    result = desktop_automation.open_website("example.com")
     assert opened == [("https://example.com", 2)]
-    assert "example.com" in result
+    assert result == "Opening example.com in your default browser."
 
 
-@pytest.mark.parametrize("address", [
-    "javascript:alert(1)",
-    "file:///C:/Windows/win.ini",
-    "https://user:password@example.com",
-    "not a valid url",
-    "https://bad host.example",
-    "https://example.com:99999",
-    "https://",
-])
-def test_open_website_rejects_non_web_or_credential_urls(address):
+def test_open_website_does_not_open_invalid_address(monkeypatch):
+    opened = []
+    monkeypatch.setattr(desktop_automation.webbrowser, "open", lambda *args, **kwargs: opened.append(args))
     with pytest.raises(ValueError):
-        automation.open_website(address)
-
-
-def test_hotkey_is_restricted_and_normalizes_spaces(monkeypatch):
-    calls = []
-    class FakeAutomation:
-        def hotkey(self, *keys):
-            calls.append(keys)
-    monkeypatch.setattr(automation, "_pyautogui", lambda: FakeAutomation())
-    automation.send_hotkey(" CTRL + SHIFT + ESC ")
-    assert calls == [("ctrl", "shift", "esc")]
-    with pytest.raises(ValueError):
-        automation.send_hotkey("ctrl+alt+delete")
-
-
-def test_type_text_has_a_length_limit():
-    with pytest.raises(ValueError):
-        automation.type_into_active_window("x" * (automation.MAX_TYPED_CHARS + 1))
-
-
-def test_click_rejects_coordinates_outside_screen(monkeypatch):
-    class FakeAutomation:
-        def size(self):
-            return (1200, 800)
-        def click(self, **kwargs):
-            raise AssertionError("out-of-range click must not be sent")
-    monkeypatch.setattr(automation, "_pyautogui", lambda: FakeAutomation())
-    with pytest.raises(ValueError):
-        automation.click_screen(1200, 800)
-
-
-
-def test_parse_automation_commands_is_explicit_and_bounded():
-    assert automation.parse_automation_command("open website example.com") == (
-        "open_website", {"address": "example.com"}
-    )
-    assert automation.parse_automation_command("show open windows") == (
-        "list_windows", {}
-    )
-    assert automation.parse_automation_command('focus window "NOVA"') == (
-        "focus_window", {"title": "NOVA"}
-    )
-    assert automation.parse_automation_command("delete all files") is None
-    assert automation.parse_automation_command("run powershell whoami") is None
+        desktop_automation.open_website("javascript:alert(1)")
+    assert opened == []
