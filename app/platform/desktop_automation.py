@@ -113,12 +113,14 @@ def parse_automation_command(text):
 
 
 def type_into_active_window(text):
-    """Type user-supplied text into the currently focused window."""
+    """Type a bounded, printable ASCII string into the currently focused window."""
     value = str(text)
     if not value.strip():
         raise ValueError("There is no text to type.")
-    if len(value) > MAX_TYPED_CHARS:
-        raise ValueError(f"Text is limited to {MAX_TYPED_CHARS} characters per action.")
+    if len(value) > 1000:
+        raise ValueError("Agent text entry is limited to 1,000 characters per action.")
+    if any(ord(character) < 32 or ord(character) > 126 for character in value):
+        raise ValueError("Agent text entry currently supports printable ASCII characters only.")
     automation = _pyautogui()
     automation.write(value, interval=0.005)
     return f"Typed {len(value)} characters into the active window."

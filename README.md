@@ -21,7 +21,7 @@ Implemented in the repository:
 - Optional local speech output using an installed female Windows SAPI voice when available; female selection now reports an error rather than silently falling back to a different voice.
 - Persisted female voice preference and spoken-reply setting (spoken replies default on).
 - Voice command “NOVA stop” / “stop NOVA” is recognised outside the normal wake-command window; a Stop button also suppresses the result of an in-flight AI request.
-- AI-directed, bounded desktop task plans for allowlisted app/folder opening, explicit user-supplied HTTP(S) website navigation, visible-window listing and exact-title window focus; NOVA previews every plan and requires approval before execution.
+- AI-directed, bounded desktop task plans for allowlisted app/folder opening, explicit user-supplied HTTP(S) website navigation, exact user-supplied text entry, allowlisted user-named shortcuts, visible-window listing and exact-title window focus; NOVA previews every plan and requires approval before execution.
 - Cooperative agent execution in a background worker, with a Stop task control/voice stop and a fail-closed 2-second Windows idle gate before each action. It pauses between steps while the user is active; an action already in progress may finish.
 - Optional offline Vosk wake listening is exposed in the Voice tab. The user can install the small English model with a consent-gated, cancellable download into NOVA's app-data folder, or select an existing model folder. Downloading never enables the microphone; listening is a separate opt-in. The archive is size-bounded and its member paths are validated before extraction.
 - Windows CI workflow for tests, PyInstaller packaging and Inno Setup installer generation.

@@ -87,3 +87,12 @@ def test_executor_rejects_malformed_step_arguments():
     result = executor.run([AgentStep("safe", arguments="not a mapping")])
     assert result.status == "rejected"
     assert "mapping" in result.message
+
+
+def test_supervisor_exposes_pause_state_and_resume_clears_it():
+    supervisor = TaskSupervisor(idle_probe=lambda: 10)
+    assert supervisor.paused is False
+    supervisor.pause()
+    assert supervisor.paused is True
+    supervisor.resume()
+    assert supervisor.paused is False

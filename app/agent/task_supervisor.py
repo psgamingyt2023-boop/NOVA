@@ -38,6 +38,10 @@ class TaskSupervisor:
     def stopped(self):
         return self._stop.is_set()
 
+    @property
+    def paused(self):
+        return self._pause.is_set()
+
     def stop(self):
         self._stop.set()
         self._pause.clear()

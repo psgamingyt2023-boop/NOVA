@@ -45,3 +45,58 @@ def test_open_website_does_not_open_invalid_address(monkeypatch):
     with pytest.raises(ValueError):
         desktop_automation.open_website("javascript:alert(1)")
     assert opened == []
+
+
+def test_agent_text_entry_rejects_non_ascii_and_control_characters_before_input(monkeypatch):
+    called = []
+    monkeypatch.setattr(desktop_automation, "_pyautogui", lambda: called.append(True))
+    for value in ("line1\\nline2", "café", " "):
+        with pytest.raises(ValueError):
+            desktop_automation.type_into_active_window(value)
+    assert called == []
+
+
+def test_agent_text_entry_is_bounded_before_input(monkeypatch):
+    called = []
+    monkeypatch.setattr(desktop_automation, "_pyautogui", lambda: called.append(True))
+    with pytest.raises(ValueError, match="1,000"):
+        desktop_automation.type_into_active_window("x" * 1001)
+    assert called == []
+
+
+def test_agent_text_entry_types_only_after_validating(monkeypatch):
+    class FakeAutomation:
+        def __init__(self):
+            self.typed = []
+
+        def write(self, value, interval):
+            self.typed.append((value, interval))
+
+    fake = FakeAutomation()
+    monkeypatch.setattr(desktop_automation, "_pyautogui", lambda: fake)
+    result = desktop_automation.type_into_active_window("hello NOVA")
+    assert fake.typed == [("hello NOVA", 0.005)]
+    assert "10 characters" in result
+
+
+def test_send_hotkey_rejects_unknown_shortcuts_before_input(monkeypatch):
+    called = []
+    monkeypatch.setattr(desktop_automation, "_pyautogui", lambda: called.append(True))
+    with pytest.raises(ValueError):
+        desktop_automation.send_hotkey("ctrl+alt+delete")
+    assert called == []
+
+
+def test_send_hotkey_uses_only_the_allowlisted_key_sequence(monkeypatch):
+    class FakeAutomation:
+        def __init__(self):
+            self.pressed = []
+
+        def hotkey(self, *keys):
+            self.pressed.append(keys)
+
+    fake = FakeAutomation()
+    monkeypatch.setattr(desktop_automation, "_pyautogui", lambda: fake)
+    result = desktop_automation.send_hotkey(" Ctrl + S ")
+    assert fake.pressed == [("ctrl", "s")]
+    assert "ctrl+s" in result

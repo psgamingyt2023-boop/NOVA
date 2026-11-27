@@ -46,6 +46,12 @@ class AgentExecutionWorker(QThread):
     def stop(self):
         self.supervisor.stop()
 
+    def pause(self):
+        self.supervisor.pause()
+
+    def resume(self):
+        self.supervisor.resume()
+
     def run(self):
         executor = AgentExecutor(
             actions=build_action_registry(),

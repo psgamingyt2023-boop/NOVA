@@ -10,7 +10,9 @@ from typing import Callable
 
 from app.agent.executor import AgentStep
 from app.platform.windows_actions import APP_COMMANDS, FOLDER_NAMES
-from app.platform.desktop_automation import normalize_website_address
+from app.platform.desktop_automation import (
+    normalize_website_address, SAFE_HOTKEYS,
+)
 from app.platform.command_policy import evaluate_command, READ_ONLY_COMMANDS
 
 
@@ -33,6 +35,8 @@ class AgentPlan:
 ACTION_POLICIES = {
     "open_app": {"required": {"target"}, "approval": False},
     "open_website": {"required": {"address"}, "approval": True},
+    "type_text": {"required": {"text"}, "approval": True},
+    "send_hotkey": {"required": {"shortcut"}, "approval": True},
     "list_windows": {"required": set(), "approval": False},
     "focus_window": {"required": {"title"}, "approval": True},
     "run_diagnostic": {"required": {"command"}, "approval": False},
@@ -97,6 +101,18 @@ def parse_plan(response: str) -> AgentPlan:
             except ValueError as error:
                 raise PlanValidationError(f"Step {index} has an invalid website address: {error}") from error
             arguments = {"address": address}
+        elif action == "type_text":
+            text = arguments["text"]
+            if (not isinstance(text, str) or not text.strip() or len(text) > 1000
+                    or any(ord(character) < 32 or ord(character) > 126 for character in text)):
+                raise PlanValidationError(f"Step {index} needs up to 1,000 printable ASCII characters.")
+            arguments = {"text": text}
+        elif action == "send_hotkey":
+            shortcut = arguments["shortcut"]
+            normalized = re.sub(r"\s+", "", shortcut.lower()) if isinstance(shortcut, str) else ""
+            if normalized not in SAFE_HOTKEYS:
+                raise PlanValidationError(f"Step {index} requested a shortcut outside NOVA's allowlist.")
+            arguments = {"shortcut": normalized}
         elif action == "focus_window":
             title = arguments["title"]
             if not isinstance(title, str) or not title.strip() or len(title) > 180:
@@ -132,6 +148,8 @@ def build_planner_prompt(task: str) -> str:
         "open_app arguments {target}, where target is one of "
         + ", ".join(sorted(APP_TARGETS))
         + "; open_website arguments {address} using only a URL explicitly included in the user request; "
+        "type_text arguments {text} using only exact printable ASCII text included in the user request; "
+        "send_hotkey arguments {shortcut} using only one exact shortcut explicitly named by the user; "
         "list_windows arguments {}; focus_window arguments {title} using an exact title "
         "already supplied by the user; run_diagnostic arguments {command} using exactly one of " + ", ".join(READ_ONLY_COMMANDS) + ". Never invent a window title. Never output shell, "
         "arbitrary shell or PowerShell commands, scripts, arbitrary paths, unrequested URLs, downloads, installs, purchases, or "
@@ -153,6 +171,17 @@ def plan_with_ai(task: str, request_ai: Callable[[str], tuple[str, str]]) -> tup
     # invent a title or guess which window the user meant.
     task_folded = task.casefold()
     for step in plan.steps:
+        if step.action == "type_text":
+            if step.arguments["text"] not in task:
+                raise PlanValidationError(
+                    "To type text, include the exact text in your task."
+                )
+        if step.action == "send_hotkey":
+            compact_task = re.sub(r"\\s+", "", task.casefold())
+            if step.arguments["shortcut"] not in compact_task:
+                raise PlanValidationError(
+                    "To send a shortcut, include its exact key combination in your task."
+                )
         if step.action == "open_website":
             address = step.arguments["address"].casefold()
             if address.removeprefix("https://").removeprefix("http://") not in task_folded:

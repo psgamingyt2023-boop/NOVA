@@ -50,6 +50,7 @@ class MainWindow(QWidget):
         self.agent_planning_worker = None
         self.agent_execution_worker = None
         self.agent_supervisor = None
+        self.agent_paused = False
         try:
             saved_history = json.loads(self.settings.value("chat/history", "[]"))
             self.chat_history = [item for item in saved_history if item.get("role") in ("user", "assistant") and isinstance(item.get("content"), str)][-12:]
@@ -495,12 +496,31 @@ class MainWindow(QWidget):
             self.status.setText("Task plan cancelled; no desktop actions were run.")
             return
         self.agent_supervisor = TaskSupervisor(idle_seconds=2.0)
+        self.agent_paused = False
+        self.agent_pause_button.setText("Pause task")
+        self.agent_pause_button.setEnabled(True)
         self.agent_execution_worker = AgentExecutionWorker(plan, self.agent_supervisor, self)
         self.agent_execution_worker.progress.connect(self.on_agent_step_progress)
         self.agent_execution_worker.completed.connect(self.on_agent_execution_completed)
         self.agent_execution_worker.finished.connect(self.on_agent_execution_finished)
         self.status.setText("Plan approved. NOVA will wait until the PC is idle before each step.")
         self.agent_execution_worker.start()
+
+    def toggle_agent_pause(self):
+        worker = self.agent_execution_worker
+        if not worker or not worker.isRunning():
+            self.agent_pause_button.setEnabled(False)
+            return
+        if self.agent_paused:
+            worker.resume()
+            self.agent_paused = False
+            self.agent_pause_button.setText("Pause task")
+            self.status.setText("Task resumed · NOVA will wait for an idle PC before the next step.")
+        else:
+            worker.pause()
+            self.agent_paused = True
+            self.agent_pause_button.setText("Resume task")
+            self.status.setText("Task paused · no new desktop action will start until resumed.")
 
     def on_agent_plan_failed(self, message):
         self.status.setText("NOVA could not create a valid task plan.")
@@ -535,6 +555,9 @@ class MainWindow(QWidget):
     def on_agent_execution_finished(self):
         self.agent_execution_worker = None
         self.agent_supervisor = None
+        self.agent_paused = False
+        self.agent_pause_button.setText("Pause task")
+        self.agent_pause_button.setEnabled(False)
         if not (self.ai_worker and self.ai_worker.isRunning()):
             self.stop_ai_button.setEnabled(False)
         self.agent_stop_button.setEnabled(False)
@@ -955,8 +978,12 @@ class MainWindow(QWidget):
         self.agent_stop_button = QPushButton("Stop task")
         self.agent_stop_button.setEnabled(False)
         self.agent_stop_button.clicked.connect(self.stop_current_work)
+        self.agent_pause_button = QPushButton("Pause task")
+        self.agent_pause_button.setEnabled(False)
+        self.agent_pause_button.clicked.connect(self.toggle_agent_pause)
         task_row.addWidget(self.task_plan_input, 1)
         task_row.addWidget(self.task_plan_button)
+        task_row.addWidget(self.agent_pause_button)
         task_row.addWidget(self.agent_stop_button)
         layout.addLayout(task_row)
         task_note = QLabel("AI-generated plans are limited to allowlisted app launches and visible-window actions. NOVA shows the complete plan and asks before execution.")

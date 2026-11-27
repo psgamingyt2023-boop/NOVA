@@ -146,3 +146,42 @@ def test_planner_rejects_model_invented_website_domain():
 def test_parser_rejects_non_http_website_schemes():
     with pytest.raises(PlanValidationError):
         parse_plan(_response("open_website", {"address": "javascript:alert(1)"}))
+
+
+
+def test_planner_accepts_exact_user_supplied_text_for_typing():
+    response = _response("type_text", {"text": "hello NOVA"})
+    _, plan = plan_with_ai(
+        "type exactly this text: hello NOVA",
+        lambda prompt: ("local", response),
+    )
+    assert plan.steps[0].arguments == {"text": "hello NOVA"}
+    assert plan.steps[0].requires_approval is True
+
+
+def test_planner_rejects_model_invented_text_for_typing():
+    response = _response("type_text", {"text": "invented text"})
+    with pytest.raises(PlanValidationError, match="exact text"):
+        plan_with_ai("type something into the editor", lambda prompt: ("local", response))
+
+
+def test_planner_accepts_only_user_named_allowlisted_shortcut():
+    response = _response("send_hotkey", {"shortcut": "ctrl+s"})
+    _, plan = plan_with_ai(
+        "send Ctrl+S in the active app",
+        lambda prompt: ("local", response),
+    )
+    assert plan.steps[0].arguments == {"shortcut": "ctrl+s"}
+    assert plan.steps[0].requires_approval is True
+
+
+def test_planner_rejects_model_invented_or_unknown_shortcut():
+    response = _response("send_hotkey", {"shortcut": "ctrl+alt+delete"})
+    with pytest.raises(PlanValidationError):
+        plan_with_ai("do the usual thing", lambda prompt: ("local", response))
+
+
+def test_planner_rejects_non_ascii_or_control_text_for_typing():
+    for value in ("line1\nline2", "hello\tworld", "café"):
+        with pytest.raises(PlanValidationError):
+            parse_plan(_response("type_text", {"text": value}))
