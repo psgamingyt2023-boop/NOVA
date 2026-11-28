@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: nova-windows-build
@@ -53,13 +53,15 @@ jobs:
       - name: Create Windows installer
         shell: pwsh
         run: |
-          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" installer\NOVA.iss
+          & "${env:ProgramFiles(x86)}\\Inno Setup 6\\ISCC.exe" installer\\NOVA.iss
 
-      
-      - name: Upload Windows installer
-        uses: actions/upload-artifact@v4
+      - name: Publish installer to private GitHub release
+        if: github.event_name != 'pull_request'
+        uses: softprops/action-gh-release@v2
         with:
-          name: NOVA-Windows-Installer
-          path: dist-installer/NOVA-Setup-x64.exe
-          if-no-files-found: error
-          retention-days: 7
+          tag_name: nova-installer-latest
+          name: NOVA Windows Installer (latest)
+          prerelease: true
+          make_latest: false
+          files: dist-installer/NOVA-Setup-x64.exe
+          overwrite_files: true
