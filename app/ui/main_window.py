@@ -166,11 +166,6 @@ class MainWindow(QWidget):
         self.chat_view = QTextBrowser()
         self.chat_view.setOpenExternalLinks(False)
         layout.addWidget(self.chat_view, 1)
-        self.ai_opt_in = QCheckBox(
-            "Enable NOVA Cloud for this session (usage may incur charges)"
-        )
-        self.ai_opt_in.setChecked(False)
-        layout.addWidget(self.ai_opt_in)
         provider = provider_status()
         configured = [
             name for name, ok in (
@@ -180,9 +175,8 @@ class MainWindow(QWidget):
         ]
         local_ready = provider["ollama_model_available"]
         self.provider_label = QLabel(
-            "NOVA Cloud connected · development sign-in configured" if provider["cloud_configured"]
-            else ("NOVA Core ready · optional cloud engine configured" if configured
-                  else "NOVA Cloud not connected · hosted service and sign-in are not set up yet")
+            "Cloud AI ready · automatic model routing" if provider["cloud_configured"] or configured
+            else "Cloud AI not connected · provider setup required"
         )
         self.provider_label.setObjectName("muted")
         layout.addWidget(self.provider_label)
@@ -240,6 +234,35 @@ class MainWindow(QWidget):
             f'<p><span style="color:#70BFFF"><b>{safe_speaker}</b></span><br>'
             f'<span style="color:#EAF2FF">{safe_message}</span></p>'
         )
+
+    def _ensure_cloud_consent(self):
+        """Ask once before chat context is sent to a configured external AI provider."""
+        status = provider_status()
+        if not (status["cloud_configured"] or status["claude_configured"] or status["gemini_configured"]):
+            self._append_chat(
+                "NOVA",
+                "Sir, cloud AI is not connected yet. The desktop no longer needs a separate "
+                "NOVA login, but it still needs a configured cloud gateway or provider credential. "
+                "No message was sent."
+            )
+            self.status.setText("Cloud AI setup required")
+            return False
+        if self.settings.value("privacy/cloud_ai_consent", False, bool):
+            return True
+        answer = QMessageBox.question(
+            self, "Enable automatic cloud AI",
+            "Sir, allow NOVA to automatically choose a configured cloud AI model when a request "
+            "needs advanced reasoning? Your message and recent chat context may be sent to that "
+            "provider. Local PC files and microphone audio are not sent automatically. Provider "
+            "free-tier limits and charges depend on the service. You can revoke this permission "
+            "in NOVA settings.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return False
+        self.settings.setValue("privacy/cloud_ai_consent", True)
+        return True
 
     def send_chat(self):
         prompt = self.chat_input.text().strip()
@@ -357,34 +380,8 @@ class MainWindow(QWidget):
             except Exception as error:
                 QMessageBox.warning(self, "Desktop action failed", str(error))
             return
-        status = provider_status()
-        local_ready = status["ollama_model_available"]
-        if not local_ready:
-            cloud_configured = status["cloud_configured"] or status["claude_configured"] or status["gemini_configured"]
-            if not cloud_configured:
-                QMessageBox.information(
-                    self, "NOVA Cloud not connected",
-                    "Sir, NOVA's hosted service and sign-in are not configured yet. "
-                    "No local AI model is required, and no request has been sent."
-                )
-                return
-            if not self.ai_opt_in.isChecked():
-                QMessageBox.information(
-                    self, "Enable NOVA Cloud",
-                    "Sir, enable NOVA Cloud for this session before sending a request. "
-                    "No request has been sent."
-                )
-                return
-            answer = QMessageBox.question(
-                self, "Confirm optional cloud request",
-                "Use a configured cloud reasoning service for this request? Its free-tier "
-                "limits or charges depend on the provider. Recent chat context and relevant "
-                "saved memories may be sent; local files and microphone audio are not attached.",
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
-                QMessageBox.StandardButton.Cancel,
-            )
-            if answer != QMessageBox.StandardButton.Yes:
-                return
+        if not self._ensure_cloud_consent():
+            return
         self.chat_input.clear()
         self._append_chat("Sir", prompt)
         self.chat_history.append({"role": "user", "content": prompt})
@@ -449,18 +446,7 @@ class MainWindow(QWidget):
         task = self.task_plan_input.text().strip()
         if not task:
             return
-        if not self.ai_opt_in.isChecked():
-            QMessageBox.information(
-                self, "AI requests are off",
-                "Sir, enable AI requests for this session before asking NOVA to plan a PC task."
-            )
-            return
-        status = provider_status()
-        if not status["cloud_configured"] and not status["claude_configured"] and not status["gemini_configured"]:
-            QMessageBox.warning(
-                self, "NOVA Cloud not connected",
-                "Sir, NOVA's hosted service and sign-in are not configured yet. No request was sent."
-            )
+        if not self._ensure_cloud_consent():
             return
         if QMessageBox.question(
             self, "Send task to AI planner",
