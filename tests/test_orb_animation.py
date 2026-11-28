@@ -19,3 +19,15 @@ def test_orb_animation_targets_120hz_with_precise_timer():
     assert not canvas.timer.isActive()
     canvas.close()
     app.processEvents()
+
+
+
+def test_floating_orb_is_taskbar_sized():
+    app = QApplication.instance() or QApplication([])
+    from app.ui.orb_window import OrbWindow
+
+    orb = OrbWindow()
+    assert orb.size().width() == 52
+    assert orb.size().height() == 52
+    orb.close()
+    app.processEvents()
