@@ -180,6 +180,12 @@ class MainWindow(QWidget):
         )
         self.provider_label.setObjectName("muted")
         layout.addWidget(self.provider_label)
+        self.cloud_permission_button = QPushButton("Disable cloud AI permission")
+        self.cloud_permission_button.clicked.connect(self.revoke_cloud_consent)
+        self.cloud_permission_button.setVisible(
+            self.settings.value("privacy/cloud_ai_consent", False, bool)
+        )
+        layout.addWidget(self.cloud_permission_button)
         setup_row = QHBoxLayout()
         self.ollama_install_button = QPushButton("Install Ollama (free)")
         self.ollama_install_button.clicked.connect(
@@ -235,6 +241,11 @@ class MainWindow(QWidget):
             f'<span style="color:#EAF2FF">{safe_message}</span></p>'
         )
 
+    def revoke_cloud_consent(self):
+        self.settings.setValue("privacy/cloud_ai_consent", False)
+        self.cloud_permission_button.setVisible(False)
+        self.status.setText("Automatic cloud AI permission disabled.")
+
     def _ensure_cloud_consent(self):
         """Ask once before chat context is sent to a configured external AI provider."""
         status = provider_status()
@@ -255,13 +266,14 @@ class MainWindow(QWidget):
             "needs advanced reasoning? Your message and recent chat context may be sent to that "
             "provider. Local PC files and microphone audio are not sent automatically. Provider "
             "free-tier limits and charges depend on the service. You can revoke this permission "
-            "in NOVA settings.",
+            "using the Disable cloud AI permission control.",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
             QMessageBox.StandardButton.Cancel,
         )
         if answer != QMessageBox.StandardButton.Yes:
             return False
         self.settings.setValue("privacy/cloud_ai_consent", True)
+        self.cloud_permission_button.setVisible(True)
         return True
 
     def send_chat(self):
