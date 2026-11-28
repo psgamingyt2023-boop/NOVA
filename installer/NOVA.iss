@@ -22,8 +22,7 @@ RestartApplications=no
 
 [Tasks]
 Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Additional shortcuts:"
-Name: "startup"; Description: "Start NOVA automatically when I sign in"; GroupDescription: "Startup:"; Flags: unchecked
-
+Name: "startup"; Description: "Start NOVA automatically when I sign in"; GroupDescription: "Startup:"; 
 [Files]
 Source: "..\dist\NOVA\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
