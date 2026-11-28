@@ -255,22 +255,35 @@ def ask_cloud(prompt, history=None):
 
 
 def ask_ai(prompt, history=None):
-    """Prefer the central NOVA Cloud orchestrator when configured."""
+    """Route automatically to the best configured cloud engine with safe fallback."""
+    status = provider_status()
+    failures = []
+
     cloud_url = os.getenv("NOVA_CLOUD_URL", "").strip()
     cloud_token = os.getenv("NOVA_CLOUD_ACCESS_TOKEN", "").strip()
     if cloud_url and len(cloud_token) >= 32:
-        return "nova-cloud", ask_cloud(prompt, history)
+        try:
+            return "nova-cloud", ask_cloud(prompt, history)
+        except ProviderRequestError as error:
+            failures.append("NOVA Cloud: " + str(error))
 
-    status = provider_status()
     preferred = choose_provider(prompt)
     ordered = [preferred, "gemini" if preferred == "claude" else "claude"]
     for provider in ordered:
         if not status[f"{provider}_configured"]:
             continue
-        if provider == "claude":
-            return provider, ask_claude(prompt, history)
-        return provider, ask_gemini(prompt, history)
+        try:
+            if provider == "claude":
+                return provider, ask_claude(prompt, history)
+            return provider, ask_gemini(prompt, history)
+        except ProviderRequestError as error:
+            failures.append(provider + ": " + str(error))
+
+    if failures:
+        raise ProviderRequestError(
+            "All configured AI services were unavailable. " + " | ".join(failures)
+        )
     raise ProviderNotConfigured(
-        "NOVA Cloud is not connected yet. Complete cloud sign-in and service setup "
-        "before using AI chat. NOVA does not require a local AI model."
+        "No cloud AI provider is connected. NOVA needs a configured cloud gateway "
+        "or an API key for a supported provider. No login to a separate NOVA account is required."
     )
