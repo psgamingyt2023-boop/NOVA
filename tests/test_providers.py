@@ -59,7 +59,7 @@ def test_local_llm_is_not_required_or_probed(monkeypatch):
         providers, "ollama_status",
         lambda: pytest.fail("NOVA must not probe or require a local model"),
     )
-    with pytest.raises(providers.ProviderNotConfigured, match="does not require a local AI model"):
+    with pytest.raises(providers.ProviderNotConfigured, match="No cloud AI provider is connected"):
         providers.ask_ai("Explain this")
     status = providers.provider_status()
     assert status["ollama_available"] is False
@@ -137,3 +137,32 @@ def test_provider_status_does_not_probe_local_model_when_cloud_is_configured(mon
     assert status["cloud_configured"] is True
     assert status["ollama_available"] is False
     assert status["ollama_model_available"] is False
+
+
+
+def test_provider_router_falls_back_when_preferred_model_fails(monkeypatch):
+    monkeypatch.delenv("NOVA_CLOUD_URL", raising=False)
+    monkeypatch.delenv("NOVA_CLOUD_ACCESS_TOKEN", raising=False)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-claude")
+    monkeypatch.setenv("GEMINI_API_KEY", "test-gemini")
+
+    def fail_claude(prompt, history=None):
+        raise providers.ProviderRequestError("Claude is temporarily unavailable")
+
+    monkeypatch.setattr(providers, "ask_claude", fail_claude)
+    monkeypatch.setattr(providers, "ask_gemini", lambda prompt, history=None: "Fallback answer")
+    assert providers.ask_ai("Please debug this Python code") == ("gemini", "Fallback answer")
+
+
+def test_provider_router_falls_back_from_cloud_gateway(monkeypatch):
+    monkeypatch.setenv("NOVA_CLOUD_URL", "https://nova.example.test")
+    monkeypatch.setenv("NOVA_CLOUD_ACCESS_TOKEN", "x" * 48)
+    monkeypatch.setenv("GEMINI_API_KEY", "test-gemini")
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+
+    def fail_cloud(prompt, history=None):
+        raise providers.ProviderRequestError("Gateway unavailable")
+
+    monkeypatch.setattr(providers, "ask_cloud", fail_cloud)
+    monkeypatch.setattr(providers, "ask_gemini", lambda prompt, history=None: "Gemini fallback")
+    assert providers.ask_ai("What is the capital of India?") == ("gemini", "Gemini fallback")

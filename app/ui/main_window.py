@@ -72,6 +72,7 @@ class MainWindow(QWidget):
         self.cloud_projects_dir = Path(app_data) / "Projects"
         self._build_ui()
         self._restore_chat()
+        QTimer.singleShot(900, self.initialize_voice_setup)
         self.cloud_delivery_timer = QTimer(self)
         self.cloud_delivery_timer.setInterval(60_000)
         self.cloud_delivery_timer.timeout.connect(self.check_cloud_deliveries)
@@ -165,11 +166,6 @@ class MainWindow(QWidget):
         self.chat_view = QTextBrowser()
         self.chat_view.setOpenExternalLinks(False)
         layout.addWidget(self.chat_view, 1)
-        self.ai_opt_in = QCheckBox(
-            "Enable NOVA Cloud for this session (usage may incur charges)"
-        )
-        self.ai_opt_in.setChecked(False)
-        layout.addWidget(self.ai_opt_in)
         provider = provider_status()
         configured = [
             name for name, ok in (
@@ -179,12 +175,17 @@ class MainWindow(QWidget):
         ]
         local_ready = provider["ollama_model_available"]
         self.provider_label = QLabel(
-            "NOVA Cloud connected · development sign-in configured" if provider["cloud_configured"]
-            else ("NOVA Core ready · optional cloud engine configured" if configured
-                  else "NOVA Cloud not connected · hosted service and sign-in are not set up yet")
+            "Cloud AI ready · automatic model routing" if provider["cloud_configured"] or configured
+            else "Cloud AI not connected · provider setup required"
         )
         self.provider_label.setObjectName("muted")
         layout.addWidget(self.provider_label)
+        self.cloud_permission_button = QPushButton("Disable cloud AI permission")
+        self.cloud_permission_button.clicked.connect(self.revoke_cloud_consent)
+        self.cloud_permission_button.setVisible(
+            self.settings.value("privacy/cloud_ai_consent", False, bool)
+        )
+        layout.addWidget(self.cloud_permission_button)
         setup_row = QHBoxLayout()
         self.ollama_install_button = QPushButton("Install Ollama (free)")
         self.ollama_install_button.clicked.connect(
@@ -239,6 +240,41 @@ class MainWindow(QWidget):
             f'<p><span style="color:#70BFFF"><b>{safe_speaker}</b></span><br>'
             f'<span style="color:#EAF2FF">{safe_message}</span></p>'
         )
+
+    def revoke_cloud_consent(self):
+        self.settings.setValue("privacy/cloud_ai_consent", False)
+        self.cloud_permission_button.setVisible(False)
+        self.status.setText("Automatic cloud AI permission disabled.")
+
+    def _ensure_cloud_consent(self):
+        """Ask once before chat context is sent to a configured external AI provider."""
+        status = provider_status()
+        if not (status["cloud_configured"] or status["claude_configured"] or status["gemini_configured"]):
+            self._append_chat(
+                "NOVA",
+                "Sir, cloud AI is not connected yet. The desktop no longer needs a separate "
+                "NOVA login, but it still needs a configured cloud gateway or provider credential. "
+                "No message was sent."
+            )
+            self.status.setText("Cloud AI setup required")
+            return False
+        if self.settings.value("privacy/cloud_ai_consent", False, bool):
+            return True
+        answer = QMessageBox.question(
+            self, "Enable automatic cloud AI",
+            "Sir, allow NOVA to automatically choose a configured cloud AI model when a request "
+            "needs advanced reasoning? Your message and recent chat context may be sent to that "
+            "provider. Local PC files and microphone audio are not sent automatically. Provider "
+            "free-tier limits and charges depend on the service. You can revoke this permission "
+            "using the Disable cloud AI permission control.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return False
+        self.settings.setValue("privacy/cloud_ai_consent", True)
+        self.cloud_permission_button.setVisible(True)
+        return True
 
     def send_chat(self):
         prompt = self.chat_input.text().strip()
@@ -356,34 +392,8 @@ class MainWindow(QWidget):
             except Exception as error:
                 QMessageBox.warning(self, "Desktop action failed", str(error))
             return
-        status = provider_status()
-        local_ready = status["ollama_model_available"]
-        if not local_ready:
-            cloud_configured = status["cloud_configured"] or status["claude_configured"] or status["gemini_configured"]
-            if not cloud_configured:
-                QMessageBox.information(
-                    self, "NOVA Cloud not connected",
-                    "Sir, NOVA's hosted service and sign-in are not configured yet. "
-                    "No local AI model is required, and no request has been sent."
-                )
-                return
-            if not self.ai_opt_in.isChecked():
-                QMessageBox.information(
-                    self, "Enable NOVA Cloud",
-                    "Sir, enable NOVA Cloud for this session before sending a request. "
-                    "No request has been sent."
-                )
-                return
-            answer = QMessageBox.question(
-                self, "Confirm optional cloud request",
-                "Use a configured cloud reasoning service for this request? Its free-tier "
-                "limits or charges depend on the provider. Recent chat context and relevant "
-                "saved memories may be sent; local files and microphone audio are not attached.",
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
-                QMessageBox.StandardButton.Cancel,
-            )
-            if answer != QMessageBox.StandardButton.Yes:
-                return
+        if not self._ensure_cloud_consent():
+            return
         self.chat_input.clear()
         self._append_chat("Sir", prompt)
         self.chat_history.append({"role": "user", "content": prompt})
@@ -448,18 +458,7 @@ class MainWindow(QWidget):
         task = self.task_plan_input.text().strip()
         if not task:
             return
-        if not self.ai_opt_in.isChecked():
-            QMessageBox.information(
-                self, "AI requests are off",
-                "Sir, enable AI requests for this session before asking NOVA to plan a PC task."
-            )
-            return
-        status = provider_status()
-        if not status["cloud_configured"] and not status["claude_configured"] and not status["gemini_configured"]:
-            QMessageBox.warning(
-                self, "NOVA Cloud not connected",
-                "Sir, NOVA's hosted service and sign-in are not configured yet. No request was sent."
-            )
+        if not self._ensure_cloud_consent():
             return
         if QMessageBox.question(
             self, "Send task to AI planner",
@@ -1417,22 +1416,44 @@ class MainWindow(QWidget):
     def on_microphone_test_failed(self, message):
         self.mic_status.setText(message)
 
-    def download_voice_model(self):
+    def initialize_voice_setup(self):
+        """Offer hands-free setup once; resume only after explicit microphone opt-in."""
+        if self.settings.value("voice/setup_prompted", False, bool):
+            if self.settings.value("voice/auto_listen", False, bool):
+                self.voice_enabled.setChecked(True)
+            return
+        self.settings.setValue("voice/setup_prompted", True)
+        answer = QMessageBox.question(
+            self, "Set up Hey NOVA",
+            "Sir, set up hands-free activation? NOVA will download its small offline "
+            "wake-word model (about 40 MB) and listen locally for 'Hey NOVA' after "
+            "you enable microphone access. No microphone audio is uploaded.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.Yes,
+        )
+        if answer == QMessageBox.StandardButton.Yes:
+            self.voice_enabled.setChecked(True)
+
+    def download_voice_model(self, auto_setup=False):
         if self.voice_model_download_worker and self.voice_model_download_worker.isRunning():
             return
         if self.voice_model_path and (Path(self.voice_model_path) / "am").is_dir():
-            QMessageBox.information(self, "Offline speech is ready", "Sir, a Vosk model is already selected.")
+            if auto_setup:
+                self.toggle_voice(True)
+            else:
+                QMessageBox.information(self, "Offline speech is ready", "Sir, a Vosk model is already selected.")
             return
-        answer = QMessageBox.question(
-            self, "Install offline speech model",
-            "Sir, NOVA will download the small English offline speech model (approximately 40 MB) "
-            "from the official Vosk model host and store it locally. Microphone listening will "
-            "remain off until you enable it. Continue?",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
-            QMessageBox.StandardButton.Cancel,
-        )
-        if answer != QMessageBox.StandardButton.Yes:
-            return
+        if not auto_setup:
+            answer = QMessageBox.question(
+                self, "Install offline speech model",
+                "Sir, NOVA will download the small English offline speech model (approximately 40 MB) "
+                "from the official Vosk model host and store it locally. Microphone listening will "
+                "remain off until you enable it. Continue?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+                QMessageBox.StandardButton.Cancel,
+            )
+            if answer != QMessageBox.StandardButton.Yes:
+                return
         from app.voice.model_download import VoiceModelDownloadWorker, MODEL_NAME
         destination = Path(QStandardPaths.writableLocation(
             QStandardPaths.StandardLocation.AppLocalDataLocation
@@ -1468,8 +1489,10 @@ class MainWindow(QWidget):
         self.voice_model_download_button.setText("Offline speech model installed")
         self.voice_model_download_button.setEnabled(False)
         self.voice_model_progress.setValue(100)
-        self.voice_status.setText("Offline speech model ready. Enable 'Hey NOVA' listening when you're ready.")
+        self.voice_status.setText("Offline speech model ready.")
         self.status.setText("Offline voice model installed locally.")
+        if self.voice_enabled.isChecked():
+            QTimer.singleShot(0, lambda: self.toggle_voice(True))
 
     def on_voice_model_download_failed(self, message):
         self.voice_status.setText("Voice model download failed: " + message)
@@ -1486,6 +1509,7 @@ class MainWindow(QWidget):
         self.voice_model_download_button.setEnabled(True)
 
     def toggle_voice(self, enabled):
+        self.settings.setValue("voice/auto_listen", bool(enabled))
         if not enabled:
             if self.voice_worker and self.voice_worker.isRunning():
                 self.voice_worker.stop()
@@ -1494,13 +1518,9 @@ class MainWindow(QWidget):
                 self.voice_worker = None
                 self.voice_status.setText("Voice is off. Microphone is not in use.")
             return
-        if not self.voice_model_path or not Path(self.voice_model_path).is_dir():
-            QMessageBox.information(
-                self, "Vosk model required",
-                "Sir, install the offline speech model using the button above, or choose an existing extracted Vosk model folder. "
-                "Microphone listening will remain off until you enable it."
-            )
-            self.voice_enabled.setChecked(False)
+        if not self.voice_model_path or not (Path(self.voice_model_path) / "am").is_dir():
+            self.voice_status.setText("Preparing Hey NOVA voice model...")
+            self.download_voice_model(auto_setup=True)
             return
         if self.voice_worker and self.voice_worker.isRunning():
             return

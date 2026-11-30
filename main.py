@@ -35,9 +35,6 @@ def make_tray_icon() -> QIcon:
 
 def main() -> int:
     configure_logging()
-    # Use a stable per-user config path so tray/startup launches find credentials
-    # regardless of the working directory. A project-local .env remains useful
-    # for source development.
     if sys.platform == "win32":
         roaming = Path(os.getenv("APPDATA", Path.home() / "AppData" / "Roaming"))
         load_dotenv(roaming / "NOVA" / ".env")
@@ -46,7 +43,7 @@ def main() -> int:
     parser.add_argument("--show", action="store_true",
                         help="Open the main window immediately")
     parser.add_argument("--orb", action="store_true",
-                        help="Show the floating orb immediately")
+                        help=argparse.SUPPRESS)
     args = parser.parse_args()
 
     app = QApplication(sys.argv[:1])
@@ -55,7 +52,6 @@ def main() -> int:
     app.setQuitOnLastWindowClosed(False)
 
     if not QSystemTrayIcon.isSystemTrayAvailable():
-        # A hidden app with no tray would be impossible to reach.
         args.show = True
 
     window = MainWindow()
@@ -75,7 +71,6 @@ def main() -> int:
 
     menu = QMenu()
     open_action = QAction("Open NOVA", menu)
-    orb_action = QAction("Show floating orb", menu)
     hide_action = QAction("Hide NOVA", menu)
     startup_action = QAction("Start NOVA with Windows", menu)
     startup_action.setCheckable(True)
@@ -84,7 +79,6 @@ def main() -> int:
     quit_action = QAction("Exit NOVA", menu)
 
     open_action.triggered.connect(window.show_and_raise)
-    orb_action.triggered.connect(orb.show_animated)
     orb.activated.connect(window.show_and_raise)
     window.voice_wake.connect(orb.show_animated)
 
@@ -110,7 +104,6 @@ def main() -> int:
     quit_action.triggered.connect(app.quit)
 
     menu.addAction(open_action)
-    menu.addAction(orb_action)
     shortcut_action = QAction("Shortcut: Ctrl+Alt+Space", menu)
     shortcut_action.setEnabled(False)
     menu.addAction(shortcut_action)
