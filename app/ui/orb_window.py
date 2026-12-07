@@ -10,7 +10,7 @@ from PySide6.QtWidgets import QWidget
 class OrbCanvas(QWidget):
     """Compact, time-based NOVA status orb."""
 
-    TARGET_FRAME_INTERVAL_MS = 8
+    TARGET_FRAME_INTERVAL_MS = 33
 
     clicked = Signal()
 
