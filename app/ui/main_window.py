@@ -20,7 +20,7 @@ from app.intelligence.cloud_tasks import CloudTaskWorker
 from app.intelligence.core import NOVAEngine
 from app.intelligence.ollama_setup import OllamaModelWorker
 from app.core.memory_store import MemoryStore, suggest_memory, infer_category
-from app.core.language import detect_language_command, language_instruction
+from app.core.language import detect_language_command, language_instruction, localize_local_reply
 from app.intelligence.worker import AIRequestWorker
 from app.platform.windows_actions import open_allowed_target, parse_local_command
 from app.platform.diagnostics import get_system_report
@@ -351,11 +351,12 @@ class MainWindow(QWidget):
         local_reply = NOVAEngine().handle_local(prompt)
         if local_reply:
             self._append_chat("Sir", prompt)
-            self._append_chat("NOVA", local_reply.answer)
+            local_answer = localize_local_reply(local_reply.intent, self.language_mode, local_reply.answer)
+            self._append_chat("NOVA", local_answer)
             self.chat_input.clear()
             self.status.setText("Ready · handled locally by NOVA Core")
             if self.speak_replies.isChecked():
-                self.speak(local_reply.answer)
+                self.speak(local_answer)
             return
         local_target = parse_local_command(prompt)
         if local_target:
