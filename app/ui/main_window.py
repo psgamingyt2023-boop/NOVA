@@ -21,7 +21,7 @@ from app.intelligence.core import NOVAEngine
 from app.intelligence.ollama_setup import OllamaModelWorker
 from app.core.memory_store import MemoryStore, suggest_memory, infer_category
 from app.core.language import detect_language_command, language_instruction, localize_local_reply
-from app.core.credentials import set_secret
+from app.core.credentials import get_secret, set_secret
 from app.core.firebase_auth_worker import FirebaseAuthWorker
 from app.intelligence.worker import AIRequestWorker
 from app.platform.windows_actions import open_allowed_target, parse_local_command
@@ -50,6 +50,7 @@ class MainWindow(QWidget):
         self.selected_folder = self.settings.value("files/folder", "", str) or None
         self.worker = None
         self.firebase_auth_worker = None
+        self._firebase_restoring = False
         self.ai_worker = None
         self.voice_worker = None
         self.speech_worker = None
@@ -78,6 +79,7 @@ class MainWindow(QWidget):
         self.cloud_projects_dir = Path(app_data) / "Projects"
         self._build_ui()
         self._restore_chat()
+        QTimer.singleShot(300, self.restore_firebase_session)
         QTimer.singleShot(500, self.show_first_run_onboarding)
         QTimer.singleShot(900, self.initialize_voice_setup)
         self.cloud_delivery_timer = QTimer(self)
@@ -285,7 +287,22 @@ class MainWindow(QWidget):
             f'<span style="color:#EAF2FF">{safe_message}</span></p>'
         )
 
+    def restore_firebase_session(self):
+        api_key = self.settings.value("firebase/api_key", "", str) or os.getenv("NOVA_FIREBASE_API_KEY", "")
+        if not api_key or not get_secret("FIREBASE_REFRESH_TOKEN"):
+            return
+        self._firebase_restoring = True
+        self.firebase_status_label.setText("Restoring your secure Google session…")
+        worker = FirebaseAuthWorker(api_key, refresh_only=True, parent=self)
+        self.firebase_auth_worker = worker
+        worker.completed.connect(self.on_firebase_sign_in_completed)
+        worker.failed.connect(self.on_firebase_sign_in_failed)
+        worker.finished.connect(lambda worker=worker: self._clear_firebase_auth_worker(worker))
+        worker.start()
+
     def show_first_run_onboarding(self):
+        if get_secret("FIREBASE_REFRESH_TOKEN"):
+            return
         if self.settings.value("onboarding/completed", False, bool):
             return
         dialog = QMessageBox(self)
@@ -367,7 +384,7 @@ class MainWindow(QWidget):
         self.google_signin_button.setEnabled(False)
         self.firebase_status_label.setText("Opening Google sign-in in your browser…")
         self.status.setText("Waiting for Google sign-in")
-        worker = FirebaseAuthWorker(api_key.strip(), client_id.strip(), self)
+        worker = FirebaseAuthWorker(api_key.strip(), client_id.strip(), parent=self)
         self.firebase_auth_worker = worker
         worker.completed.connect(self.on_firebase_sign_in_completed)
         worker.failed.connect(self.on_firebase_sign_in_failed)
@@ -380,20 +397,26 @@ class MainWindow(QWidget):
         self.google_signin_button.setEnabled(True)
 
     def on_firebase_sign_in_completed(self, user):
+        was_restoring = self._firebase_restoring
+        self._firebase_restoring = False
         self.settings.setValue("onboarding/completed", True)
         label = user.display_name or user.email or "Google account"
         self.firebase_status_label.setText("Signed in · " + label)
         self.status.setText("Firebase Authentication connected.")
-        QMessageBox.information(
-            self, "NOVA sign-in complete",
-            "Google sign-in succeeded through Firebase Authentication. "
-            "AI inference is a separate connection and must be configured independently.",
-        )
+        if not was_restoring:
+            QMessageBox.information(
+                self, "NOVA sign-in complete",
+                "Google sign-in succeeded through Firebase Authentication. "
+                "AI inference is a separate connection and must be configured independently.",
+            )
 
     def on_firebase_sign_in_failed(self, message):
+        was_restoring = self._firebase_restoring
+        self._firebase_restoring = False
         self.firebase_status_label.setText("Google sign-in not connected.")
-        self.status.setText("Firebase sign-in failed.")
-        QMessageBox.warning(self, "NOVA Google sign-in", message)
+        self.status.setText("Firebase session could not be restored." if was_restoring else "Firebase sign-in failed.")
+        if not was_restoring:
+            QMessageBox.warning(self, "NOVA Google sign-in", message)
 
     def configure_gemini_key(self):
         """Store a user-supplied Gemini key in the OS credential vault."""
