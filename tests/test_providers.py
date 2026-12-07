@@ -5,9 +5,27 @@ import pytest
 from app.intelligence import providers
 
 
-def test_provider_routing():
+def test_provider_routing_is_free_first_by_default(monkeypatch):
+    monkeypatch.delenv("NOVA_ALLOW_PAID_PROVIDERS", raising=False)
+    assert providers.choose_provider("Please debug this Python code") == "gemini"
+    assert providers.choose_provider("What is the capital of India?") == "gemini"
+
+
+def test_provider_routing_can_use_paid_specialist_only_when_explicitly_enabled(monkeypatch):
+    monkeypatch.setenv("NOVA_ALLOW_PAID_PROVIDERS", "true")
     assert providers.choose_provider("Please debug this Python code") == "claude"
     assert providers.choose_provider("What is the capital of India?") == "gemini"
+
+
+def test_gemini_model_fallback_chain_is_configurable(monkeypatch):
+    monkeypatch.delenv("NOVA_GEMINI_MODEL", raising=False)
+    monkeypatch.delenv("NOVA_GEMINI_FALLBACK_MODELS", raising=False)
+    assert providers.gemini_model_candidates("build an app")[0] == "gemini-3.8-flash"
+    monkeypatch.setenv("NOVA_GEMINI_MODEL", "my-primary-model")
+    monkeypatch.setenv("NOVA_GEMINI_FALLBACK_MODELS", "backup-a,backup-b")
+    assert providers.gemini_model_candidates() == [
+        "my-primary-model", "backup-a", "backup-b"
+    ]
 
 
 def test_no_keys_means_no_network(monkeypatch):
@@ -145,6 +163,7 @@ def test_provider_router_falls_back_when_preferred_model_fails(monkeypatch):
     monkeypatch.delenv("NOVA_CLOUD_ACCESS_TOKEN", raising=False)
     monkeypatch.setenv("ANTHROPIC_API_KEY", "test-claude")
     monkeypatch.setenv("GEMINI_API_KEY", "test-gemini")
+    monkeypatch.setenv("NOVA_ALLOW_PAID_PROVIDERS", "true")
 
     def fail_claude(prompt, history=None):
         raise providers.ProviderRequestError("Claude is temporarily unavailable")
