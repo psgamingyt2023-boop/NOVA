@@ -13,6 +13,7 @@ def test_provider_routing_is_free_first_by_default(monkeypatch):
 
 def test_provider_routing_can_use_paid_specialist_only_when_explicitly_enabled(monkeypatch):
     monkeypatch.setenv("NOVA_ALLOW_PAID_PROVIDERS", "true")
+    monkeypatch.setattr(providers, "get_secret", lambda name: "configured" if name == "ANTHROPIC_API_KEY" else None)
     assert providers.choose_provider("Please debug this Python code") == "claude"
     assert providers.choose_provider("What is the capital of India?") == "gemini"
 
