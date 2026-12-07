@@ -36,3 +36,21 @@ def language_instruction(mode):
         "Hinglish in Roman script, mixing Hindi and English naturally. Keep technical "
         "terms in English. Switch to English only when the user explicitly requests it."
     )
+
+
+
+def localize_local_reply(intent, mode, fallback):
+    """Return a concise deterministic reply in the selected language."""
+    if mode == "english":
+        return fallback
+    replies = {
+        "greeting": "Haan Sir, boliye. Main sun raha hoon — kya karna hai?",
+        "thanks": "Koi baat nahi, Sir.",
+        "help": (
+            "Sir, main aapke questions answer kar sakta hoon, local files search kar sakta hoon, "
+            "approved Windows apps open kar sakta hoon, basic system info check kar sakta hoon, "
+            "aur safe desktop tasks plan kar sakta hoon. Sensitive actions se pehle aapki approval "
+            "loonga."
+        ),
+    }
+    return replies.get(intent, fallback)
