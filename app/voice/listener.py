@@ -104,7 +104,9 @@ class VoiceListener(QThread):
             )
 
             awake_until = 0.0
-            blocksize = max(1024, int(sample_rate * 0.25))
+            # Smaller audio blocks reduce wake-word detection latency without
+            # changing the offline recognition model or uploading microphone data.
+            blocksize = max(512, int(sample_rate * 0.08))
             with sd.RawInputStream(
                 device=device_index,
                 samplerate=sample_rate,
