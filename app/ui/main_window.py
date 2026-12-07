@@ -1975,6 +1975,9 @@ class MainWindow(QWidget):
         if self.agent_planning_worker and self.agent_planning_worker.isRunning():
             self.agent_planning_worker.cancel()
             self.agent_planning_worker.wait()
+        if self.code_project_worker and self.code_project_worker.isRunning():
+            self.code_project_worker.cancel()
+            self.code_project_worker.wait(40_000)
         if self.worker and self.worker.isRunning():
             self.worker.cancel()
             self.worker.wait()
