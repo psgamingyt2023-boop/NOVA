@@ -213,6 +213,7 @@ class MainWindow(QWidget):
         provider = provider_status()
         configured = [
             name for name, ok in (
+                ("OpenAI", provider["openai_configured"]),
                 ("Claude", provider["claude_configured"]),
                 ("Gemini", provider["gemini_configured"]),
             ) if ok
