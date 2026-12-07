@@ -100,8 +100,8 @@ class NOVAEngine:
         """NOVA owns planning and validates specialist-proposed structured steps."""
         self.last_intent = "desktop_task"
         def request_specialist(prompt):
+            # Desktop action plans are strict JSON validated locally. Keep this
+            # single-pass so a prose review cannot corrupt the machine schema.
             request = CORE_DIRECTIVE + "\n\n" + specialist_prompt(prompt)
-            if select_specialist(task).name == "coding" and self._inference is ask_ai:
-                return ask_coding_ensemble(request, history=[], inference=self._inference)
             return self._inference(request, history=[])
         return plan_with_ai(task, request_specialist)
