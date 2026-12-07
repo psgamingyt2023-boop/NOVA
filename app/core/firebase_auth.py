@@ -30,7 +30,7 @@ def create_pkce_pair():
     return verifier, challenge
 
 
-def _post_form(url, values, timeout=20):
+def _post_form(url, values, timeout=8):
     body = urllib.parse.urlencode(values).encode("utf-8")
     request = urllib.request.Request(url, data=body, headers={
         "Content-Type": "application/x-www-form-urlencoded",
@@ -40,7 +40,7 @@ def _post_form(url, values, timeout=20):
         return json.loads(response.read(1_000_000).decode("utf-8"))
 
 
-def _post_json(url, payload, timeout=20):
+def _post_json(url, payload, timeout=8):
     body = json.dumps(payload).encode("utf-8")
     request = urllib.request.Request(url, data=body, headers={
         "Content-Type": "application/json",
