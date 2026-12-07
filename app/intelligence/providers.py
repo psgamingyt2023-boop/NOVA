@@ -100,6 +100,7 @@ def provider_status():
         "ollama_model_available": local["model_available"],
         "ollama_model": local["model"],
         "claude_configured": bool(get_secret("ANTHROPIC_API_KEY")),
+        "openai_configured": bool(get_secret("OPENAI_API_KEY")),
         "gemini_configured": bool(get_secret("GEMINI_API_KEY")),
     }
 
@@ -113,7 +114,12 @@ def choose_provider(prompt):
         flags=re.IGNORECASE,
     )
     paid_allowed = os.getenv("NOVA_ALLOW_PAID_PROVIDERS", "").casefold() in {"1", "true", "yes", "on"}
-    return "claude" if deep and paid_allowed else "gemini"
+    if deep and paid_allowed:
+        if get_secret("OPENAI_API_KEY"):
+            return "openai"
+        if get_secret("ANTHROPIC_API_KEY"):
+            return "claude"
+    return "gemini"
 
 
 def _post_json(url, headers, payload, timeout=35):
