@@ -20,6 +20,7 @@ from app.intelligence.cloud_tasks import CloudTaskWorker
 from app.intelligence.core import NOVAEngine
 from app.intelligence.ollama_setup import OllamaModelWorker
 from app.core.memory_store import MemoryStore, suggest_memory, infer_category
+from app.core.language import detect_language_command, language_instruction
 from app.intelligence.worker import AIRequestWorker
 from app.platform.windows_actions import open_allowed_target, parse_local_command
 from app.platform.diagnostics import get_system_report
@@ -40,6 +41,7 @@ class MainWindow(QWidget):
         self.resize(1040, 740)
         self.setMinimumSize(800, 600)
         self.settings = QSettings("NOVA", "NOVA")
+        self.language_mode = self.settings.value("conversation/language", "hinglish", str) or "hinglish"
         app_data = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppLocalDataLocation)
         self.memory_store = MemoryStore(Path(app_data) / "memory.sqlite3")
         self.selected_folder = self.settings.value("files/folder", "", str) or None
@@ -281,6 +283,22 @@ class MainWindow(QWidget):
         if not prompt or (self.ai_worker and self.ai_worker.isRunning()) or (self.agent_planning_worker and self.agent_planning_worker.isRunning()) or (self.agent_execution_worker and self.agent_execution_worker.isRunning()):
             return
         normalized_prompt = " ".join(prompt.lower().split())
+        language_command = detect_language_command(normalized_prompt)
+        if language_command:
+            self.language_mode = language_command
+            self.settings.setValue("conversation/language", language_command)
+            message = (
+                "Theek hai Sir, ab se English mein baat karunga."
+                if language_command == "english"
+                else "Bilkul Sir, Hinglish default language wapas set kar di."
+            )
+            self._append_chat("Sir", prompt)
+            self._append_chat("NOVA", message)
+            self.chat_input.clear()
+            self.status.setText("Language preference saved · " + language_command)
+            if self.speak_replies.isChecked():
+                self.speak(message)
+            return
         if normalized_prompt.startswith(("remember that ", "remember ", "save memory ")):
             if normalized_prompt.startswith("remember that "):
                 content = prompt[len("remember that "):].strip()
@@ -403,7 +421,7 @@ class MainWindow(QWidget):
         self.chat_input.setEnabled(False)
         self.status.setText("NOVA is thinking...")
         memory_context = self.memory_store.format_context(prompt)
-        request_prompt = prompt + ("\n\n" + memory_context if memory_context else "")
+        request_prompt = language_instruction(self.language_mode) + "\n\n" + prompt + ("\n\n" + memory_context if memory_context else "")
         self.ai_worker = AIRequestWorker(request_prompt, self.chat_history[:-1], self)
         self.ai_worker.completed.connect(self.on_ai_completed)
         self.ai_worker.failed.connect(self.on_ai_failed)
