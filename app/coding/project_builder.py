@@ -3,8 +3,10 @@
 Generated projects are written only into NOVA's dedicated Projects directory.
 Existing projects are never overwritten and generated code is never executed here.
 """
+import ast
 import json
 import os
+import xml.etree.ElementTree as ET
 import re
 import shutil
 import tempfile
@@ -124,6 +126,17 @@ def parse_project_spec(response):
         total += encoded_size
         if total > MAX_TOTAL_BYTES:
             raise ProjectSpecError("Project exceeds NOVA's total generated-text limit.")
+        try:
+            if suffix == ".py":
+                ast.parse(content, filename=normalized)
+            elif suffix == ".json":
+                json.loads(content)
+            elif suffix in {".xml", ".svg"}:
+                ET.fromstring(content)
+        except (SyntaxError, ValueError, ET.ParseError) as error:
+            raise ProjectSpecError(
+                f"{normalized} failed static syntax validation: {error}"
+            ) from error
         files.append((normalized, content))
     return ProjectSpec(name=name, files=tuple(files))
 
