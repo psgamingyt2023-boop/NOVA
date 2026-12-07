@@ -42,6 +42,23 @@ class CreatedProject:
     files: tuple[str, ...]
 
 
+_BUILD_VERBS = re.compile(r"\\b(build|create|make|develop|generate)\\b", re.I)
+_PROJECT_ARTIFACTS = re.compile(
+    r"\\b(app|application|website|web app|software|program|project|game)\\b", re.I
+)
+_QUESTION_PREFIX = re.compile(
+    r"^(how|what|why|when|where|can you explain|tell me how)\\b", re.I
+)
+
+
+def is_project_build_request(text):
+    """Recognize direct build requests without hijacking how-to questions."""
+    value = " ".join(str(text or "").strip().split())
+    if not value or _QUESTION_PREFIX.match(value):
+        return False
+    return bool(_BUILD_VERBS.search(value) and _PROJECT_ARTIFACTS.search(value))
+
+
 def _slug(value):
     value = re.sub(r"[^a-zA-Z0-9_-]+", "-", str(value).strip()).strip("-_").lower()
     if not value or len(value) > 48:
