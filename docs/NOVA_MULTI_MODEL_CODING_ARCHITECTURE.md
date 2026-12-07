@@ -18,7 +18,7 @@ NOVA is one assistant with one identity, one conversation history, one permissio
 2. **Task specialists:** coding, research, planning, analysis and general profiles are selected from the request and injected into the same model route.
 3. **Free-first model chain:** Gemini 3.8 Flash is the default primary model; Gemini 3.7 Flash, Gemini 3.6 Flash and Gemini 2.5 Flash are configurable fallback candidates. Model availability and free-tier quotas are controlled by Google and can change.
 4. **Coding review loop:** coding requests can receive a first draft from the primary route, an independent critique from a second Gemini model (default Gemini 3.7 Flash), then a final synthesis from the primary route. This is a multi-model review pipeline, not a merger of model weights. It can be disabled with `NOVA_CODE_REVIEW_ENABLED=false`.
-5. **Optional paid model:** Claude is not selected unless `NOVA_ALLOW_PAID_PROVIDERS=true`; account-owner approval is required before enabling paid services.
+5. **Optional paid model families:** OpenAI Responses API and Claude are available as optional adapters. Deep coding tasks route to OpenAI first when its credential is present and `NOVA_ALLOW_PAID_PROVIDERS=true`, otherwise Claude if configured. Paid providers are never selected by default; account-owner approval is required before enabling them. OpenAI's current API uses the Responses API, not the retired Assistants API.
 6. **Fast wake acknowledgement:** "Hey NOVA" triggers a local deterministic "Yes, Sir?" response without waiting for a cloud inference request.
 7. **Voice choices:** Windows voice selection includes masculine, feminine and system-default options. The custom user-selected voice provider is a separate integration still to be connected.
 8. **Firebase identity:** Firebase authentication is for sign-in/session identity only. It does not provide model inference or compute.
@@ -49,7 +49,7 @@ Use shared structured task state, not long free-form agent-to-agent chat. Cap re
 
 - Actual repository-aware code editing and test execution loop.
 - OpenHands/ACP backend integration and isolated workspaces.
-- Multi-provider live routing to additional model families.
+- Additional live routing to other model families and specialist coding-agent backends.
 - A full streaming speech pipeline and custom voice provider.
 - Hinglish speech recognition validation.
 - Production cloud deployment and Firebase token verification on the server.
@@ -62,3 +62,13 @@ Use shared structured task state, not long free-form agent-to-agent chat. Cap re
 - No unrestricted shell execution. Code tasks run in a clearly selected workspace and use explicit user approval for writes/builds.
 - Keep provider credentials in OS credential storage or server-side secret storage; never commit keys.
 - Do not deploy cloud resources or enable billing without the account owner's explicit approval.
+
+
+## Optional OpenAI model family
+
+The OpenAI adapter uses the Responses API with application-owned instructions and
+conversation history. Its default model is `gpt-6.2-sol`; an account owner can
+choose another model through `NOVA_OPENAI_MODEL`. OpenAI API access is a paid
+service, is not part of Firebase sign-in, and is not assumed to be free. NOVA
+will not select it unless `NOVA_ALLOW_PAID_PROVIDERS=true` is explicitly set
+and an OpenAI key is already present in secure credential storage.
