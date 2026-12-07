@@ -36,3 +36,14 @@ Firebase Spark can cover some Auth and Firestore usage within published quotas, 
 - Add Firestore sync only after security rules and data minimization are reviewed.
 - Keep Gemini inference separate from identity; add a setup path that stores a user-provided key in Windows Credential Manager, discloses free-tier limits, and requires consent before sending prompts.
 - Add provider health/quota errors and tests. Never treat Google sign-in as proof that inference is ready.
+
+## Google sign-in project setup
+
+The desktop app's Continue with Google path uses a Google OAuth 2.0 Desktop client and Firebase Authentication's Google provider. The Firebase project owner must:
+
+1. Create a Firebase project and enable Google as a sign-in provider in Authentication.
+2. Create an OAuth 2.0 client ID of type Desktop application in the linked Google Cloud project.
+3. Copy the Firebase Web API key and the Desktop client ID into NOVA when prompted.
+4. Add the account as a test user if the OAuth consent screen is still in testing mode.
+
+The app uses Authorization Code + PKCE, a random state value and a loopback-only callback. It does not use a client secret. Firebase exchanges the Google ID token and returns the Firebase user identity. The refresh token is stored in the OS credential vault. The current implementation does not yet sync Firestore data or refresh/revoke sessions; do not present those features as complete.
