@@ -165,7 +165,7 @@ def test_provider_router_falls_back_when_preferred_model_fails(monkeypatch):
     monkeypatch.setenv("GEMINI_API_KEY", "test-gemini")
     monkeypatch.setenv("NOVA_ALLOW_PAID_PROVIDERS", "true")
 
-    def fail_claude(prompt, history=None):
+    def fail_claude(prompt, history=None, model=None):
         raise providers.ProviderRequestError("Claude is temporarily unavailable")
 
     monkeypatch.setattr(providers, "ask_claude", fail_claude)
@@ -380,3 +380,20 @@ def test_openai_failure_falls_back_to_free_gemini(monkeypatch):
         lambda prompt, history=None, model=None: "Free Gemini fallback",
     )
     assert providers.ask_ai("Please write code") == ("gemini", "Free Gemini fallback")
+
+
+
+def test_claude_coding_route_prefers_opus_and_has_sonnet_fallback(monkeypatch):
+    monkeypatch.delenv("NOVA_CLAUDE_MODEL", raising=False)
+    monkeypatch.delenv("NOVA_CLAUDE_CODING_MODEL", raising=False)
+    candidates = providers.claude_model_candidates(
+        "NOVA SPECIALIST ROLE: CODING\nBuild an application"
+    )
+    assert candidates == ["claude-opus-5-5", "claude-sonnet-5", "claude-sonnet-4-6"]
+
+
+def test_claude_general_route_uses_sonnet(monkeypatch):
+    monkeypatch.delenv("NOVA_CLAUDE_MODEL", raising=False)
+    assert providers.claude_model_candidates("Explain a topic") == [
+        "claude-sonnet-5", "claude-haiku-4-5-20251001"
+    ]
