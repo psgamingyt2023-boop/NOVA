@@ -206,3 +206,45 @@ def test_provider_router_tries_free_gemini_fallback_models(monkeypatch):
     monkeypatch.setattr(providers, "ask_gemini", fake_gemini)
     assert providers.ask_ai("Explain this topic") == ("gemini", "Fallback model response")
     assert attempts[:2] == ["gemini-3.8-flash", "gemini-3.7-flash"]
+
+
+def test_coding_ensemble_uses_second_model_review_and_synthesis(monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    monkeypatch.setenv("NOVA_CODE_REVIEW_ENABLED", "true")
+    calls = []
+
+    def fake_inference(prompt, history=None):
+        calls.append(prompt)
+        if len(calls) == 1:
+            return "gemini", "Initial implementation"
+        return "gemini", "Improved implementation"
+
+    def fake_gemini(prompt, history=None, model=None):
+        assert model == "gemini-3.7-flash"
+        assert "Initial implementation" in prompt
+        return "Independent review: add error handling"
+
+    monkeypatch.setattr(providers, "ask_gemini", fake_gemini)
+    provider, answer = providers.ask_coding_ensemble(
+        "Build a reliable Python app", inference=fake_inference
+    )
+    assert provider == "gemini"
+    assert answer == "Improved implementation"
+    assert len(calls) == 2
+    assert "add error handling" in calls[1]
+
+
+def test_coding_ensemble_falls_back_to_primary_when_no_review_key(monkeypatch):
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.setattr(
+        providers, "get_secret",
+        lambda name: None,
+    )
+    called = []
+    def fake_inference(prompt, history=None):
+        called.append(prompt)
+        return "primary", "Usable first answer"
+    assert providers.ask_coding_ensemble(
+        "Build an app", inference=fake_inference
+    ) == ("primary", "Usable first answer")
+    assert len(called) == 1
