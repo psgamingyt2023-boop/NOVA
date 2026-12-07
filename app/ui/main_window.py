@@ -1781,7 +1781,9 @@ class MainWindow(QWidget):
     def on_voice_wake(self, command_in_same_phrase):
         self.orb_status_label.setText("LISTENING · HEY NOVA")
         self.voice_wake.emit()
-        if not command_in_same_phrase and self.speak_replies.isChecked():
+        if not command_in_same_phrase:
+            # Wake acknowledgement is a local, deterministic response. It must
+            # not wait for Gemini/Claude or be disabled by chat auto-speech.
             self.speak("Yes, Sir?")
 
     def on_voice_command(self, text):
