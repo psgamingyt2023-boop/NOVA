@@ -47,7 +47,7 @@ _PROJECT_ARTIFACTS = re.compile(
     r"\b(app|application|website|web app|software|program|project|game)\b", re.I
 )
 _QUESTION_PREFIX = re.compile(
-    r"^(how|what|why|when|where|can you explain|tell me how)\b", re.I
+    r"^(how|what|why|when|where|explain|can you explain|tell me how)\b", re.I
 )
 
 
