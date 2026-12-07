@@ -45,6 +45,7 @@ def test_refresh_session_rotates_refresh_token(monkeypatch):
     assert user.uid == "firebase-uid"
     assert user.email == "nova@example.test"
     assert user.display_name == "NOVA User"
+    assert user.id_token == "fresh-id"
     assert saved["FIREBASE_REFRESH_TOKEN"] == "new-refresh"
 
 
@@ -56,3 +57,13 @@ def test_refresh_session_requires_saved_token(monkeypatch):
         assert "No saved Firebase session" in str(error)
     else:
         raise AssertionError("missing refresh token must fail clearly")
+
+
+
+def test_firebase_id_token_is_cached(monkeypatch):
+    firebase_auth._cache_id_token("cached-id", 3600)
+    monkeypatch.setattr(
+        firebase_auth, "refresh_firebase_session",
+        lambda api_key: (_ for _ in ()).throw(AssertionError("should use cache")),
+    )
+    assert firebase_auth.get_firebase_id_token() == "cached-id"
