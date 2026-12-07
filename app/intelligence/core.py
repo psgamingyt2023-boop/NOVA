@@ -8,7 +8,7 @@ import re
 from dataclasses import dataclass
 from typing import Callable
 
-from app.intelligence.providers import ask_ai
+from app.intelligence.providers import ask_ai, ask_coding_ensemble
 from app.agent.planner import plan_with_ai
 from app.intelligence.specialists import specialist_prompt, select_specialist
 
@@ -87,15 +87,21 @@ class NOVAEngine:
             return "local", local.answer
         specialist = select_specialist(prompt)
         self.last_intent = specialist.name
-        provider, answer = self._inference(
-            CORE_DIRECTIVE + "\n\n" + specialist_prompt(prompt),
-            history=history or [],
-        )
+        request = CORE_DIRECTIVE + "\n\n" + specialist_prompt(prompt)
+        if specialist.name == "coding" and self._inference is ask_ai:
+            provider, answer = ask_coding_ensemble(
+                request, history=history or [], inference=self._inference
+            )
+        else:
+            provider, answer = self._inference(request, history=history or [])
         return provider, self._validate_response(answer)
 
     def plan_task(self, task: str):
         """NOVA owns planning and validates specialist-proposed structured steps."""
         self.last_intent = "desktop_task"
         def request_specialist(prompt):
-            return self._inference(CORE_DIRECTIVE + "\n\n" + specialist_prompt(prompt), history=[])
+            request = CORE_DIRECTIVE + "\n\n" + specialist_prompt(prompt)
+            if select_specialist(task).name == "coding" and self._inference is ask_ai:
+                return ask_coding_ensemble(request, history=[], inference=self._inference)
+            return self._inference(request, history=[])
         return plan_with_ai(task, request_specialist)
