@@ -6,6 +6,7 @@ from app.coding.project_builder import (
     ProjectSpecError,
     build_project_prompt,
     create_project,
+    is_project_build_request,
     parse_project_spec,
 )
 
@@ -93,3 +94,24 @@ def test_static_validation_accepts_valid_python_and_json():
         {"path": "settings.json", "content": '{"enabled": true}'},
     ]))
     assert len(spec.files) == 2
+
+
+
+@pytest.mark.parametrize("prompt", [
+    "Build me a website for my school",
+    "Create a desktop application for tracking projects",
+    "Make a simple game with a scoreboard",
+    "Develop a Python app for my class",
+])
+def test_detects_direct_project_build_requests(prompt):
+    assert is_project_build_request(prompt)
+
+
+@pytest.mark.parametrize("prompt", [
+    "How do I build a website?",
+    "What is a desktop application?",
+    "Why do developers create software?",
+    "Explain how to make a game",
+])
+def test_does_not_hijack_how_to_or_explanation_questions(prompt):
+    assert not is_project_build_request(prompt)
