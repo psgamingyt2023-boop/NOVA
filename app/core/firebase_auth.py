@@ -13,6 +13,7 @@ import time
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
+from threading import Event
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 from app.core.credentials import set_secret
@@ -61,7 +62,7 @@ class _CallbackServer(HTTPServer):
     allow_reuse_address = True
 
 
-def google_sign_in(firebase_api_key: str, desktop_client_id: str, timeout=180) -> FirebaseUser:
+def google_sign_in(firebase_api_key: str, desktop_client_id: str, timeout=180, cancel_event=None) -> FirebaseUser:
     """Complete Google PKCE login and Firebase signInWithIdp; persist refresh token securely."""
     api_key = str(firebase_api_key or "").strip()
     client_id = str(desktop_client_id or "").strip()
@@ -118,6 +119,8 @@ def google_sign_in(firebase_api_key: str, desktop_client_id: str, timeout=180) -
             raise RuntimeError("NOVA could not open the system browser for Google sign-in.")
         deadline = time.monotonic() + max(30, int(timeout))
         while time.monotonic() < deadline and not callback:
+            if cancel_event is not None and cancel_event.is_set():
+                raise RuntimeError("Google sign-in cancelled.")
             server.handle_request()
         if not callback:
             raise TimeoutError("Google sign-in timed out. Please try again.")
