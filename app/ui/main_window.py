@@ -499,7 +499,7 @@ class MainWindow(QWidget):
 
     def send_chat(self):
         prompt = self.chat_input.text().strip()
-        if not prompt or (self.ai_worker and self.ai_worker.isRunning()) or (self.agent_planning_worker and self.agent_planning_worker.isRunning()) or (self.agent_execution_worker and self.agent_execution_worker.isRunning()):
+        if not prompt or (self.ai_worker and self.ai_worker.isRunning()) or (self.agent_planning_worker and self.agent_planning_worker.isRunning()) or (self.agent_execution_worker and self.agent_execution_worker.isRunning()) or (self.code_project_worker and self.code_project_worker.isRunning()):
             return
         normalized_prompt = " ".join(prompt.lower().split())
         language_command = detect_language_command(normalized_prompt)
@@ -707,7 +707,7 @@ class MainWindow(QWidget):
             self.status.setText("No interruptible task is currently running.")
 
     def plan_pc_task(self):
-        if (self.ai_worker and self.ai_worker.isRunning()) or (self.agent_planning_worker and self.agent_planning_worker.isRunning()) or (self.agent_execution_worker and self.agent_execution_worker.isRunning()):
+        if (self.ai_worker and self.ai_worker.isRunning()) or (self.agent_planning_worker and self.agent_planning_worker.isRunning()) or (self.agent_execution_worker and self.agent_execution_worker.isRunning()) or (self.code_project_worker and self.code_project_worker.isRunning()):
             QMessageBox.information(self, "NOVA is busy", "Sir, let the current task finish or stop it before starting another.")
             return
         task = self.task_plan_input.text().strip()
@@ -863,7 +863,7 @@ class MainWindow(QWidget):
     def start_code_project(self):
         if self.code_project_worker and self.code_project_worker.isRunning():
             return
-        if self.ai_worker and self.ai_worker.isRunning():
+        if (self.ai_worker and self.ai_worker.isRunning()) or (self.agent_planning_worker and self.agent_planning_worker.isRunning()) or (self.agent_execution_worker and self.agent_execution_worker.isRunning()):
             QMessageBox.information(self, "NOVA is busy", "Sir, stop or finish the current AI request first.")
             return
         task = self.code_project_input.toPlainText().strip()
