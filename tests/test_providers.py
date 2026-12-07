@@ -397,3 +397,31 @@ def test_claude_general_route_uses_sonnet(monkeypatch):
     assert providers.claude_model_candidates("Explain a topic") == [
         "claude-sonnet-5", "claude-haiku-4-5-20251001"
     ]
+
+
+
+def test_openai_uses_flagship_model_and_large_output_budget_for_coding(monkeypatch):
+    monkeypatch.setattr(providers, "get_secret", lambda name: "test-key")
+    captured = {}
+    def fake_post(url, headers, payload, timeout=35):
+        captured.update(payload)
+        return {"output_text": "Code"}
+    monkeypatch.setattr(providers, "_post_json", fake_post)
+    assert providers.ask_openai(
+        "NOVA SPECIALIST ROLE: CODING\nBuild a complete application"
+    ) == "Code"
+    assert captured["model"] == "gpt-6.2-astra"
+    assert captured["max_output_tokens"] == 8192
+
+
+def test_gemini_uses_large_output_budget_for_coding(monkeypatch):
+    monkeypatch.setattr(providers, "get_secret", lambda name: "test-key")
+    captured = {}
+    def fake_post(url, headers, payload, timeout=35):
+        captured.update(payload)
+        return {"candidates": [{"content": {"parts": [{"text": "Code"}]}}]}
+    monkeypatch.setattr(providers, "_post_json", fake_post)
+    assert providers.ask_gemini(
+        "NOVA SPECIALIST ROLE: CODING\nBuild a complete application"
+    ) == "Code"
+    assert captured["generationConfig"]["maxOutputTokens"] == 8192
