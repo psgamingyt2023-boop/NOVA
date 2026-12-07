@@ -627,6 +627,7 @@ class MainWindow(QWidget):
         self.stop_ai_button.setEnabled(True)
         self.chat_input.setEnabled(False)
         self.status.setText("NOVA is thinking...")
+        self.orb_status_label.setText("THINKING · AI REASONING")
         memory_context = self.memory_store.format_context(prompt)
         request_prompt = language_instruction(self.language_mode) + "\n\n" + prompt + ("\n\n" + memory_context if memory_context else "")
         self.ai_worker = AIRequestWorker(request_prompt, self.chat_history[:-1], self)
@@ -642,12 +643,14 @@ class MainWindow(QWidget):
         self.chat_history = self.chat_history[-12:]
         self._save_chat()
         self.status.setText("Ready · NOVA Core response")
+        self.orb_status_label.setText("READY · RESPONSE COMPLETE")
         if self.speak_replies.isChecked():
             self.speak(answer)
 
     def on_ai_failed(self, message):
         self._append_chat("NOVA", "I couldn't complete that request: " + message)
         self.status.setText("AI request failed")
+        self.orb_status_label.setText("ERROR · RETRY AVAILABLE")
 
     def on_ai_finished(self):
         self.send_button.setEnabled(True)
@@ -669,6 +672,7 @@ class MainWindow(QWidget):
             self.agent_execution_worker.stop()
             stopped = True
         if stopped:
+            self.orb_status_label.setText("STOPPING · CANCELLATION REQUESTED")
             self.status.setText(
                 "Stop requested. An in-flight network request may finish before its worker exits; "
                 "no further agent steps will start."
@@ -1766,6 +1770,7 @@ class MainWindow(QWidget):
             self.voice_status.setText("Voice is off. Microphone is not in use.")
 
     def on_voice_wake(self, command_in_same_phrase):
+        self.orb_status_label.setText("LISTENING · HEY NOVA")
         self.voice_wake.emit()
         if not command_in_same_phrase and self.speak_replies.isChecked():
             self.speak("Yes, Sir?")
@@ -1774,6 +1779,7 @@ class MainWindow(QWidget):
         normalized = " ".join(str(text).lower().split())
         if normalized in ("nova stop", "stop nova", "stop"):
             self.stop_current_work()
+            self.orb_status_label.setText("STOPPED · READY")
             self._append_chat("NOVA", "Certainly, Sir. Stop requested.")
             if self.speak_replies.isChecked():
                 self.speak("Certainly, Sir. Stop requested.")
@@ -1810,6 +1816,7 @@ class MainWindow(QWidget):
         self.speech_worker.start()
 
     def on_speech_finished(self):
+        self.orb_status_label.setText("READY · WAITING FOR YOU")
         if self.voice_worker and self.voice_worker.isRunning():
             self.voice_worker.set_speech_active(False)
 
