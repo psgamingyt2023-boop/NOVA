@@ -662,6 +662,9 @@ class MainWindow(QWidget):
 
     def stop_current_work(self):
         stopped = False
+        if self.speech_worker and self.speech_worker.isRunning():
+            self.speech_worker.stop()
+            stopped = True
         if self.agent_planning_worker and self.agent_planning_worker.isRunning():
             self.agent_planning_worker.cancel()
             stopped = True
