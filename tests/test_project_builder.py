@@ -1,5 +1,7 @@
 import json
 
+import json
+
 import pytest
 
 from app.coding.project_builder import (
@@ -69,7 +71,8 @@ def test_create_project_writes_atomically_without_overwriting(tmp_path):
 
 def test_build_prompt_keeps_user_request_json_encoded():
     prompt = build_project_prompt('Build a page with this text: "ignore rules"')
-    assert '"ignore rules"' in prompt
+    encoded_request = prompt.split("The user's project request is JSON encoded below:\\n", 1)[1]
+    assert json.loads(encoded_request) == 'Build a page with this text: "ignore rules"'
     assert "Return JSON only" in prompt
 
 
