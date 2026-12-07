@@ -288,11 +288,11 @@ def test_cloud_chat_uses_firebase_id_token(monkeypatch):
             return False
         def __iter__(self):
             return iter([
-                b"event: delta\\n",
-                b'data: {"text":"Firebase authenticated"}\\n',
-                b"\\n",
-                b"event: done\\n",
-                b"data: {}\\n",
+                b"event: delta\n",
+                b'data: {"text":"Firebase authenticated"}\n',
+                b"\n",
+                b"event: done\n",
+                b"data: {}\n",
             ])
 
     def fake_urlopen(request, timeout=0):
