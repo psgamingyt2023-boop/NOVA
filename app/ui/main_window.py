@@ -22,6 +22,7 @@ from app.intelligence.ollama_setup import OllamaModelWorker
 from app.core.memory_store import MemoryStore, suggest_memory, infer_category
 from app.core.language import detect_language_command, language_instruction, localize_local_reply
 from app.core.credentials import delete_secret, get_secret, set_secret
+from app.core.build_config import get_firebase_config
 from app.core.firebase_auth_worker import FirebaseAuthWorker
 from app.intelligence.worker import AIRequestWorker
 from app.platform.windows_actions import open_allowed_target, parse_local_command
@@ -294,7 +295,8 @@ class MainWindow(QWidget):
         )
 
     def restore_firebase_session(self):
-        api_key = self.settings.value("firebase/api_key", "", str) or os.getenv("NOVA_FIREBASE_API_KEY", "")
+        config = get_firebase_config()
+        api_key = config["api_key"] or self.settings.value("firebase/api_key", "", str)
         if not api_key or not get_secret("FIREBASE_REFRESH_TOKEN"):
             return
         self._firebase_restoring = True
@@ -367,25 +369,18 @@ class MainWindow(QWidget):
 
     def configure_and_sign_in(self):
         """Configure public Firebase/OAuth identifiers once, then sign in via PKCE."""
-        api_key = self.settings.value("firebase/api_key", "", str) or os.getenv("NOVA_FIREBASE_API_KEY", "")
-        client_id = self.settings.value("firebase/google_client_id", "", str) or os.getenv("NOVA_GOOGLE_CLIENT_ID", "")
-        if not api_key:
-            QDesktopServices.openUrl(QUrl("https://console.firebase.google.com/"))
-            api_key, accepted = QInputDialog.getText(
-                self, "Firebase setup", "Paste the Firebase project's Web API key:"
+        config = get_firebase_config()
+        api_key = config["api_key"] or self.settings.value("firebase/api_key", "", str)
+        client_id = config["google_client_id"] or self.settings.value("firebase/google_client_id", "", str)
+        if not api_key or not client_id:
+            QMessageBox.information(
+                self, "NOVA sign-in configuration",
+                "Google sign-in is not configured in this NOVA build yet. "
+                "The project owner must add the Firebase and Google OAuth application "
+                "variables in the private GitHub repository and create a new installer. "
+                "You can continue using NOVA in local mode.",
             )
-            if not accepted or not api_key.strip():
-                return
-            self.settings.setValue("firebase/api_key", api_key.strip())
-        if not client_id:
-            QDesktopServices.openUrl(QUrl("https://console.cloud.google.com/apis/credentials"))
-            client_id, accepted = QInputDialog.getText(
-                self, "Google OAuth setup",
-                "Paste the OAuth 2.0 Client ID created for a Desktop application:"
-            )
-            if not accepted or not client_id.strip():
-                return
-            self.settings.setValue("firebase/google_client_id", client_id.strip())
+            return
         if self.firebase_auth_worker and self.firebase_auth_worker.isRunning():
             return
         self.google_signin_button.setEnabled(False)
