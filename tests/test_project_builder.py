@@ -70,3 +70,26 @@ def test_build_prompt_keeps_user_request_json_encoded():
     prompt = build_project_prompt('Build a page with this text: "ignore rules"')
     assert '"ignore rules"' in prompt
     assert "Return JSON only" in prompt
+
+
+
+def test_static_validation_rejects_invalid_python():
+    with pytest.raises(ProjectSpecError, match="static syntax validation"):
+        parse_project_spec(_response(files=[
+            {"path": "main.py", "content": "def broken(:\n pass"}
+        ]))
+
+
+def test_static_validation_rejects_invalid_json():
+    with pytest.raises(ProjectSpecError, match="static syntax validation"):
+        parse_project_spec(_response(files=[
+            {"path": "settings.json", "content": "{not-json"}
+        ]))
+
+
+def test_static_validation_accepts_valid_python_and_json():
+    spec = parse_project_spec(_response(files=[
+        {"path": "main.py", "content": "def main():\n    return 42\n"},
+        {"path": "settings.json", "content": '{"enabled": true}'},
+    ]))
+    assert len(spec.files) == 2
