@@ -21,7 +21,7 @@ from app.intelligence.core import NOVAEngine
 from app.intelligence.ollama_setup import OllamaModelWorker
 from app.core.memory_store import MemoryStore, suggest_memory, infer_category
 from app.core.language import detect_language_command, language_instruction, localize_local_reply
-from app.core.credentials import get_secret, set_secret
+from app.core.credentials import delete_secret, get_secret, set_secret
 from app.core.firebase_auth_worker import FirebaseAuthWorker
 from app.intelligence.worker import AIRequestWorker
 from app.platform.windows_actions import open_allowed_target, parse_local_command
@@ -413,9 +413,15 @@ class MainWindow(QWidget):
     def on_firebase_sign_in_failed(self, message):
         was_restoring = self._firebase_restoring
         self._firebase_restoring = False
+        if was_restoring:
+            # A revoked/expired refresh token must not trap the user in a
+            # permanent "restore failed" loop; clear it and offer fresh login.
+            delete_secret("FIREBASE_REFRESH_TOKEN")
         self.firebase_status_label.setText("Google sign-in not connected.")
         self.status.setText("Firebase session could not be restored." if was_restoring else "Firebase sign-in failed.")
-        if not was_restoring:
+        if was_restoring:
+            QTimer.singleShot(0, self.show_first_run_onboarding)
+        else:
             QMessageBox.warning(self, "NOVA Google sign-in", message)
 
     def configure_gemini_key(self):
