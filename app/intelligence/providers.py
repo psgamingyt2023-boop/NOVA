@@ -21,6 +21,11 @@ class ProviderRequestError(RuntimeError):
     pass
 
 
+def _is_coding_prompt(prompt):
+    value = str(prompt)
+    return "NOVA SPECIALIST ROLE: CODING" in value or "NOVA CODE STUDIO" in value
+
+
 DEFAULT_OLLAMA_MODEL = "qwen2.5:3b"
 DEFAULT_GEMINI_MODEL = "gemini-3.8-flash"
 DEFAULT_GEMINI_FALLBACKS = (
@@ -207,10 +212,10 @@ def ask_openai(prompt, history=None):
         "https://api.openai.com/v1/responses",
         {"Authorization": "Bearer " + key},
         {
-            "model": os.getenv("NOVA_OPENAI_MODEL", "gpt-6.2-sol"),
+            "model": os.getenv("NOVA_OPENAI_CODING_MODEL", "gpt-6.2-astra") if _is_coding_prompt(prompt) else os.getenv("NOVA_OPENAI_MODEL", "gpt-6.2-sol"),
             "instructions": SYSTEM_PERSONALITY,
             "input": messages,
-            "max_output_tokens": 8192 if "NOVA CODE STUDIO" in prompt else 1200,
+            "max_output_tokens": 8192 if _is_coding_prompt(prompt) else 1200,
         },
         timeout=60,
     )
@@ -244,7 +249,7 @@ def ask_claude(prompt, history=None, model=None):
         {"x-api-key": key, "anthropic-version": "2023-06-01"},
         {
             "model": model or (os.getenv("NOVA_CLAUDE_MODEL") or ("claude-opus-5-5" if "NOVA SPECIALIST ROLE: CODING" in prompt or "NOVA CODE STUDIO" in prompt else "claude-sonnet-5")),
-            "max_tokens": 8192 if "NOVA CODE STUDIO" in prompt else 1200,
+            "max_tokens": 8192 if _is_coding_prompt(prompt) else 1200,
             "system": SYSTEM_PERSONALITY,
             "messages": messages,
         },
@@ -277,7 +282,7 @@ def ask_gemini(prompt, history=None, model=None):
         {
             "systemInstruction": {"parts": [{"text": SYSTEM_PERSONALITY}]},
             "contents": contents,
-            "generationConfig": {"maxOutputTokens": 8192 if "NOVA CODE STUDIO" in prompt else 1200, "temperature": 0.6},
+            "generationConfig": {"maxOutputTokens": 8192 if _is_coding_prompt(prompt) else 1200, "temperature": 0.6},
         },
     )
     candidates = result.get("candidates", [])
