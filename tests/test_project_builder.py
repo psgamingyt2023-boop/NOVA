@@ -1,7 +1,5 @@
 import json
 
-import json
-
 import pytest
 
 from app.coding.project_builder import (
@@ -115,6 +113,8 @@ def test_detects_direct_project_build_requests(prompt):
     "What is a desktop application?",
     "Why do developers create software?",
     "Explain how to make a game",
+    "I want to know how to build a website",
+    "Tell me how I can create a desktop app",
 ])
 def test_does_not_hijack_how_to_or_explanation_questions(prompt):
     assert not is_project_build_request(prompt)
