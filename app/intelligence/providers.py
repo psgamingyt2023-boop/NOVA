@@ -448,22 +448,27 @@ def ask_ai(prompt, history=None):
 
     preferred = choose_provider(prompt)
     ordered = [preferred]
-    if preferred == "claude":
-        ordered.append("gemini")
+    if preferred in ("openai", "claude"):
+        ordered.extend(
+            provider for provider in ("openai", "claude")
+            if provider not in ordered and status.get(f"{provider}_configured")
+        )
+    ordered.append("gemini")
     for provider in ordered:
-        if not status[f"{provider}_configured"]:
+        if not status.get(f"{provider}_configured", False):
             continue
-        if provider == "claude":
-            try:
+        try:
+            if provider == "openai":
+                return provider, ask_openai(prompt, history)
+            if provider == "claude":
                 return provider, ask_claude(prompt, history)
-            except ProviderRequestError as error:
-                failures.append(provider + ": " + str(error))
-                continue
-        for model in gemini_model_candidates(prompt):
-            try:
-                return "gemini", ask_gemini(prompt, history, model=model)
-            except ProviderRequestError as error:
-                failures.append(f"gemini ({model}): " + str(error))
+            for model in gemini_model_candidates(prompt):
+                try:
+                    return "gemini", ask_gemini(prompt, history, model=model)
+                except ProviderRequestError as error:
+                    failures.append(f"gemini ({model}): " + str(error))
+        except ProviderRequestError as error:
+            failures.append(provider + ": " + str(error))
 
     if failures:
         raise ProviderRequestError(
