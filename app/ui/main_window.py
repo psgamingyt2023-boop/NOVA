@@ -78,6 +78,7 @@ class MainWindow(QWidget):
         self.cloud_projects_dir = Path(app_data) / "Projects"
         self._build_ui()
         self._restore_chat()
+        QTimer.singleShot(500, self.show_first_run_onboarding)
         QTimer.singleShot(900, self.initialize_voice_setup)
         self.cloud_delivery_timer = QTimer(self)
         self.cloud_delivery_timer.setInterval(60_000)
@@ -130,6 +131,7 @@ class MainWindow(QWidget):
         self.tabs.addTab(self._build_memory_tab(), "Memory")
         self.tabs.addTab(self._build_voice_tab(), "Voice")
         self.tabs.tabBar().hide()
+        self.tabs.currentChanged.connect(self._on_primary_page_changed)
         self.tabs.setCurrentWidget(self.chat_tab)
         outer.addWidget(self.tabs, 1)
         self.status = QLabel("Ready · local tools available")
@@ -283,6 +285,35 @@ class MainWindow(QWidget):
             f'<span style="color:#EAF2FF">{safe_message}</span></p>'
         )
 
+    def show_first_run_onboarding(self):
+        if self.settings.value("onboarding/completed", False, bool):
+            return
+        dialog = QMessageBox(self)
+        dialog.setWindowTitle("Welcome to NOVA")
+        dialog.setText("Welcome, Sir. Let's connect your assistant.")
+        dialog.setInformativeText(
+            "Google sign-in connects NOVA to your Firebase identity. AI reasoning is a "
+            "separate setup and may use free-tier quotas. You can also start in local mode "
+            "and connect services later from the menu."
+        )
+        continue_button = dialog.addButton(
+            "Continue with Google", QMessageBox.ButtonRole.AcceptRole
+        )
+        local_button = dialog.addButton(
+            "Use local mode", QMessageBox.ButtonRole.RejectRole
+        )
+        dialog.exec()
+        if dialog.clickedButton() is continue_button:
+            self.configure_and_sign_in()
+        elif dialog.clickedButton() is local_button:
+            self.settings.setValue("onboarding/completed", True)
+
+    def _on_primary_page_changed(self, index):
+        if self.tabs.widget(index) is self.chat_tab:
+            self.main_orb.start_animation()
+        else:
+            self.main_orb.stop_animation()
+
     def show_tools_menu(self):
         menu = QMenu(self)
         sections = [
@@ -349,6 +380,7 @@ class MainWindow(QWidget):
         self.google_signin_button.setEnabled(True)
 
     def on_firebase_sign_in_completed(self, user):
+        self.settings.setValue("onboarding/completed", True)
         label = user.display_name or user.email or "Google account"
         self.firebase_status_label.setText("Signed in · " + label)
         self.status.setText("Firebase Authentication connected.")
@@ -1881,6 +1913,7 @@ class MainWindow(QWidget):
         )
 
     def show_and_raise(self):
+        self.main_orb.start_animation()
         self.show()
         self.raise_()
         self.activateWindow()
