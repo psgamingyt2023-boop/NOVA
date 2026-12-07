@@ -809,6 +809,127 @@ class MainWindow(QWidget):
         self.agent_stop_button.setEnabled(False)
         self.status.setText("Ready · local tools available")
 
+    def _build_code_tab(self):
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        heading = QLabel("NOVA Code Studio")
+        heading.setFont(QFont("Segoe UI", 19, QFont.Weight.DemiBold))
+        note = QLabel(
+            "Describe a website, desktop tool or software project in plain language. "
+            "NOVA generates a structured project, previews every file, and asks before "
+            "writing anything into its dedicated Projects folder. Generated code is "
+            "not executed automatically."
+        )
+        note.setObjectName("muted")
+        note.setWordWrap(True)
+        layout.addWidget(heading)
+        layout.addWidget(note)
+        self.code_project_input = QPlainTextEdit()
+        self.code_project_input.setPlaceholderText(
+            "Example: Build a polished student timetable web app with a responsive "
+            "dashboard, editable subjects, and local data storage..."
+        )
+        self.code_project_input.setMaximumHeight(130)
+        layout.addWidget(self.code_project_input)
+        row = QHBoxLayout()
+        self.code_project_button = QPushButton("Generate project")
+        self.code_project_button.clicked.connect(self.start_code_project)
+        self.code_project_stop_button = QPushButton("Stop")
+        self.code_project_stop_button.setEnabled(False)
+        self.code_project_stop_button.clicked.connect(self.stop_current_work)
+        row.addWidget(self.code_project_button)
+        row.addWidget(self.code_project_stop_button)
+        row.addStretch()
+        layout.addLayout(row)
+        self.code_project_preview = QPlainTextEdit()
+        self.code_project_preview.setReadOnly(True)
+        self.code_project_preview.setPlaceholderText(
+            "The proposed project structure and file list will appear here."
+        )
+        layout.addWidget(self.code_project_preview, 1)
+        self.code_project_status = QLabel("Ready · project files are only written after your approval.")
+        self.code_project_status.setObjectName("muted")
+        layout.addWidget(self.code_project_status)
+        return page
+
+    def start_code_project(self):
+        if self.code_project_worker and self.code_project_worker.isRunning():
+            return
+        if self.ai_worker and self.ai_worker.isRunning():
+            QMessageBox.information(self, "NOVA is busy", "Sir, stop or finish the current AI request first.")
+            return
+        task = self.code_project_input.toPlainText().strip()
+        if not task:
+            return
+        if not self._ensure_cloud_consent():
+            return
+        answer = QMessageBox.question(
+            self, "Generate this project?",
+            "Sir, send this project description to the configured AI provider? "
+            "No local files are attached. NOVA previews generated files and asks "
+            "again before writing them to its Projects folder. Provider quotas and "
+            "charges depend on your configured account.\n\n" + task,
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        self.code_project_button.setEnabled(False)
+        self.code_project_stop_button.setEnabled(True)
+        self.code_project_status.setText("NOVA is designing the project and generating its files...")
+        worker = CodeProjectWorker(task, self)
+        self.code_project_worker = worker
+        worker.completed.connect(self.on_code_project_ready)
+        worker.failed.connect(self.on_code_project_failed)
+        worker.finished.connect(lambda worker=worker: self._clear_code_project_worker(worker))
+        worker.start()
+
+    def on_code_project_ready(self, provider, spec):
+        files = [
+            f"• {relative}  ({len(content.encode('utf-8')):,} bytes)"
+            for relative, content in spec.files
+        ]
+        preview = [
+            f"PROJECT: {spec.name}",
+            f"MODEL ROUTE: {provider}",
+            f"FILES: {len(spec.files)}",
+            "",
+            *files,
+            "",
+            "Nothing has been written yet. Generated code will not be executed automatically.",
+        ]
+        self.code_project_preview.setPlainText("\n".join(preview))
+        answer = QMessageBox.question(
+            self, "Write generated project?",
+            "Sir, create this new project in NOVA's Projects folder? Existing folders "
+            "will never be overwritten. Review the file list in Code Studio first.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            self.code_project_status.setText("Project generation cancelled · no files were written.")
+            return
+        try:
+            created = create_project(spec, self.cloud_projects_dir)
+            self.code_project_status.setText(
+                f"Created {created.name} · {len(created.files)} files · {created.path}"
+            )
+            self.code_project_preview.appendPlainText("\n\nCREATED AT:\n" + str(created.path))
+            self.status.setText("Code project created · no code was executed.")
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(created.path)))
+        except Exception as error:
+            self.on_code_project_failed(str(error))
+
+    def on_code_project_failed(self, message):
+        self.code_project_status.setText("Project generation failed.")
+        QMessageBox.warning(self, "NOVA Code Studio", message)
+
+    def _clear_code_project_worker(self, worker):
+        if self.code_project_worker is worker:
+            self.code_project_worker = None
+        self.code_project_button.setEnabled(True)
+        self.code_project_stop_button.setEnabled(False)
+
     def _build_cloud_tasks_tab(self):
         page = QWidget()
         layout = QVBoxLayout(page)
