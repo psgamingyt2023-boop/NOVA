@@ -7,7 +7,7 @@ Status: implementation decision record. This is not a claim that Firebase or a m
 - Firebase Authentication: Google sign-in and identity only. Use the desktop OAuth flow with PKCE; validate state, use a loopback callback, and never embed a client secret.
 - Cloud Firestore: optional sync for user-approved settings and memory metadata. Keep local SQLite as the offline source of truth. Do not sync file contents, transcripts, or microphone audio by default.
 - Firebase App Check / Rules: enforce authenticated, least-privilege access for configured Firebase resources. Firestore rules must deny access by default and scope every document to the authenticated UID.
-- Reasoning engine: Gemini API (AI Studio free quota where available) is a separate inference service, not Firebase Authentication. NOVA's provider adapter calls it only when configured and consented. Free quotas, model availability, geographic eligibility and rate limits can change.
+- Reasoning engine: Gemini API (AI Studio free quota where available) is a separate inference service, not Firebase Authentication. NOVA currently defaults to Gemini 3.8 Flash with configurable Flash fallbacks; model availability, quotas, geographic eligibility and rate limits can change.
 - Desktop execution: remains local, typed, allowlisted and independently permissioned. Firebase or a model never receives direct authority to run arbitrary shell commands.
 
 ## Free-first provider strategy
@@ -29,13 +29,13 @@ Status: implementation decision record. This is not a claim that Firebase or a m
 
 Firebase Spark can cover some Auth and Firestore usage within published quotas, but quotas and product eligibility vary. Cloud Functions deployment and some integrations may require a billing-enabled Blaze project. Do not enable billing or deploy a paid resource without explicit account-owner approval. Firebase alone does not provide a free, unlimited, high-quality Jarvis brain.
 
-## Next implementation gates
+## Implementation status and remaining gates
 
-- Add a real Google OAuth desktop PKCE flow after the Firebase project and OAuth Desktop client ID are supplied.
-- Validate ID tokens against Google's issuer, audience, signature and expiry before using them as identity.
-- Add Firestore sync only after security rules and data minimization are reviewed.
-- Keep Gemini inference separate from identity; add a setup path that stores a user-provided key in Windows Credential Manager, discloses free-tier limits, and requires consent before sending prompts.
-- Add provider health/quota errors and tests. Never treat Google sign-in as proof that inference is ready.
+- Google OAuth desktop PKCE sign-in is implemented with a system-browser flow, loopback callback, state validation and Firebase Google-provider exchange. It requires the user's Firebase Web API key and OAuth Desktop client ID.
+- Firebase refresh tokens are stored in Windows Credential Manager; short-lived Firebase ID tokens are cached in memory and refreshed for NOVA Cloud requests. The cloud API must still be configured with the matching Firebase issuer, audience and JWKS URL.
+- Firestore sync is not implemented; local SQLite remains the memory source of truth.
+- Gemini inference remains separate from identity. Its key is stored in Windows Credential Manager and is not derived from Google sign-in.
+- The Firebase sign-in flow and client integration have automated tests; end-to-end sign-in still requires testing with a real configured Firebase project and Windows Credential Manager.
 
 ## Google sign-in project setup
 
@@ -46,4 +46,4 @@ The desktop app's Continue with Google path uses a Google OAuth 2.0 Desktop clie
 3. Copy the Firebase Web API key and the Desktop client ID into NOVA when prompted.
 4. Add the account as a test user if the OAuth consent screen is still in testing mode.
 
-The app uses Authorization Code + PKCE, a random state value and a loopback-only callback. It does not use a client secret. Firebase exchanges the Google ID token and returns the Firebase user identity. The refresh token is stored in the OS credential vault. The current implementation does not yet sync Firestore data or refresh/revoke sessions; do not present those features as complete.
+The app uses Authorization Code + PKCE, a random state value and a loopback-only callback. It does not use a client secret. Firebase exchanges the Google ID token and returns the Firebase user identity. The refresh token is stored in the OS credential vault. The current implementation refreshes Firebase sessions and caches short-lived ID tokens for cloud API calls. It does not yet sync Firestore data or provide a dedicated sign-out/revocation screen; do not present those features as complete.
