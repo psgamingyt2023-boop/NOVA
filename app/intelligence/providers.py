@@ -30,6 +30,21 @@ DEFAULT_GEMINI_FALLBACKS = (
 )
 
 
+def claude_model_candidates(prompt=""):
+    """Return a coding-strong Claude model chain when paid routing is explicitly enabled."""
+    coding = "NOVA SPECIALIST ROLE: CODING" in str(prompt) or "NOVA CODE STUDIO" in str(prompt)
+    configured = os.getenv("NOVA_CLAUDE_MODEL", "").strip()
+    primary = configured or (
+        os.getenv("NOVA_CLAUDE_CODING_MODEL", "claude-opus-5-5").strip()
+        if coding else "claude-sonnet-5"
+    )
+    fallback = (
+        ["claude-sonnet-5", "claude-sonnet-4-6"]
+        if coding else ["claude-haiku-4-5-20251001"]
+    )
+    return list(dict.fromkeys([primary, *fallback]))
+
+
 def gemini_model_candidates(prompt=""):
     """Return an ordered, free-tier-first model chain; no paid model is auto-selected."""
     primary = os.getenv("NOVA_GEMINI_MODEL", DEFAULT_GEMINI_MODEL).strip()
@@ -215,7 +230,7 @@ def ask_openai(prompt, history=None):
     return answer
 
 
-def ask_claude(prompt, history=None):
+def ask_claude(prompt, history=None, model=None):
     key = get_secret("ANTHROPIC_API_KEY")
     if not key:
         raise ProviderNotConfigured("ANTHROPIC_API_KEY is not configured.")
@@ -228,7 +243,7 @@ def ask_claude(prompt, history=None):
         "https://api.anthropic.com/v1/messages",
         {"x-api-key": key, "anthropic-version": "2023-06-01"},
         {
-            "model": os.getenv("NOVA_CLAUDE_MODEL", "claude-haiku-4-5-20251001"),
+            "model": model or (os.getenv("NOVA_CLAUDE_MODEL") or ("claude-opus-5-5" if "NOVA SPECIALIST ROLE: CODING" in prompt or "NOVA CODE STUDIO" in prompt else "claude-sonnet-5")),
             "max_tokens": 8192 if "NOVA CODE STUDIO" in prompt else 1200,
             "system": SYSTEM_PERSONALITY,
             "messages": messages,
@@ -461,7 +476,12 @@ def ask_ai(prompt, history=None):
             if provider == "openai":
                 return provider, ask_openai(prompt, history)
             if provider == "claude":
-                return provider, ask_claude(prompt, history)
+                for model in claude_model_candidates(prompt):
+                    try:
+                        return provider, ask_claude(prompt, history, model=model)
+                    except ProviderRequestError as error:
+                        failures.append(f"claude ({model}): " + str(error))
+                continue
             for model in gemini_model_candidates(prompt):
                 try:
                     return "gemini", ask_gemini(prompt, history, model=model)
