@@ -335,3 +335,48 @@ def test_structured_code_ensemble_skips_review_without_gemini_key(monkeypatch):
         "NOVA CODE STUDIO: build", inference=fake_inference
     )[0] == "cloud"
     assert len(calls) == 1
+
+
+
+def test_openai_responses_adapter_uses_secure_header_and_current_api(monkeypatch):
+    monkeypatch.setattr(providers, "get_secret", lambda name: "test-openai-key")
+    captured = {}
+    def fake_post(url, headers, payload, timeout=35):
+        captured.update({"url": url, "headers": headers, "payload": payload, "timeout": timeout})
+        return {"output_text": "OpenAI answer"}
+    monkeypatch.setattr(providers, "_post_json", fake_post)
+    assert providers.ask_openai("Explain this") == "OpenAI answer"
+    assert captured["url"] == "https://api.openai.com/v1/responses"
+    assert captured["headers"]["Authorization"] == "Bearer test-openai-key"
+    assert captured["payload"]["model"] == "gpt-6.2-sol"
+    assert captured["payload"]["instructions"]
+    assert captured["timeout"] == 60
+
+
+def test_openai_is_only_selected_when_paid_providers_are_explicitly_enabled(monkeypatch):
+    monkeypatch.setattr(providers, "get_secret", lambda name: "configured" if name == "OPENAI_API_KEY" else None)
+    monkeypatch.delenv("NOVA_ALLOW_PAID_PROVIDERS", raising=False)
+    assert providers.choose_provider("Please code a desktop app") == "gemini"
+    monkeypatch.setenv("NOVA_ALLOW_PAID_PROVIDERS", "true")
+    assert providers.choose_provider("Please code a desktop app") == "openai"
+
+
+def test_openai_failure_falls_back_to_free_gemini(monkeypatch):
+    monkeypatch.delenv("NOVA_CLOUD_URL", raising=False)
+    monkeypatch.delenv("NOVA_CLOUD_ACCESS_TOKEN", raising=False)
+    monkeypatch.setenv("NOVA_ALLOW_PAID_PROVIDERS", "true")
+    monkeypatch.setattr(
+        providers, "get_secret",
+        lambda name: "configured" if name in {"OPENAI_API_KEY", "GEMINI_API_KEY"} else None,
+    )
+    monkeypatch.setattr(
+        providers, "ask_openai",
+        lambda *args, **kwargs: (_ for _ in ()).throw(
+            providers.ProviderRequestError("OpenAI unavailable")
+        ),
+    )
+    monkeypatch.setattr(
+        providers, "ask_gemini",
+        lambda prompt, history=None, model=None: "Free Gemini fallback",
+    )
+    assert providers.ask_ai("Please write code") == ("gemini", "Free Gemini fallback")
