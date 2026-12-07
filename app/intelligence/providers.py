@@ -22,6 +22,23 @@ class ProviderRequestError(RuntimeError):
 
 
 DEFAULT_OLLAMA_MODEL = "qwen2.5:3b"
+DEFAULT_GEMINI_MODEL = "gemini-3.8-flash"
+DEFAULT_GEMINI_FALLBACKS = (
+    "gemini-3.7-flash",
+    "gemini-3.6-flash",
+    "gemini-2.5-flash",
+)
+
+
+def gemini_model_candidates(prompt=""):
+    """Return an ordered, free-tier-first model chain; no paid model is auto-selected."""
+    primary = os.getenv("NOVA_GEMINI_MODEL", DEFAULT_GEMINI_MODEL).strip()
+    configured = os.getenv("NOVA_GEMINI_FALLBACK_MODELS", "").strip()
+    fallbacks = (
+        [item.strip() for item in configured.split(",") if item.strip()]
+        if configured else list(DEFAULT_GEMINI_FALLBACKS)
+    )
+    return list(dict.fromkeys([primary, *fallbacks]))
 
 
 def _get_json(url, timeout=0.6):
@@ -72,7 +89,8 @@ def choose_provider(prompt):
         prompt,
         flags=re.IGNORECASE,
     )
-    return "claude" if deep else "gemini"
+    paid_allowed = os.getenv("NOVA_ALLOW_PAID_PROVIDERS", "").casefold() in {"1", "true", "yes", "on"}
+    return "claude" if deep and paid_allowed else "gemini"
 
 
 def _post_json(url, headers, payload, timeout=35):
@@ -153,7 +171,7 @@ def ask_claude(prompt, history=None):
     ).strip()
 
 
-def ask_gemini(prompt, history=None):
+def ask_gemini(prompt, history=None, model=None):
     key = get_secret("GEMINI_API_KEY")
     if not key:
         raise ProviderNotConfigured("GEMINI_API_KEY is not configured.")
@@ -169,7 +187,7 @@ def ask_gemini(prompt, history=None):
     contents.append({"role": "user", "parts": [{"text": prompt[:12000]}]})
     result = _post_json(
         "https://generativelanguage.googleapis.com/v1beta/models/"
-        + os.getenv("NOVA_GEMINI_MODEL", "gemini-2.5-flash")
+        + (model or os.getenv("NOVA_GEMINI_MODEL", DEFAULT_GEMINI_MODEL))
         + ":generateContent",
         {"x-goog-api-key": key},
         {
@@ -269,16 +287,23 @@ def ask_ai(prompt, history=None):
             failures.append("NOVA Cloud: " + str(error))
 
     preferred = choose_provider(prompt)
-    ordered = [preferred, "gemini" if preferred == "claude" else "claude"]
+    ordered = [preferred]
+    if preferred == "claude":
+        ordered.append("gemini")
     for provider in ordered:
         if not status[f"{provider}_configured"]:
             continue
-        try:
-            if provider == "claude":
+        if provider == "claude":
+            try:
                 return provider, ask_claude(prompt, history)
-            return provider, ask_gemini(prompt, history)
-        except ProviderRequestError as error:
-            failures.append(provider + ": " + str(error))
+            except ProviderRequestError as error:
+                failures.append(provider + ": " + str(error))
+                continue
+        for model in gemini_model_candidates(prompt):
+            try:
+                return "gemini", ask_gemini(prompt, history, model=model)
+            except ProviderRequestError as error:
+                failures.append(f"gemini ({model}): " + str(error))
 
     if failures:
         raise ProviderRequestError(
