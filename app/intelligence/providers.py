@@ -169,6 +169,46 @@ def ask_ollama(prompt, history=None):
     return answer
 
 
+def ask_openai(prompt, history=None):
+    """Use OpenAI's current Responses API when an account owner configured a key."""
+    key = get_secret("OPENAI_API_KEY")
+    if not key:
+        raise ProviderNotConfigured("OPENAI_API_KEY is not configured.")
+    messages = []
+    for item in (history or [])[-12:]:
+        if item.get("role") in ("user", "assistant") and item.get("content"):
+            messages.append({
+                "role": item["role"],
+                "content": str(item["content"])[:12000],
+            })
+    messages.append({"role": "user", "content": str(prompt)[:24000]})
+    result = _post_json(
+        "https://api.openai.com/v1/responses",
+        {"Authorization": "Bearer " + key},
+        {
+            "model": os.getenv("NOVA_OPENAI_MODEL", "gpt-6.2-sol"),
+            "instructions": SYSTEM_PERSONALITY,
+            "input": messages,
+            "max_output_tokens": 8192 if "NOVA CODE STUDIO" in prompt else 1200,
+        },
+        timeout=60,
+    )
+    answer = str(result.get("output_text") or "").strip()
+    if not answer:
+        parts = []
+        for item in result.get("output", []):
+            if item.get("type") == "message":
+                parts.extend(
+                    part.get("text", "")
+                    for part in item.get("content", [])
+                    if part.get("type") == "output_text"
+                )
+        answer = "".join(parts).strip()
+    if not answer:
+        raise ProviderRequestError("OpenAI returned an empty response.")
+    return answer
+
+
 def ask_claude(prompt, history=None):
     key = get_secret("ANTHROPIC_API_KEY")
     if not key:
