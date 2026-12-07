@@ -91,7 +91,11 @@ def parse_project_spec(response):
         raw_path, content = item["path"], item["content"]
         if not isinstance(raw_path, str) or not isinstance(content, str):
             raise ProjectSpecError(f"File {index} path and content must be text.")
-        if not raw_path or len(raw_path) > 180 or "\\" in raw_path or "\x00" in raw_path:
+        if (
+            not raw_path or len(raw_path) > 180 or "\\" in raw_path
+            or "\x00" in raw_path or re.match(r"^[A-Za-z]:", raw_path)
+            or ":" in raw_path
+        ):
             raise ProjectSpecError(f"File {index} has an invalid path.")
         path = PurePosixPath(raw_path)
         if path.is_absolute() or any(part in ("", ".", "..") for part in path.parts):
@@ -103,10 +107,17 @@ def parse_project_spec(response):
         suffix = path.suffix.casefold() or (".gitignore" if path.name == ".gitignore" else "")
         if suffix not in ALLOWED_SUFFIXES:
             raise ProjectSpecError(f"File {index} uses an unsupported file type: {suffix or '(none)'}.")
+        if any(part.rstrip(" .") != part or part.upper() in {
+            "CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)),
+            *(f"LPT{i}" for i in range(1, 10)),
+        } for part in path.parts):
+            raise ProjectSpecError(f"File {index} contains a Windows-reserved path component.")
         normalized = path.as_posix()
-        if normalized in seen:
+        if normalized.casefold() in seen:
             raise ProjectSpecError(f"Duplicate project path: {normalized}")
-        seen.add(normalized)
+        seen.add(normalized.casefold())
+        if "\x00" in content:
+            raise ProjectSpecError(f"{normalized} contains a null byte.")
         encoded_size = len(content.encode("utf-8"))
         if encoded_size > MAX_FILE_BYTES:
             raise ProjectSpecError(f"{normalized} exceeds the per-file size limit.")
@@ -120,14 +131,14 @@ def parse_project_spec(response):
 def create_project(spec, projects_dir):
     if not isinstance(spec, ProjectSpec):
         raise TypeError("spec must be a validated ProjectSpec.")
-    root = Path(projects_dir)
-    root.mkdir(parents=True, exist_ok=True)
-    root = root.resolve()
-    if root.is_symlink() or not root.is_dir():
+    original_root = Path(projects_dir)
+    original_root.mkdir(parents=True, exist_ok=True)
+    if original_root.is_symlink() or not original_root.is_dir():
         raise ProjectSpecError("NOVA Projects location must be a normal directory.")
+    root = original_root.resolve()
     destination = root / spec.name
     suffix = 2
-    while destination.exists():
+    while destination.exists() or destination.is_symlink():
         destination = root / f"{spec.name}-{suffix}"
         suffix += 1
     staging = Path(tempfile.mkdtemp(prefix=".nova-stage-", dir=str(root)))
