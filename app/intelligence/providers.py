@@ -10,6 +10,7 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 from app.core.personality import SYSTEM_PERSONALITY
+from app.core.credentials import get_secret
 
 
 class ProviderNotConfigured(RuntimeError):
@@ -58,8 +59,8 @@ def provider_status():
         "ollama_available": local["available"],
         "ollama_model_available": local["model_available"],
         "ollama_model": local["model"],
-        "claude_configured": bool(os.getenv("ANTHROPIC_API_KEY")),
-        "gemini_configured": bool(os.getenv("GEMINI_API_KEY")),
+        "claude_configured": bool(get_secret("ANTHROPIC_API_KEY")),
+        "gemini_configured": bool(get_secret("GEMINI_API_KEY")),
     }
 
 
@@ -128,7 +129,7 @@ def ask_ollama(prompt, history=None):
 
 
 def ask_claude(prompt, history=None):
-    key = os.getenv("ANTHROPIC_API_KEY")
+    key = get_secret("ANTHROPIC_API_KEY")
     if not key:
         raise ProviderNotConfigured("ANTHROPIC_API_KEY is not configured.")
     messages = []
@@ -153,7 +154,7 @@ def ask_claude(prompt, history=None):
 
 
 def ask_gemini(prompt, history=None):
-    key = os.getenv("GEMINI_API_KEY")
+    key = get_secret("GEMINI_API_KEY")
     if not key:
         raise ProviderNotConfigured("GEMINI_API_KEY is not configured.")
     contents = []
