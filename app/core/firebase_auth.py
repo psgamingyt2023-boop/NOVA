@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from threading import Event
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
-from app.core.credentials import set_secret
+from app.core.credentials import get_secret, set_secret
 
 GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
@@ -164,4 +164,34 @@ def google_sign_in(firebase_api_key: str, desktop_client_id: str, timeout=180, c
         email=str(firebase.get("email") or ""),
         display_name=str(firebase.get("displayName") or ""),
         expires_in=int(firebase.get("expiresIn") or 3600),
+    )
+
+def refresh_firebase_session(firebase_api_key: str) -> FirebaseUser:
+    """Restore an existing Firebase session using its OS-vault refresh token."""
+    api_key = str(firebase_api_key or "").strip()
+    refresh_token = get_secret("FIREBASE_REFRESH_TOKEN")
+    if not api_key or not refresh_token:
+        raise RuntimeError("No saved Firebase session is available.")
+    token = _post_form(
+        "https://securetoken.googleapis.com/v1/token?key=" + urllib.parse.quote(api_key),
+        {"grant_type": "refresh_token", "refresh_token": refresh_token},
+    )
+    id_token = token.get("id_token")
+    rotated_refresh = token.get("refresh_token")
+    uid = token.get("user_id")
+    if not id_token or not rotated_refresh or not uid:
+        raise RuntimeError("Firebase could not restore the saved session.")
+    set_secret("FIREBASE_REFRESH_TOKEN", rotated_refresh)
+    account = _post_json(
+        "https://identitytoolkit.googleapis.com/v1/accounts:lookup?key="
+        + urllib.parse.quote(api_key),
+        {"idToken": id_token},
+    )
+    users = account.get("users") or []
+    profile = users[0] if users else {}
+    return FirebaseUser(
+        uid=str(uid),
+        email=str(profile.get("email") or ""),
+        display_name=str(profile.get("displayName") or ""),
+        expires_in=int(token.get("expires_in") or 3600),
     )
