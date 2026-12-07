@@ -22,6 +22,7 @@ from app.intelligence.ollama_setup import OllamaModelWorker
 from app.core.memory_store import MemoryStore, suggest_memory, infer_category
 from app.core.language import detect_language_command, language_instruction, localize_local_reply
 from app.core.credentials import set_secret
+from app.core.firebase_auth_worker import FirebaseAuthWorker
 from app.intelligence.worker import AIRequestWorker
 from app.platform.windows_actions import open_allowed_target, parse_local_command
 from app.platform.diagnostics import get_system_report
@@ -47,6 +48,7 @@ class MainWindow(QWidget):
         self.memory_store = MemoryStore(Path(app_data) / "memory.sqlite3")
         self.selected_folder = self.settings.value("files/folder", "", str) or None
         self.worker = None
+        self.firebase_auth_worker = None
         self.ai_worker = None
         self.voice_worker = None
         self.speech_worker = None
@@ -151,6 +153,13 @@ class MainWindow(QWidget):
         content.addWidget(detail)
         content.addStretch()
         layout.addWidget(panel, 1)
+        self.google_signin_button = QPushButton("Continue with Google")
+        self.google_signin_button.clicked.connect(self.configure_and_sign_in)
+        layout.addWidget(self.google_signin_button, 0, Qt.AlignmentFlag.AlignHCenter)
+        self.firebase_status_label = QLabel("Google sign-in is optional until Firebase is configured.")
+        self.firebase_status_label.setObjectName("muted")
+        self.firebase_status_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(self.firebase_status_label)
         return page
 
     def _build_chat_tab(self):
@@ -247,6 +256,59 @@ class MainWindow(QWidget):
             f'<p><span style="color:#70BFFF"><b>{safe_speaker}</b></span><br>'
             f'<span style="color:#EAF2FF">{safe_message}</span></p>'
         )
+
+    def configure_and_sign_in(self):
+        """Configure public Firebase/OAuth identifiers once, then sign in via PKCE."""
+        api_key = self.settings.value("firebase/api_key", "", str) or os.getenv("NOVA_FIREBASE_API_KEY", "")
+        client_id = self.settings.value("firebase/google_client_id", "", str) or os.getenv("NOVA_GOOGLE_CLIENT_ID", "")
+        if not api_key:
+            QDesktopServices.openUrl(QUrl("https://console.firebase.google.com/"))
+            api_key, accepted = QInputDialog.getText(
+                self, "Firebase setup", "Paste the Firebase project's Web API key:"
+            )
+            if not accepted or not api_key.strip():
+                return
+            self.settings.setValue("firebase/api_key", api_key.strip())
+        if not client_id:
+            QDesktopServices.openUrl(QUrl("https://console.cloud.google.com/apis/credentials"))
+            client_id, accepted = QInputDialog.getText(
+                self, "Google OAuth setup",
+                "Paste the OAuth 2.0 Client ID created for a Desktop application:"
+            )
+            if not accepted or not client_id.strip():
+                return
+            self.settings.setValue("firebase/google_client_id", client_id.strip())
+        if self.firebase_auth_worker and self.firebase_auth_worker.isRunning():
+            return
+        self.google_signin_button.setEnabled(False)
+        self.firebase_status_label.setText("Opening Google sign-in in your browser…")
+        self.status.setText("Waiting for Google sign-in")
+        worker = FirebaseAuthWorker(api_key.strip(), client_id.strip(), self)
+        self.firebase_auth_worker = worker
+        worker.completed.connect(self.on_firebase_sign_in_completed)
+        worker.failed.connect(self.on_firebase_sign_in_failed)
+        worker.finished.connect(lambda worker=worker: self._clear_firebase_auth_worker(worker))
+        worker.start()
+
+    def _clear_firebase_auth_worker(self, worker):
+        if self.firebase_auth_worker is worker:
+            self.firebase_auth_worker = None
+        self.google_signin_button.setEnabled(True)
+
+    def on_firebase_sign_in_completed(self, user):
+        label = user.display_name or user.email or "Google account"
+        self.firebase_status_label.setText("Signed in · " + label)
+        self.status.setText("Firebase Authentication connected.")
+        QMessageBox.information(
+            self, "NOVA sign-in complete",
+            "Google sign-in succeeded through Firebase Authentication. "
+            "AI inference is a separate connection and must be configured independently.",
+        )
+
+    def on_firebase_sign_in_failed(self, message):
+        self.firebase_status_label.setText("Google sign-in not connected.")
+        self.status.setText("Firebase sign-in failed.")
+        QMessageBox.warning(self, "NOVA Google sign-in", message)
 
     def configure_gemini_key(self):
         """Store a user-supplied Gemini key in the OS credential vault."""
