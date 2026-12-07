@@ -8,7 +8,7 @@ from PySide6.QtGui import QDesktopServices, QFont, QPixmap
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton,
     QFrame, QTabWidget, QFileDialog, QListWidget, QListWidgetItem,
-    QProgressBar, QCheckBox, QTextBrowser, QMessageBox, QPlainTextEdit, QComboBox, QDialog, QSpinBox, QInputDialog,
+    QProgressBar, QCheckBox, QTextBrowser, QMessageBox, QPlainTextEdit, QComboBox, QDialog, QSpinBox, QInputDialog, QMenu,
 )
 
 from app.file_intelligence.indexer import search_index, list_files_by_extension
@@ -30,6 +30,7 @@ from app.platform.desktop_automation import (parse_automation_command, open_webs
 from app.voice.listener import VoiceListener
 from app.voice.model_download import VoiceModelDownloadWorker, MODEL_NAME
 from app.voice.speaker import SpeechWorker
+from app.ui.orb_window import OrbCanvas
 from app.agent.worker import AgentPlanningWorker, AgentExecutionWorker
 from app.agent.task_supervisor import TaskSupervisor
 
@@ -111,17 +112,25 @@ class MainWindow(QWidget):
         header.addWidget(title)
         header.addStretch()
         header.addWidget(sub)
+        self.menu_button = QPushButton("☰")
+        self.menu_button.setFixedWidth(46)
+        self.menu_button.setToolTip("NOVA tools and settings")
+        self.menu_button.clicked.connect(self.show_tools_menu)
+        header.addWidget(self.menu_button)
         outer.addLayout(header)
 
         self.tabs = QTabWidget()
         self.tabs.addTab(self._build_home_tab(), "Overview")
-        self.tabs.addTab(self._build_chat_tab(), "Assistant")
+        self.chat_tab = self._build_chat_tab()
+        self.tabs.addTab(self.chat_tab, "Assistant")
         self.tabs.addTab(self._build_cloud_tasks_tab(), "Cloud Tasks")
         self.tabs.addTab(self._build_files_tab(), "File intelligence")
         self.tabs.addTab(self._build_tools_tab(), "PC tools")
         self.tabs.addTab(self._build_automation_tab(), "Automation")
         self.tabs.addTab(self._build_memory_tab(), "Memory")
         self.tabs.addTab(self._build_voice_tab(), "Voice")
+        self.tabs.tabBar().hide()
+        self.tabs.setCurrentWidget(self.chat_tab)
         outer.addWidget(self.tabs, 1)
         self.status = QLabel("Ready · local tools available")
         self.status.setObjectName("muted")
@@ -155,10 +164,12 @@ class MainWindow(QWidget):
         layout.addWidget(panel, 1)
         self.google_signin_button = QPushButton("Continue with Google")
         self.google_signin_button.clicked.connect(self.configure_and_sign_in)
+        self.google_signin_button.hide()
         layout.addWidget(self.google_signin_button, 0, Qt.AlignmentFlag.AlignHCenter)
         self.firebase_status_label = QLabel("Google sign-in is optional until Firebase is configured.")
         self.firebase_status_label.setObjectName("muted")
         self.firebase_status_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.firebase_status_label.hide()
         layout.addWidget(self.firebase_status_label)
         return page
 
@@ -174,6 +185,18 @@ class MainWindow(QWidget):
         note.setObjectName("muted")
         note.setWordWrap(True)
         layout.addWidget(heading)
+        orb_row = QHBoxLayout()
+        orb_row.addStretch()
+        self.main_orb = OrbCanvas()
+        self.main_orb.setFixedSize(132, 132)
+        self.main_orb.start_animation()
+        orb_row.addWidget(self.main_orb)
+        orb_row.addStretch()
+        layout.addLayout(orb_row)
+        self.orb_status_label = QLabel("READY · LOCAL CONTROLS AVAILABLE")
+        self.orb_status_label.setObjectName("muted")
+        self.orb_status_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(self.orb_status_label)
         layout.addWidget(note)
         self.chat_view = QTextBrowser()
         self.chat_view.setOpenExternalLinks(False)
@@ -195,12 +218,15 @@ class MainWindow(QWidget):
         self.gemini_setup_button = QPushButton("Connect free-tier Gemini AI")
         self.gemini_setup_button.clicked.connect(self.configure_gemini_key)
         self.gemini_setup_button.setVisible(not provider["gemini_configured"])
+        self.gemini_setup_button.hide()
         layout.addWidget(self.gemini_setup_button)
         self.cloud_permission_button = QPushButton("Disable cloud AI permission")
         self.cloud_permission_button.clicked.connect(self.revoke_cloud_consent)
         self.cloud_permission_button.setVisible(
             self.settings.value("privacy/cloud_ai_consent", False, bool)
         )
+        self.cloud_permission_button.hide()
+        self.provider_label.hide()
         layout.addWidget(self.cloud_permission_button)
         setup_row = QHBoxLayout()
         self.ollama_install_button = QPushButton("Install Ollama (free)")
@@ -256,6 +282,33 @@ class MainWindow(QWidget):
             f'<p><span style="color:#70BFFF"><b>{safe_speaker}</b></span><br>'
             f'<span style="color:#EAF2FF">{safe_message}</span></p>'
         )
+
+    def show_tools_menu(self):
+        menu = QMenu(self)
+        sections = [
+            ("Assistant", self.chat_tab),
+            ("Overview", self.tabs.widget(0)),
+            ("Cloud Tasks", self.tabs.widget(2)),
+            ("File Search", self.tabs.widget(3)),
+            ("PC Tools", self.tabs.widget(4)),
+            ("Automation", self.tabs.widget(5)),
+            ("Memory", self.tabs.widget(6)),
+            ("Voice & Microphone", self.tabs.widget(7)),
+        ]
+        for label, page in sections:
+            action = menu.addAction(label)
+            action.triggered.connect(
+                lambda checked=False, page=page: self.tabs.setCurrentWidget(page)
+            )
+        menu.addSeparator()
+        sign_in = menu.addAction("Continue with Google")
+        sign_in.triggered.connect(self.configure_and_sign_in)
+        gemini = menu.addAction("Connect Gemini AI")
+        gemini.triggered.connect(self.configure_gemini_key)
+        consent = menu.addAction("Disable cloud AI permission")
+        consent.setEnabled(self.settings.value("privacy/cloud_ai_consent", False, bool))
+        consent.triggered.connect(self.revoke_cloud_consent)
+        menu.exec(self.menu_button.mapToGlobal(self.menu_button.rect().bottomLeft()))
 
     def configure_and_sign_in(self):
         """Configure public Firebase/OAuth identifiers once, then sign in via PKCE."""
@@ -1670,7 +1723,7 @@ class MainWindow(QWidget):
             if self.speak_replies.isChecked():
                 self.speak("Certainly, Sir. Stop requested.")
             return
-        self.tabs.setCurrentWidget(self.tabs.widget(1))
+        self.tabs.setCurrentWidget(self.chat_tab)
         if parse_automation_command(text):
             self.chat_input.setText(text)
             self.send_chat()
