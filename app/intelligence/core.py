@@ -10,6 +10,7 @@ from typing import Callable
 
 from app.intelligence.providers import ask_ai
 from app.agent.planner import plan_with_ai
+from app.intelligence.specialists import specialist_prompt, select_specialist
 
 
 CORE_DIRECTIVE = """NOVA CORE CONTROL:
@@ -84,9 +85,10 @@ class NOVAEngine:
         local = self.handle_local(prompt)
         if local:
             return "local", local.answer
-        self.last_intent = "general"
+        specialist = select_specialist(prompt)
+        self.last_intent = specialist.name
         provider, answer = self._inference(
-            CORE_DIRECTIVE + "\n\nNOVA task for this turn:\n" + str(prompt),
+            CORE_DIRECTIVE + "\n\n" + specialist_prompt(prompt),
             history=history or [],
         )
         return provider, self._validate_response(answer)
@@ -95,5 +97,5 @@ class NOVAEngine:
         """NOVA owns planning and validates specialist-proposed structured steps."""
         self.last_intent = "desktop_task"
         def request_specialist(prompt):
-            return self._inference(CORE_DIRECTIVE + "\n\n" + prompt, history=[])
+            return self._inference(CORE_DIRECTIVE + "\n\n" + specialist_prompt(prompt), history=[])
         return plan_with_ai(task, request_specialist)
