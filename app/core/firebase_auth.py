@@ -12,11 +12,24 @@ import secrets
 import time
 import urllib.parse
 import urllib.request
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from threading import Lock
 from threading import Event
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 from app.core.credentials import get_secret, set_secret
+
+_SESSION_LOCK = Lock()
+_SESSION_ID_TOKEN = ""
+_SESSION_VALID_UNTIL = 0.0
+
+
+def _cache_id_token(token: str, expires_in: int):
+    global _SESSION_ID_TOKEN, _SESSION_VALID_UNTIL
+    with _SESSION_LOCK:
+        _SESSION_ID_TOKEN = token
+        _SESSION_VALID_UNTIL = time.monotonic() + max(60, int(expires_in) - 120)
+
 
 GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
@@ -56,6 +69,7 @@ class FirebaseUser:
     email: str
     display_name: str
     expires_in: int
+    id_token: str = field(repr=False)
 
 
 class _CallbackServer(HTTPServer):
@@ -159,11 +173,15 @@ def google_sign_in(firebase_api_key: str, desktop_client_id: str, timeout=180, c
     if not refresh_token or not firebase.get("localId"):
         raise RuntimeError("Firebase Authentication did not return a valid user session.")
     set_secret("FIREBASE_REFRESH_TOKEN", refresh_token)
+    set_secret("FIREBASE_WEB_API_KEY", api_key)
+    expires_in = int(firebase.get("expiresIn") or 3600)
+    _cache_id_token(str(firebase["idToken"]), expires_in)
     return FirebaseUser(
         uid=str(firebase["localId"]),
         email=str(firebase.get("email") or ""),
         display_name=str(firebase.get("displayName") or ""),
-        expires_in=int(firebase.get("expiresIn") or 3600),
+        expires_in=expires_in,
+        id_token=str(firebase["idToken"]),
     )
 
 def refresh_firebase_session(firebase_api_key: str) -> FirebaseUser:
@@ -182,6 +200,9 @@ def refresh_firebase_session(firebase_api_key: str) -> FirebaseUser:
     if not id_token or not rotated_refresh or not uid:
         raise RuntimeError("Firebase could not restore the saved session.")
     set_secret("FIREBASE_REFRESH_TOKEN", rotated_refresh)
+    set_secret("FIREBASE_WEB_API_KEY", api_key)
+    expires_in = int(token.get("expires_in") or 3600)
+    _cache_id_token(str(id_token), expires_in)
     account = _post_json(
         "https://identitytoolkit.googleapis.com/v1/accounts:lookup?key="
         + urllib.parse.quote(api_key),
@@ -193,5 +214,17 @@ def refresh_firebase_session(firebase_api_key: str) -> FirebaseUser:
         uid=str(uid),
         email=str(profile.get("email") or ""),
         display_name=str(profile.get("displayName") or ""),
-        expires_in=int(token.get("expires_in") or 3600),
+        expires_in=expires_in,
+        id_token=str(id_token),
     )
+
+
+def get_firebase_id_token() -> str:
+    """Return a cached short-lived Firebase ID token, refreshing it when needed."""
+    with _SESSION_LOCK:
+        if _SESSION_ID_TOKEN and time.monotonic() < _SESSION_VALID_UNTIL:
+            return _SESSION_ID_TOKEN
+    api_key = get_secret("FIREBASE_WEB_API_KEY")
+    if not api_key:
+        raise RuntimeError("Firebase is not connected. Sign in with Google first.")
+    return refresh_firebase_session(api_key).id_token
