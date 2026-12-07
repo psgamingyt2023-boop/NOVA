@@ -11,13 +11,13 @@ The Windows app should feel like a polished, voice-first JARVIS-inspired prototy
 ## First-run experience
 
 1. Installer completes and launches NOVA.
-2. A focused welcome screen explains microphone, cloud AI and local PC permissions in plain language.
-3. One **Continue with Google** button starts the system-browser OAuth 2.0 Authorization Code flow with PKCE using a Google OAuth Desktop client.
-4. NOVA validates callback state, exchanges the code, and sends a short-lived Google OIDC ID token to the configured NOVA service. Refresh credentials are stored in Windows Credential Manager, never in source code or plain settings.
+2. A focused welcome popup explains microphone, cloud AI and local PC permissions in plain language, with **Continue with Google** and **Use local mode** choices.
+3. Continue with Google starts the system-browser OAuth 2.0 Authorization Code flow with PKCE using a Google OAuth Desktop client, then exchanges the Google ID token through Firebase Authentication.
+4. NOVA validates callback state, exchanges the code, and sends the Google OIDC ID token to Firebase Authentication. The Firebase refresh token is stored in Windows Credential Manager, never in source code or plain settings, and restored on later launches.
 5. After successful sign-in, NOVA opens the main assistant screen and offers microphone permission. Microphone access is explicit and visible.
-6. If the Google OAuth client ID or NOVA service URL is not configured, NOVA must show a precise setup error and a working local/demo mode. It must never display a dead-end login prompt or pretend sign-in succeeded.
+6. If Firebase Web API key or Google OAuth Desktop client ID is not configured, NOVA must guide the user to configure them and preserve a working local/demo mode. It must never display a dead-end login prompt or pretend sign-in succeeded.
 
-Google sign-in identifies the user; it does not itself provide an AI model, hosting, or free inference. The service must separately be configured with a server-side inference provider. Provider keys must never be embedded in the installer or desktop client. Any billable inference needs a disclosed limit and account-owner approval.
+Google sign-in identifies the user; it does not itself provide an AI model, hosting, or free inference. Gemini inference is configured separately and its key is stored in Windows Credential Manager. Firebase Firestore sync remains optional and is not yet implemented. Provider free-tier limits must be disclosed. Any billable inference needs a disclosed limit and account-owner approval.
 
 ## Main interface
 
@@ -51,7 +51,7 @@ Google sign-in identifies the user; it does not itself provide an AI model, host
 
 - One orchestration layer: intent routing, conversation, memory retrieval, specialist calls, task plans, action registry, permission checks, execution, verification and progress reporting.
 - Local deterministic capabilities work without sign-in: greetings, help, app launch allowlist, read-only diagnostics and local file search.
-- Cloud reasoning is optional and only active after successful Google sign-in plus configured service/provider. Provide a clear offline/local status rather than a login loop.
+- Cloud reasoning is optional and only active after user consent plus a configured Gemini/provider credential. Firebase sign-in is identity, not inference. Provide a clear offline/local status rather than a login loop.
 - PC actions are typed, schema-validated and allowlisted. Never execute arbitrary model-generated shell or PowerShell.
 - Each multi-step plan is previewed. Sensitive actions (installing software, changing settings, moving/deleting files, sending messages, purchases, account changes) require specific confirmation immediately before execution.
 - Use visible foreground automation; never secretly take over the cursor. Pause on user activity and provide an emergency stop.
