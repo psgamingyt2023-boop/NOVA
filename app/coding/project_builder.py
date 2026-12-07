@@ -54,7 +54,9 @@ _QUESTION_PREFIX = re.compile(
 def is_project_build_request(text):
     """Recognize direct build requests without hijacking how-to questions."""
     value = " ".join(str(text or "").strip().split())
-    if not value or _QUESTION_PREFIX.match(value):
+    if not value or _QUESTION_PREFIX.match(value) or re.search(
+        r"\\bhow\\s+(?:do\\s+i|can\\s+i|to)\\b", value, re.I
+    ):
         return False
     return bool(_BUILD_VERBS.search(value) and _PROJECT_ARTIFACTS.search(value))
 
