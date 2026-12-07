@@ -33,6 +33,8 @@ from app.voice.speaker import SpeechWorker
 from app.ui.orb_window import OrbCanvas
 from app.agent.worker import AgentPlanningWorker, AgentExecutionWorker
 from app.agent.task_supervisor import TaskSupervisor
+from app.coding.project_builder import create_project
+from app.coding.worker import CodeProjectWorker
 
 
 class MainWindow(QWidget):
@@ -56,6 +58,7 @@ class MainWindow(QWidget):
         self.speech_worker = None
         self.agent_planning_worker = None
         self.agent_execution_worker = None
+        self.code_project_worker = None
         self.agent_supervisor = None
         self.agent_paused = False
         try:
@@ -132,6 +135,8 @@ class MainWindow(QWidget):
         self.tabs.addTab(self._build_automation_tab(), "Automation")
         self.tabs.addTab(self._build_memory_tab(), "Memory")
         self.tabs.addTab(self._build_voice_tab(), "Voice")
+        self.code_tab = self._build_code_tab()
+        self.tabs.addTab(self.code_tab, "Code Studio")
         self.tabs.tabBar().hide()
         self.tabs.currentChanged.connect(self._on_primary_page_changed)
         self.tabs.setCurrentWidget(self.chat_tab)
@@ -342,6 +347,7 @@ class MainWindow(QWidget):
             ("Automation", self.tabs.widget(5)),
             ("Memory", self.tabs.widget(6)),
             ("Voice & Microphone", self.tabs.widget(7)),
+            ("Code Studio", self.code_tab),
         ]
         for label, page in sections:
             action = menu.addAction(label)
@@ -673,6 +679,9 @@ class MainWindow(QWidget):
             stopped = True
         if self.agent_planning_worker and self.agent_planning_worker.isRunning():
             self.agent_planning_worker.cancel()
+            stopped = True
+        if self.code_project_worker and self.code_project_worker.isRunning():
+            self.code_project_worker.cancel()
             stopped = True
         if self.ai_worker and self.ai_worker.isRunning():
             self.ai_worker.cancel()
