@@ -1,0 +1,38 @@
+# NOVA Firebase + free-first intelligence architecture
+
+Status: implementation decision record. This is not a claim that Firebase or a model is already configured.
+
+## Responsibilities
+
+- Firebase Authentication: Google sign-in and identity only. Use the desktop OAuth flow with PKCE; validate state, use a loopback callback, and never embed a client secret.
+- Cloud Firestore: optional sync for user-approved settings and memory metadata. Keep local SQLite as the offline source of truth. Do not sync file contents, transcripts, or microphone audio by default.
+- Firebase App Check / Rules: enforce authenticated, least-privilege access for configured Firebase resources. Firestore rules must deny access by default and scope every document to the authenticated UID.
+- Reasoning engine: Gemini API (AI Studio free quota where available) is a separate inference service, not Firebase Authentication. NOVA's provider adapter calls it only when configured and consented. Free quotas, model availability, geographic eligibility and rate limits can change.
+- Desktop execution: remains local, typed, allowlisted and independently permissioned. Firebase or a model never receives direct authority to run arbitrary shell commands.
+
+## Free-first provider strategy
+
+1. Prefer a configured Gemini Flash model for general reasoning.
+2. Use a stronger configured provider only when the user has separately configured it and its terms/cost are understood.
+3. Optionally use Ollama only if the user explicitly installs a local model and the laptop has sufficient memory/thermal headroom. Do not auto-download a multi-GB model.
+4. If no provider is configured or a free quota is exhausted, show a clear offline/quota message and preserve local tools. Never silently incur charges or claim unlimited inference.
+
+## Credential handling
+
+- AI keys are retrieved from Windows Credential Manager through Python keyring; environment variables are supported for development and CI.
+- Never commit credentials, store them in QSettings/SQLite, put them in installer resources, or print them to logs.
+- A desktop app cannot make a user-supplied API key truly secret from the machine's owner. Use per-user keys, least privilege, provider usage limits, and explicit consent.
+- A Firebase web API key is an identifier, not an authorization boundary. Security must come from OAuth tokens, Firestore Security Rules, App Check where supported, and server-side validation.
+- Never put a service-account JSON key in the desktop app.
+
+## Firebase free-tier constraints
+
+Firebase Spark can cover some Auth and Firestore usage within published quotas, but quotas and product eligibility vary. Cloud Functions deployment and some integrations may require a billing-enabled Blaze project. Do not enable billing or deploy a paid resource without explicit account-owner approval. Firebase alone does not provide a free, unlimited, high-quality Jarvis brain.
+
+## Next implementation gates
+
+- Add a real Google OAuth desktop PKCE flow after the Firebase project and OAuth Desktop client ID are supplied.
+- Validate ID tokens against Google's issuer, audience, signature and expiry before using them as identity.
+- Add Firestore sync only after security rules and data minimization are reviewed.
+- Keep Gemini inference separate from identity; add a setup path that stores a user-provided key in Windows Credential Manager, discloses free-tier limits, and requires consent before sending prompts.
+- Add provider health/quota errors and tests. Never treat Google sign-in as proof that inference is ready.
