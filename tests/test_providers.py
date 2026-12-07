@@ -248,3 +248,58 @@ def test_coding_ensemble_falls_back_to_primary_when_no_review_key(monkeypatch):
         "Build an app", inference=fake_inference
     ) == ("primary", "Usable first answer")
     assert len(called) == 1
+
+
+
+def test_firebase_session_marks_cloud_as_configured(monkeypatch):
+    monkeypatch.setenv("NOVA_CLOUD_URL", "https://nova.example.test")
+    monkeypatch.delenv("NOVA_CLOUD_ACCESS_TOKEN", raising=False)
+    monkeypatch.setattr(
+        providers, "get_secret",
+        lambda name: {
+            "FIREBASE_WEB_API_KEY": "firebase-web-key",
+            "FIREBASE_REFRESH_TOKEN": "firebase-refresh-token",
+        }.get(name),
+    )
+    status = providers.provider_status()
+    assert status["cloud_configured"] is True
+
+
+def test_cloud_chat_uses_firebase_id_token(monkeypatch):
+    monkeypatch.setenv("NOVA_CLOUD_URL", "https://nova.example.test")
+    monkeypatch.delenv("NOVA_CLOUD_ACCESS_TOKEN", raising=False)
+    monkeypatch.setattr(
+        providers, "get_secret",
+        lambda name: "configured" if name in {
+            "FIREBASE_WEB_API_KEY", "FIREBASE_REFRESH_TOKEN"
+        } else None,
+    )
+    monkeypatch.setattr(
+        "app.core.firebase_auth.get_firebase_id_token",
+        lambda: "firebase-id-token",
+    )
+    captured = {}
+
+    class FakeResponse:
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def __iter__(self):
+            return iter([
+                b"event: delta\\n",
+                b'data: {"text":"Firebase authenticated"}\\n',
+                b"\\n",
+                b"event: done\\n",
+                b"data: {}\\n",
+            ])
+
+    def fake_urlopen(request, timeout=0):
+        captured["authorization"] = request.get_header("Authorization")
+        return FakeResponse()
+
+    monkeypatch.setattr(providers, "urlopen", fake_urlopen)
+    assert providers.ask_ai("Explain this") == (
+        "nova-cloud", "Firebase authenticated"
+    )
+    assert captured["authorization"] == "Bearer firebase-id-token"
