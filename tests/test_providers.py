@@ -169,7 +169,7 @@ def test_provider_router_falls_back_when_preferred_model_fails(monkeypatch):
         raise providers.ProviderRequestError("Claude is temporarily unavailable")
 
     monkeypatch.setattr(providers, "ask_claude", fail_claude)
-    monkeypatch.setattr(providers, "ask_gemini", lambda prompt, history=None: "Fallback answer")
+    monkeypatch.setattr(providers, "ask_gemini", lambda prompt, history=None, model=None: "Fallback answer")
     assert providers.ask_ai("Please debug this Python code") == ("gemini", "Fallback answer")
 
 
@@ -183,7 +183,7 @@ def test_provider_router_falls_back_from_cloud_gateway(monkeypatch):
         raise providers.ProviderRequestError("Gateway unavailable")
 
     monkeypatch.setattr(providers, "ask_cloud", fail_cloud)
-    monkeypatch.setattr(providers, "ask_gemini", lambda prompt, history=None: "Gemini fallback")
+    monkeypatch.setattr(providers, "ask_gemini", lambda prompt, history=None, model=None: "Gemini fallback")
     assert providers.ask_ai("What is the capital of India?") == ("gemini", "Gemini fallback")
 
 
