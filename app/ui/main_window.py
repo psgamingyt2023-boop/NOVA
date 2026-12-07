@@ -33,7 +33,7 @@ from app.voice.speaker import SpeechWorker
 from app.ui.orb_window import OrbCanvas
 from app.agent.worker import AgentPlanningWorker, AgentExecutionWorker
 from app.agent.task_supervisor import TaskSupervisor
-from app.coding.project_builder import create_project
+from app.coding.project_builder import create_project, is_project_build_request
 from app.coding.worker import CodeProjectWorker
 
 
@@ -629,6 +629,13 @@ class MainWindow(QWidget):
                 self.status.setText("Desktop action completed.")
             except Exception as error:
                 QMessageBox.warning(self, "Desktop action failed", str(error))
+            return
+        if is_project_build_request(prompt):
+            self.chat_input.clear()
+            self._append_chat("Sir", prompt)
+            self.tabs.setCurrentWidget(self.code_tab)
+            self.code_project_input.setPlainText(prompt)
+            self.start_code_project()
             return
         if not self._ensure_cloud_consent():
             return
