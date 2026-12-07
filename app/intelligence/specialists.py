@@ -52,7 +52,7 @@ changes the answer.""",
 _PATTERNS = {
     "coding": re.compile(
         r"\b(code|coding|program|programming|debug|bug|refactor|build an app|"
-        r"create an app|software|repository|repo|python|javascript|typescript|"
+        r"create an app|app|application|software|repository|repo|python|javascript|typescript|"
         r"compile|test suite|architecture|api endpoint)\b", re.I,
     ),
     "research": re.compile(
