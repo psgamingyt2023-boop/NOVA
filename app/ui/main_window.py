@@ -1816,7 +1816,7 @@ class MainWindow(QWidget):
     def stop_background_tasks(self):
         if self.firebase_auth_worker and self.firebase_auth_worker.isRunning():
             self.firebase_auth_worker.cancel()
-            self.firebase_auth_worker.wait(3000)
+            self.firebase_auth_worker.wait(18000)
         # Stop cooperative desktop execution before the Qt app tears down its
         # worker objects. Planning HTTP calls cannot be force-killed safely;
         # cancellation suppresses their result and wait() lets the timeout end.
