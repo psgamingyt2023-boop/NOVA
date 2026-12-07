@@ -3,7 +3,7 @@ from threading import Event
 
 from PySide6.QtCore import QThread, Signal
 
-from app.coding.project_builder import build_project_prompt, parse_project_spec
+from app.coding.project_builder import ProjectSpecError, build_project_prompt, parse_project_spec
 from app.intelligence.providers import ask_structured_code_ensemble
 
 
@@ -29,7 +29,7 @@ class CodeProjectWorker(QThread):
                 return
             try:
                 spec = parse_project_spec(response)
-            except Exception as first_error:
+            except ProjectSpecError as first_error:
                 # One bounded repair attempt using the validator's concrete error.
                 repair_prompt = (
                     prompt
