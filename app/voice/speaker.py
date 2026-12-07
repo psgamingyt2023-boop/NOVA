@@ -1,5 +1,7 @@
 """Optional local Windows speech output with explicit voice selection."""
 from PySide6.QtCore import QThread, Signal
+from threading import Event
+import time
 
 FEMALE_VOICE_HINTS = (
     "female", "zira", "susan", "hazel", "aria", "jenny",
@@ -30,6 +32,10 @@ class SpeechWorker(QThread):
         super().__init__(parent)
         self.text = str(text)[:2500]
         self.voice_preference = voice_preference
+        self._stop_requested = Event()
+
+    def stop(self):
+        self._stop_requested.set()
 
     def run(self):
         pythoncom = None
@@ -48,8 +54,14 @@ class SpeechWorker(QThread):
             if selected is not None:
                 engine.setProperty("voice", selected.id)
             engine.say(self.text)
-            engine.runAndWait()
-            engine.stop()
+            engine.startLoop(False)
+            try:
+                while engine.isBusy() and not self._stop_requested.is_set():
+                    engine.iterate()
+                    time.sleep(0.01)
+            finally:
+                engine.stop()
+                engine.endLoop()
         except Exception as error:
             self.failed.emit(str(error))
         finally:
