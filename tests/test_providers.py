@@ -185,3 +185,24 @@ def test_provider_router_falls_back_from_cloud_gateway(monkeypatch):
     monkeypatch.setattr(providers, "ask_cloud", fail_cloud)
     monkeypatch.setattr(providers, "ask_gemini", lambda prompt, history=None: "Gemini fallback")
     assert providers.ask_ai("What is the capital of India?") == ("gemini", "Gemini fallback")
+
+
+
+def test_provider_router_tries_free_gemini_fallback_models(monkeypatch):
+    monkeypatch.delenv("NOVA_CLOUD_URL", raising=False)
+    monkeypatch.delenv("NOVA_CLOUD_ACCESS_TOKEN", raising=False)
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.setenv("GEMINI_API_KEY", "test-gemini")
+    monkeypatch.delenv("NOVA_GEMINI_MODEL", raising=False)
+    monkeypatch.delenv("NOVA_GEMINI_FALLBACK_MODELS", raising=False)
+    attempts = []
+
+    def fake_gemini(prompt, history=None, model=None):
+        attempts.append(model)
+        if model != "gemini-3.7-flash":
+            raise providers.ProviderRequestError("model unavailable")
+        return "Fallback model response"
+
+    monkeypatch.setattr(providers, "ask_gemini", fake_gemini)
+    assert providers.ask_ai("Explain this topic") == ("gemini", "Fallback model response")
+    assert attempts[:2] == ["gemini-3.8-flash", "gemini-3.7-flash"]
