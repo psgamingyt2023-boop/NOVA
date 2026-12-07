@@ -123,6 +123,16 @@ class VoiceListener(QThread):
                     if overflowed:
                         continue
                     if self._speech_active:
+                        # Keep a narrow local interrupt channel alive while NOVA speaks.
+                        # Only the explicit stop phrase is acted on; ordinary speech is ignored.
+                        if recognizer.AcceptWaveform(bytes(data)):
+                            result = json.loads(recognizer.Result())
+                            phrase = re.sub(
+                                r"[^a-z0-9 ]", " ", result.get("text", "").lower()
+                            )
+                            phrase = " ".join(phrase.split())
+                            if is_stop_phrase(phrase):
+                                self.command_recognized.emit("nova stop")
                         recognizer.Reset()
                         awake_until = 0.0
                         continue
