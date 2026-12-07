@@ -44,3 +44,37 @@ def test_response_length_is_bounded():
     engine = NOVAEngine(lambda *a, **k: ("engine", "x" * 30000))
     _, answer = engine.respond("Explain a complex topic")
     assert len(answer) <= 24001
+
+
+
+def test_coding_requests_use_multi_model_review_pipeline(monkeypatch):
+    import app.intelligence.core as core
+
+    calls = []
+    def ensemble(prompt, history=None, inference=None):
+        calls.append((prompt, history))
+        return "ensemble", "Reviewed coding answer"
+    monkeypatch.setattr(core, "ask_coding_ensemble", ensemble)
+    engine = core.NOVAEngine()
+    provider, answer = engine.respond(
+        "Write a Python application with robust error handling",
+        [{"role": "user", "content": "Earlier context"}],
+    )
+    assert provider == "ensemble"
+    assert answer == "Reviewed coding answer"
+    assert len(calls) == 1
+    assert "CODING" in calls[0][0]
+    assert calls[0][1][0]["content"] == "Earlier context"
+
+
+def test_non_coding_requests_do_not_trigger_coding_ensemble(monkeypatch):
+    import app.intelligence.core as core
+
+    monkeypatch.setattr(
+        core, "ask_coding_ensemble",
+        lambda *args, **kwargs: (_ for _ in ()).throw(
+            AssertionError("coding review should not run")
+        ),
+    )
+    engine = core.NOVAEngine(lambda prompt, history=None: ("test", "A concise answer"))
+    assert engine.respond("Explain the water cycle")[0] == "test"
