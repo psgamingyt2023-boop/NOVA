@@ -8,7 +8,7 @@ from PySide6.QtGui import QDesktopServices, QFont, QPixmap
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton,
     QFrame, QTabWidget, QFileDialog, QListWidget, QListWidgetItem,
-    QProgressBar, QCheckBox, QTextBrowser, QMessageBox, QPlainTextEdit, QComboBox, QDialog, QSpinBox,
+    QProgressBar, QCheckBox, QTextBrowser, QMessageBox, QPlainTextEdit, QComboBox, QDialog, QSpinBox, QInputDialog,
 )
 
 from app.file_intelligence.indexer import search_index, list_files_by_extension
@@ -21,6 +21,7 @@ from app.intelligence.core import NOVAEngine
 from app.intelligence.ollama_setup import OllamaModelWorker
 from app.core.memory_store import MemoryStore, suggest_memory, infer_category
 from app.core.language import detect_language_command, language_instruction, localize_local_reply
+from app.core.credentials import set_secret
 from app.intelligence.worker import AIRequestWorker
 from app.platform.windows_actions import open_allowed_target, parse_local_command
 from app.platform.diagnostics import get_system_report
@@ -182,6 +183,10 @@ class MainWindow(QWidget):
         )
         self.provider_label.setObjectName("muted")
         layout.addWidget(self.provider_label)
+        self.gemini_setup_button = QPushButton("Connect free-tier Gemini AI")
+        self.gemini_setup_button.clicked.connect(self.configure_gemini_key)
+        self.gemini_setup_button.setVisible(not provider["gemini_configured"])
+        layout.addWidget(self.gemini_setup_button)
         self.cloud_permission_button = QPushButton("Disable cloud AI permission")
         self.cloud_permission_button.clicked.connect(self.revoke_cloud_consent)
         self.cloud_permission_button.setVisible(
@@ -241,6 +246,37 @@ class MainWindow(QWidget):
         self.chat_view.append(
             f'<p><span style="color:#70BFFF"><b>{safe_speaker}</b></span><br>'
             f'<span style="color:#EAF2FF">{safe_message}</span></p>'
+        )
+
+    def configure_gemini_key(self):
+        """Store a user-supplied Gemini key in the OS credential vault."""
+        QDesktopServices.openUrl(QUrl("https://aistudio.google.com/app/apikey"))
+        key, accepted = QInputDialog.getText(
+            self,
+            "Connect Gemini AI",
+            "Create a Gemini API key in Google AI Studio, then paste it here. "
+            "NOVA stores it in the Windows credential vault, not in its settings or files. "
+            "Free quotas and availability are controlled by Google.",
+            QLineEdit.EchoMode.Password,
+        )
+        if not accepted:
+            return
+        if not key.strip():
+            QMessageBox.information(self, "No key entered", "No changes were made.")
+            return
+        try:
+            set_secret("GEMINI_API_KEY", key)
+        except RuntimeError as error:
+            QMessageBox.warning(self, "Secure storage unavailable", str(error))
+            return
+        self.provider_label.setText("Gemini AI configured · free-tier limits apply")
+        self.gemini_setup_button.setVisible(False)
+        self.status.setText("Gemini credential saved in the OS credential vault.")
+        QMessageBox.information(
+            self,
+            "Gemini connected",
+            "Sir, NOVA has saved the credential securely. Before the first cloud request, "
+            "NOVA will ask permission to send your prompt to Google Gemini.",
         )
 
     def revoke_cloud_consent(self):
