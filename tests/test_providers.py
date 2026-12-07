@@ -303,3 +303,35 @@ def test_cloud_chat_uses_firebase_id_token(monkeypatch):
         "nova-cloud", "Firebase authenticated"
     )
     assert captured["authorization"] == "Bearer firebase-id-token"
+
+
+def test_structured_code_ensemble_preserves_json_contract(monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    monkeypatch.setenv("NOVA_CODE_REVIEW_ENABLED", "true")
+    calls = []
+    def fake_inference(prompt, history=None):
+        calls.append(prompt)
+        return "gemini", '{"name":"demo","files":[]}' if len(calls) == 1 else '{"name":"demo","files":[{"path":"README.md","content":"ok"}]}'
+    def fake_gemini(prompt, history=None, model=None):
+        assert model == "gemini-3.7-flash"
+        return "Add a README and check all imports."
+    monkeypatch.setattr(providers, "ask_gemini", fake_gemini)
+    provider, result = providers.ask_structured_code_ensemble(
+        "NOVA CODE STUDIO: build a small app", inference=fake_inference
+    )
+    assert provider == "gemini"
+    assert '"files"' in result
+    assert len(calls) == 2
+    assert "Return only corrected JSON" in calls[1]
+
+
+def test_structured_code_ensemble_skips_review_without_gemini_key(monkeypatch):
+    monkeypatch.setattr(providers, "get_secret", lambda name: None)
+    calls = []
+    def fake_inference(prompt, history=None):
+        calls.append(prompt)
+        return "cloud", '{"name":"demo","files":[{"path":"README.md","content":"ok"}]}'
+    assert providers.ask_structured_code_ensemble(
+        "NOVA CODE STUDIO: build", inference=fake_inference
+    )[0] == "cloud"
+    assert len(calls) == 1
