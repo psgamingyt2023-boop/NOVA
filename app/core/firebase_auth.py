@@ -170,18 +170,19 @@ def google_sign_in(firebase_api_key: str, desktop_client_id: str, timeout=180, c
         "returnSecureToken": True,
     })
     refresh_token = firebase.get("refreshToken")
-    if not refresh_token or not firebase.get("localId"):
+    firebase_id_token = firebase.get("idToken")
+    if not refresh_token or not firebase.get("localId") or not firebase_id_token:
         raise RuntimeError("Firebase Authentication did not return a valid user session.")
     set_secret("FIREBASE_REFRESH_TOKEN", refresh_token)
     set_secret("FIREBASE_WEB_API_KEY", api_key)
     expires_in = int(firebase.get("expiresIn") or 3600)
-    _cache_id_token(str(firebase["idToken"]), expires_in)
+    _cache_id_token(str(firebase_id_token), expires_in)
     return FirebaseUser(
         uid=str(firebase["localId"]),
         email=str(firebase.get("email") or ""),
         display_name=str(firebase.get("displayName") or ""),
         expires_in=expires_in,
-        id_token=str(firebase["idToken"]),
+        id_token=str(firebase_id_token),
     )
 
 def refresh_firebase_session(firebase_api_key: str) -> FirebaseUser:
