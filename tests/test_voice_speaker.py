@@ -29,3 +29,12 @@ def test_windows_default_preference_keeps_system_default():
 def test_empty_voice_list_fails_for_female_preference():
     with pytest.raises(RuntimeError, match="No supported female Windows speech voice"):
         select_voice([], "female")
+
+
+def test_speech_worker_stop_sets_interrupt_flag():
+    from app.voice.speaker import SpeechWorker
+
+    worker = SpeechWorker("A short test response")
+    assert not worker._stop_requested.is_set()
+    worker.stop()
+    assert worker._stop_requested.is_set()
