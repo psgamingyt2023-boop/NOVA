@@ -64,10 +64,33 @@ def ollama_status():
         return {"available": False, "model_available": False, "model": model}
 
 
+def _cloud_access_token():
+    token = os.getenv("NOVA_CLOUD_ACCESS_TOKEN", "").strip()
+    if len(token) >= 32:
+        return token
+    try:
+        from app.core.firebase_auth import get_firebase_id_token
+        return get_firebase_id_token()
+    except Exception as error:
+        raise ProviderNotConfigured(
+            "NOVA Cloud needs a valid Google/Firebase session."
+        ) from error
+
+
+def _firebase_session_configured():
+    return bool(
+        get_secret("FIREBASE_WEB_API_KEY")
+        and get_secret("FIREBASE_REFRESH_TOKEN")
+    )
+
+
 def provider_status():
+    cloud_auth_configured = (
+        len(os.getenv("NOVA_CLOUD_ACCESS_TOKEN", "").strip()) >= 32
+        or _firebase_session_configured()
+    )
     cloud_configured = bool(
-        os.getenv("NOVA_CLOUD_URL", "").strip()
-        and len(os.getenv("NOVA_CLOUD_ACCESS_TOKEN", "").strip()) >= 32
+        os.getenv("NOVA_CLOUD_URL", "").strip() and cloud_auth_configured
     )
     # The desktop is cloud-first. Never probe or require a local LLM.
     local = {"available": False, "model_available": False, "model": DEFAULT_OLLAMA_MODEL}
@@ -210,9 +233,9 @@ def ask_cloud(prompt, history=None):
     from urllib.parse import urlsplit
 
     base = os.getenv("NOVA_CLOUD_URL", "").strip().rstrip("/")
-    token = os.getenv("NOVA_CLOUD_ACCESS_TOKEN", "").strip()
-    if not base or len(token) < 32:
-        raise ProviderNotConfigured("NOVA Cloud sign-in is not configured.")
+    if not base:
+        raise ProviderNotConfigured("NOVA Cloud URL is not configured.")
+    token = _cloud_access_token()
 
     parsed = urlsplit(base)
     local_http = parsed.scheme == "http" and parsed.hostname in {"127.0.0.1", "localhost"}
@@ -333,7 +356,7 @@ def ask_ai(prompt, history=None):
 
     cloud_url = os.getenv("NOVA_CLOUD_URL", "").strip()
     cloud_token = os.getenv("NOVA_CLOUD_ACCESS_TOKEN", "").strip()
-    if cloud_url and len(cloud_token) >= 32:
+    if cloud_url and (len(cloud_token) >= 32 or _firebase_session_configured()):
         try:
             return "nova-cloud", ask_cloud(prompt, history)
         except ProviderRequestError as error:
