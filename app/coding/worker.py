@@ -27,7 +27,20 @@ class CodeProjectWorker(QThread):
             provider, response = ask_structured_code_ensemble(prompt)
             if self._cancelled.is_set():
                 return
-            spec = parse_project_spec(response)
+            try:
+                spec = parse_project_spec(response)
+            except Exception as first_error:
+                # One bounded repair attempt using the validator's concrete error.
+                repair_prompt = (
+                    prompt
+                    + "\n\nYour previous JSON failed NOVA's static validation: "
+                    + str(first_error)[:1200]
+                    + "\nRegenerate the complete project as corrected JSON only."
+                )
+                provider, response = ask_structured_code_ensemble(repair_prompt)
+                if self._cancelled.is_set():
+                    return
+                spec = parse_project_spec(response)
             if not self._cancelled.is_set():
                 self.completed.emit(provider, spec)
         except Exception as error:
