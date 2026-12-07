@@ -4,7 +4,7 @@ from threading import Event
 from PySide6.QtCore import QThread, Signal
 
 from app.coding.project_builder import build_project_prompt, parse_project_spec
-from app.intelligence.providers import ask_ai
+from app.intelligence.providers import ask_structured_code_ensemble
 
 
 class CodeProjectWorker(QThread):
@@ -24,7 +24,7 @@ class CodeProjectWorker(QThread):
             if self._cancelled.is_set():
                 return
             prompt = build_project_prompt(self.task)
-            provider, response = ask_ai(prompt)
+            provider, response = ask_structured_code_ensemble(prompt)
             if self._cancelled.is_set():
                 return
             spec = parse_project_spec(response)
