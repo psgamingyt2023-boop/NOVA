@@ -88,7 +88,26 @@ def _http_error_detail(error):
         if description and str(description) not in details:
             details.append(str(description))
         if details:
-            return ": ".join(details)[:700]
+            detail = ": ".join(details)
+            lowered = detail.casefold()
+            if "client_secret" in lowered and any(
+                marker in lowered for marker in ("missing", "required", "invalid")
+            ):
+                return (
+                    "Google rejected this OAuth client because it requires a client secret. "
+                    "NOVA is a native Windows desktop app and intentionally uses PKCE without "
+                    "embedding a client secret. In Google Cloud Console, create or select an "
+                    "OAuth 2.0 Client ID with application type Desktop app, then update the "
+                    "NOVA_GOOGLE_CLIENT_ID repository variable and rebuild the installer. "
+                    "Do not paste a Web application client secret into NOVA."
+                )
+            if "invalid_client" in lowered:
+                return (
+                    "Google rejected the configured OAuth client ID. Check that "
+                    "NOVA_GOOGLE_CLIENT_ID is the ID of an OAuth 2.0 Desktop app client "
+                    "(not a Web application client), then rebuild the installer."
+                )
+            return detail[:700]
     except Exception:
         pass
     return str(error.reason or "The provider rejected the request")[:200]
