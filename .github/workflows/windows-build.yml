@@ -2,7 +2,7 @@ name: Windows build
 
 on:
   push:
-    branches: [main]
+    branches: [main, feature/nova-unified-brain]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -76,22 +76,13 @@ jobs:
         run: |
           & "${env:ProgramFiles(x86)}\\Inno Setup 6\\ISCC.exe" installer\\NOVA.iss
 
-      - name: Upload Windows installer artifact
-        continue-on-error: true # GitHub artifact quota must not block the private release asset
-        uses: actions/upload-artifact@v4
-        with:
-          name: NOVA-Setup-x64
-          path: dist-installer/NOVA-Setup-x64.exe
-          if-no-files-found: error
-          retention-days: 14
-
       - name: Publish installer to private GitHub release
         if: github.event_name != 'pull_request'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: nova-installer-latest
-          name: NOVA Windows Installer (latest)
-          prerelease: true
+          tag_name: ${{ github.ref_name == 'main' && 'nova-installer-latest' || 'nova-installer-preview' }}
+          name: ${{ github.ref_name == 'main' && 'NOVA Windows Installer (latest)' || 'NOVA Windows Installer (feature preview)' }}
+          prerelease: ${{ github.ref_name != 'main' }}
           make_latest: false
           files: dist-installer/NOVA-Setup-x64.exe
           overwrite_files: true
