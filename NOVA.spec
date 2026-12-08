@@ -1,6 +1,6 @@
 from PyInstaller.utils.hooks import collect_all, collect_submodules
 
-datas = []
+datas = [("app/assets/nova_logo.svg", "app/assets")]
 binaries = []
 hiddenimports = collect_submodules("PySide6") + collect_submodules("keyring.backends")
 
