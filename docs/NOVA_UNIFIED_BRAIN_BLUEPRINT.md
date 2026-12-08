@@ -99,3 +99,12 @@ Target hardware is the Dynabook Portégé X30L-J with an 11th-gen i7, Iris Xe an
 ## Not complete yet
 
 This branch is not a finished replacement installer. Native model tool-calling inside NOVABrain is not enabled; PC actions continue through the existing locally validated planner and supervised executor. Code Studio currently generates a bounded starter project with one validation-repair attempt; the multi-hour autonomous coder/reviewer loop and disposable execution sandbox are not implemented. The optional speech adapter is not active in production. The latest CI run must pass tests and complete the Windows installer build before this branch can be considered build-verified.
+
+
+## December 2026 desktop experience additions
+
+- The Assistant home view now has a low-overhead animated nebula panel, a holographic NOVA logo asset, and the existing state-reactive orb.
+- The Browser AI Council copies a user-selected task to the clipboard and opens ChatGPT, Claude and Gemini in the default browser. The user signs in and submits the prompt on each site; NOVA does not read browser pages, automate sign-in, or store website credentials. Responses can be pasted back for NOVA to compare and synthesize.
+- Code Studio can offer to install a generated project's ordinary package requirements into that project's isolated `.venv`. It rejects pip options, VCS/direct URLs, local paths and environment markers, and asks before installation. Package installation can still execute package setup code, so the approval prompt explains that risk.
+- The Windows workflow no longer depends on GitHub Actions artifact storage, which is currently over quota. Feature-branch pushes publish a private prerelease asset; pushes to main publish the latest private installer. Pull-request runs still validate and build but do not publish.
+- The coding workflow remains structured generation, configured second-model review where available, static validation and one bounded repair attempt. It is not an unlimited autonomous coding loop, and generated code is not executed automatically.
