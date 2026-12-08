@@ -41,7 +41,7 @@ This is an architectural foundation, not a claim that NOVA has a fully independe
 
 ## Voice setup
 
-The current desktop supports spoken replies through an installed Windows speech voice. The female voice preference selects a matching installed Windows SAPI voice when available; it cannot access or clone ChatGPT's in-app voice.
+The desktop supports spoken replies through an installed Windows SAPI voice. The default JARVIS preference selects the best matching installed male voice when available. In the Voice tab, use **Install / manage Windows speech voices** to open Microsoft's Narrator settings, choose **Add legacy voices**, and install an English male voice if Windows offers one. Return to NOVA and select **Test spoken response**. NOVA does not silently modify Windows optional features or download unofficial voice packages. If no matching voice is installed, NOVA reports that clearly; Windows default voice remains an available fallback selection. This is separate from ChatGPT's in-app voice and does not clone it.
 
 The Voice tab also supports an optional local Vosk wake listener. NOVA can download the small English model after confirmation, with progress and cancellation, or use an existing model folder. The download is stored locally and does not activate the microphone. Wake listening is separately opt-in and audio is processed on the PC. The current Vosk model is English-focused; reliable Hinglish transcription and a full natural, continuous voice conversation loop are not implemented. Text chat remains available.
 
