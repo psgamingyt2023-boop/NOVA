@@ -37,6 +37,7 @@ from app.agent.worker import AgentPlanningWorker, AgentExecutionWorker
 from app.agent.task_supervisor import TaskSupervisor
 from app.coding.project_builder import create_project, is_project_build_request
 from app.coding.worker import CodeProjectWorker
+from app.coding.environment_worker import ProjectDependencyWorker
 
 
 class MainWindow(QWidget):
@@ -62,6 +63,7 @@ class MainWindow(QWidget):
         self.agent_planning_worker = None
         self.agent_execution_worker = None
         self.code_project_worker = None
+        self.dependency_worker = None
         self.agent_supervisor = None
         self.agent_paused = False
         try:
@@ -787,6 +789,9 @@ class MainWindow(QWidget):
         if self.code_project_worker and self.code_project_worker.isRunning():
             self.code_project_worker.cancel()
             stopped = True
+        if self.dependency_worker and self.dependency_worker.isRunning():
+            self.dependency_worker.cancel()
+            stopped = True
         if self.ai_worker and self.ai_worker.isRunning():
             self.ai_worker.cancel()
             stopped = True
@@ -965,7 +970,7 @@ class MainWindow(QWidget):
         return page
 
     def start_code_project(self):
-        if self.code_project_worker and self.code_project_worker.isRunning():
+        if (self.code_project_worker and self.code_project_worker.isRunning()) or (self.dependency_worker and self.dependency_worker.isRunning()):
             return
         if (self.ai_worker and self.ai_worker.isRunning()) or (self.agent_planning_worker and self.agent_planning_worker.isRunning()) or (self.agent_execution_worker and self.agent_execution_worker.isRunning()):
             QMessageBox.information(self, "NOVA is busy", "Sir, stop or finish the current AI request first.")
@@ -1031,11 +1036,53 @@ class MainWindow(QWidget):
                 f"Created {created.name} · {len(created.files)} files · {created.path}"
             )
             self.code_project_preview.appendPlainText("\n\nCREATED AT:\n" + str(created.path))
-            self.status.setText("Code project created · no code was executed.")
+            self.status.setText("Code project created · generated code was not executed.")
             self._set_orb_state("idle")
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(created.path)))
+            if (created.path / "requirements.txt").is_file():
+                answer = QMessageBox.question(
+                    self, "Install project dependencies?",
+                    "NOVA found requirements.txt. Install these packages into this project's isolated .venv? "
+                    "Package installers can run setup code. Review the requirements file first if you are unsure.",
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                    QMessageBox.StandardButton.Yes,
+                )
+                if answer == QMessageBox.StandardButton.Yes:
+                    self.start_project_dependency_install(created.path)
         except Exception as error:
             self.on_code_project_failed(str(error))
+
+    def start_project_dependency_install(self, project_path):
+        if self.dependency_worker and self.dependency_worker.isRunning():
+            return
+        self.code_project_stop_button.setEnabled(True)
+        self.code_project_status.setText("Preparing an isolated .venv and installing approved dependencies...")
+        self._set_orb_state("working")
+        worker = ProjectDependencyWorker(project_path, self)
+        self.dependency_worker = worker
+        worker.progress.connect(self.code_project_status.setText)
+        worker.completed.connect(self.on_project_dependencies_completed)
+        worker.failed.connect(self.on_project_dependencies_failed)
+        worker.finished.connect(lambda worker=worker: self._clear_dependency_worker(worker))
+        worker.start()
+
+    def on_project_dependencies_completed(self, message):
+        self.code_project_status.setText(message)
+        self.status.setText("Project dependencies ready · isolated environment")
+        self._set_orb_state("idle")
+
+    def on_project_dependencies_failed(self, message):
+        self.code_project_status.setText("Dependency installation failed.")
+        self.status.setText("Project files are safe; dependency setup needs attention.")
+        self._set_orb_state("error")
+        QMessageBox.warning(self, "Project dependency setup", message)
+
+    def _clear_dependency_worker(self, worker):
+        if self.dependency_worker is worker:
+            self.dependency_worker = None
+        self.code_project_stop_button.setEnabled(False)
+        if not (self.ai_worker and self.ai_worker.isRunning()):
+            self.stop_ai_button.setEnabled(False)
 
     def on_code_project_failed(self, message):
         self.code_project_status.setText("Project generation failed.")
