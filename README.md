@@ -45,6 +45,17 @@ The desktop supports spoken replies through an installed Windows SAPI voice. The
 
 The Voice tab also supports an optional local Vosk wake listener. NOVA can download the small English model after confirmation, with progress and cancellation, or use an existing model folder. The download is stored locally and does not activate the microphone. Wake listening is separately opt-in and audio is processed on the PC. The current Vosk model is English-focused; reliable Hinglish transcription and a full natural, continuous voice conversation loop are not implemented. Text chat remains available.
 
+## Google sign-in configuration
+
+Google sign-in uses the native-app OAuth authorization-code flow with PKCE. Configure
+`NOVA_GOOGLE_CLIENT_ID` with an OAuth 2.0 Client ID whose application type is **Desktop app**
+in the Google Cloud project. Do not use a **Web application** client ID: Google expects a
+client secret for that client type, while this desktop app intentionally does not embed one.
+Also configure `NOVA_FIREBASE_API_KEY` and `NOVA_FIREBASE_PROJECT_ID` as repository Actions
+variables before building the installer. The Firebase project must have Google as an enabled
+sign-in provider. After changing these values, rebuild and reinstall NOVA. Never add a client
+secret to the repository, installer, screenshots, or chat.
+
 ## Requirements
 
 - Windows 10/11, 64-bit
