@@ -6,6 +6,7 @@ from dotenv import load_dotenv
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QAction, QColor, QIcon, QPainter, QPen, QPixmap
+from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
 from app.ui.main_window import MainWindow
@@ -18,9 +19,14 @@ from app.core.logging_setup import configure_logging
 def make_tray_icon() -> QIcon:
     """Load NOVA's branded holographic logo, with a vector fallback."""
     logo_path = Path(__file__).resolve().parent / "app" / "assets" / "nova_logo.svg"
-    logo_icon = QIcon(str(logo_path))
-    if not logo_icon.isNull():
-        return logo_icon
+    renderer = QSvgRenderer(str(logo_path))
+    if renderer.isValid():
+        pixmap = QPixmap(64, 64)
+        pixmap.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(pixmap)
+        renderer.render(painter)
+        painter.end()
+        return QIcon(pixmap)
     pixmap = QPixmap(64, 64)
     pixmap.fill(Qt.GlobalColor.transparent)
     painter = QPainter(pixmap)
