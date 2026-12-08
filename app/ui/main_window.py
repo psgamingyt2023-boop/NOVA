@@ -1932,6 +1932,13 @@ class MainWindow(QWidget):
         voice_hint.setWordWrap(True)
         layout.addWidget(voice_hint)
 
+        voice_setup_button = QPushButton("Install / manage Windows speech voices")
+        voice_setup_button.setToolTip(
+            "Opens official Windows voice settings. Use Add legacy voices for SAPI voices NOVA can use."
+        )
+        voice_setup_button.clicked.connect(self.open_windows_voice_settings)
+        layout.addWidget(voice_setup_button)
+
         self.voice_status = QLabel("Voice is off. Microphone is not in use.")
         self.voice_status.setObjectName("muted")
         layout.addWidget(self.voice_status)
@@ -2041,6 +2048,27 @@ class MainWindow(QWidget):
         )
         if answer == QMessageBox.StandardButton.Yes:
             self.voice_enabled.setChecked(True)
+
+    def open_windows_voice_settings(self):
+        """Open Microsoft's supported voice-management UI without changing OS settings."""
+        opened = QDesktopServices.openUrl(QUrl("ms-settings:easeofaccess-narrator"))
+        if not opened:
+            QMessageBox.information(
+                self, "Windows speech voices",
+                "Open Windows Settings > Accessibility > Narrator, then choose "
+                "Add legacy voices. From Speech settings, select Add voices and "
+                "install an English male voice if one is available. Return to NOVA "
+                "and test spoken output. NOVA does not install Windows components silently."
+            )
+            return
+        QMessageBox.information(
+            self, "Set up the JARVIS voice",
+            "Windows voice settings are open. Choose Add legacy voices, then use "
+            "Add voices to install an English male voice if available. When installation "
+            "finishes, return to NOVA and select Test spoken response. NOVA will use "
+            "the best matching installed SAPI voice. This uses Microsoft's supported "
+            "Windows setup rather than an unofficial voice installer."
+        )
 
     def download_voice_model(self, auto_setup=False):
         if self.voice_model_download_worker and self.voice_model_download_worker.isRunning():
