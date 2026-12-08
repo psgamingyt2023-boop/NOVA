@@ -4,6 +4,8 @@ The adapter deliberately exposes no tools yet: the desktop's established,
 reviewed task planner remains the only path for PC actions until native
 provider tool-call parsing and approval UI are fully integrated.
 """
+import json
+
 from app.brain.contracts import ModelResponse, ModelRole
 
 
@@ -56,3 +58,38 @@ class StructuredCodingRouter:
         provider, answer = generator(prompt)
         self.last_provider = str(provider or "coding")
         return ModelResponse(text=str(answer or ""))
+
+
+
+class TaskPlanningRouter:
+    """Expose NOVA's validated desktop planner through the unified brain."""
+
+    def __init__(self, engine_factory=None):
+        if engine_factory is None:
+            from app.intelligence.core import NOVAEngine
+            engine_factory = NOVAEngine
+        self.engine = engine_factory()
+        self.last_provider = "planner"
+
+    def complete(self, role: ModelRole, messages, tools) -> ModelResponse:
+        task = next(
+            (str(item.get("content", "")) for item in reversed(messages)
+             if item.get("role") == "user"),
+            "",
+        )
+        if not task.strip():
+            return ModelResponse(text="The desktop task description was empty.")
+        provider, plan = self.engine.plan_task(task)
+        self.last_provider = str(provider or "planner")
+        payload = {
+            "summary": plan.summary,
+            "steps": [
+                {
+                    "action": step.action,
+                    "arguments": dict(step.arguments),
+                    "description": step.description,
+                }
+                for step in plan.steps
+            ],
+        }
+        return ModelResponse(text=json.dumps(payload, ensure_ascii=False))
