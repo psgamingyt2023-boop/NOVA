@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QUrl, QStandardPaths, QSettings, Signal, QTimer
-from PySide6.QtGui import QDesktopServices, QFont, QPixmap
+from PySide6.QtGui import QDesktopServices, QFont, QPixmap, QIcon
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton,
     QFrame, QTabWidget, QFileDialog, QListWidget, QListWidgetItem,
@@ -32,6 +32,7 @@ from app.voice.listener import VoiceListener
 from app.voice.model_download import VoiceModelDownloadWorker, MODEL_NAME
 from app.voice.speaker import SpeechWorker
 from app.ui.orb_window import OrbCanvas
+from app.ui.theme import NOVAHeroPanel
 from app.agent.worker import AgentPlanningWorker, AgentExecutionWorker
 from app.agent.task_supervisor import TaskSupervisor
 from app.coding.project_builder import create_project, is_project_build_request
@@ -120,8 +121,16 @@ class MainWindow(QWidget):
         outer = QVBoxLayout(self)
         outer.setContentsMargins(26, 22, 26, 22)
         header = QHBoxLayout()
-        title = QLabel("N O V A")
+        logo_path = Path(__file__).resolve().parents[1] / "assets" / "nova_logo.svg"
+        logo_icon = QIcon(str(logo_path))
+        if not logo_icon.isNull():
+            self.setWindowIcon(logo_icon)
+            logo = QLabel()
+            logo.setPixmap(logo_icon.pixmap(42, 42))
+            header.addWidget(logo)
+        title = QLabel("NOVA")
         title.setFont(QFont("Segoe UI", 22, QFont.Weight.DemiBold))
+        title.setStyleSheet("color: #EAF7FF; letter-spacing: 4px;")
         sub = QLabel("YOUR DESKTOP AI COMPANION")
         sub.setObjectName("muted")
         header.addWidget(title)
@@ -197,20 +206,36 @@ class MainWindow(QWidget):
         heading = QLabel("Talk to NOVA")
         heading.setFont(QFont("Segoe UI", 19, QFont.Weight.DemiBold))
         note = QLabel(
-            "NOVA handles intent, local actions, planning and permissions. Optional reasoning engines "
-            "are used behind the scenes only when a request needs them."
+            "Voice-first assistance · multi-model reasoning · project creation · supervised PC actions"
         )
         note.setObjectName("muted")
         note.setWordWrap(True)
         layout.addWidget(heading)
-        orb_row = QHBoxLayout()
-        orb_row.addStretch()
-        self.main_orb = OrbCanvas()
-        self.main_orb.setFixedSize(132, 132)
+        hero = NOVAHeroPanel()
+        hero.setStyleSheet("background: transparent; border: 1px solid #234574; border-radius: 20px;")
+        hero_layout = QHBoxLayout(hero)
+        hero_layout.setContentsMargins(24, 12, 24, 12)
+        hero_layout.setSpacing(18)
+        hero_copy = QVBoxLayout()
+        hero_copy.setSpacing(8)
+        hero_title = QLabel("DREAM IT.\nSPEAK IT.\nNOVA BUILDS IT.")
+        hero_title.setStyleSheet("background: transparent; color: #EAF7FF; font-size: 21px; font-weight: 700; letter-spacing: 2px;")
+        hero_subtitle = QLabel("Your personal AI command centre")
+        hero_subtitle.setStyleSheet("background: transparent; color: #8CB9E8; font-size: 12px;")
+        hero_hint = QLabel("Say  “Hey NOVA”  to begin")
+        hero_hint.setStyleSheet("background: transparent; color: #66E9FF; font-size: 12px; font-weight: 600;")
+        hero_copy.addStretch()
+        hero_copy.addWidget(hero_title)
+        hero_copy.addWidget(hero_subtitle)
+        hero_copy.addSpacing(6)
+        hero_copy.addWidget(hero_hint)
+        hero_copy.addStretch()
+        hero_layout.addLayout(hero_copy, 1)
+        self.main_orb = OrbCanvas(hero)
+        self.main_orb.setFixedSize(156, 156)
         self.main_orb.start_animation()
-        orb_row.addWidget(self.main_orb)
-        orb_row.addStretch()
-        layout.addLayout(orb_row)
+        hero_layout.addWidget(self.main_orb, 0, Qt.AlignmentFlag.AlignVCenter)
+        layout.addWidget(hero)
         self.orb_status_label = QLabel("READY · LOCAL CONTROLS AVAILABLE")
         self.orb_status_label.setObjectName("muted")
         self.orb_status_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
