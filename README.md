@@ -4,6 +4,17 @@
 
 NOVA is a native Windows desktop assistant built with Python and PySide6.
 
+## Offline local AI brain
+
+NOVA's primary chat engine is now **Qwen 3.5 4B through Ollama**, running on the Windows PC. It does not need a Gemini, OpenAI, or Anthropic API key, and local inference does not require Google sign-in. Optional cloud providers remain fallback routes only when configured by the owner.
+
+One-time setup:
+1. Install the free [Ollama for Windows](https://ollama.com/download/windows) app and open it.
+2. In NOVA, choose **Download NOVA's Qwen 3.5 4B brain**. The model download is approximately 3.3–4.0 GB and needs an internet connection.
+3. Once downloaded, NOVA routes normal chat to the local model first. The model can then respond without an internet connection.
+
+The Qwen model is not embedded in the NOVA installer; Ollama manages its download and local runtime. Local response speed and quality depend on the target PC. The 4B model is a practical fit for mid-range memory, not a claim of parity with large hosted models. NOVA's existing bounded task planner and approval gates remain responsible for desktop actions; the language model is not given unrestricted shell access.
+
 ## Current implementation status
 
 This is an active development build. A successful CI installer is not yet a hardware-verified release.
@@ -12,7 +23,7 @@ Implemented in the repository:
 - Native PySide6 desktop shell, floating orb, system-tray controls and quiet tray-first launch.
 - Windows global shortcut Ctrl+Alt+Space and optional per-user sign-in startup.
 - Orb click opens the main window; hidden orb animation stops while hidden.
-- Claude/Gemini chat routing, recent conversation context, local .env credentials, explicit session opt-in and confirmation before each network request.
+- Local-first Qwen 3.5 4B chat through Ollama, with optional configured cloud-provider fallback and recent conversation context.
 - Incremental local file indexing with SQLite full-text search and TXT, Markdown, CSV, LOG, PDF, DOCX, PPTX and XLSX extraction.
 - Read-only duplicate detection with size grouping, disk-backed inventory and streaming SHA-256 reads.
 - Safe allowlisted launch of selected Windows apps and known folders; no arbitrary model-generated shell execution.
