@@ -1,5 +1,7 @@
 from app.brain import BrainRequest, ModelRole, NOVABrain
-from app.brain.provider_adapter import NOVAEngineRouter, StructuredCodingRouter
+from app.brain.provider_adapter import (
+    NOVAEngineRouter, StructuredCodingRouter, TaskPlanningRouter,
+)
 
 
 class FakeEngine:
@@ -55,3 +57,32 @@ def test_structured_coding_router_uses_coder_role_and_preserves_json_text():
     assert result.text == '{"name":"demo","files":[]}'
     assert router.last_provider == "coding-ensemble"
     assert seen == ["Return a JSON project specification."]
+
+
+
+def test_desktop_planner_adapter_preserves_validated_steps():
+    from types import SimpleNamespace
+
+    class FakePlanner:
+        def plan_task(self, task):
+            assert task == "Open Notepad"
+            plan = SimpleNamespace(
+                summary="Open Notepad",
+                steps=[
+                    SimpleNamespace(
+                        action="open_app",
+                        arguments={"target": "notepad"},
+                        description="Open Notepad",
+                    )
+                ],
+            )
+            return "gemini", plan
+
+    router = TaskPlanningRouter(engine_factory=FakePlanner)
+    result = NOVABrain(router).respond(
+        BrainRequest("Open Notepad", channel="desktop-task"),
+        role=ModelRole.PLANNER,
+    )
+    assert result.status == "completed"
+    assert router.last_provider == "gemini"
+    assert '"action": "open_app"' in result.text
