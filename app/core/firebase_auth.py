@@ -73,19 +73,22 @@ def _post_json(url, payload, timeout=8):
 
 
 def _http_error_detail(error):
-    """Extract a safe provider error description without logging request credentials."""
+    """Extract provider error code and description without logging request credentials."""
     try:
         payload = json.loads(error.read(64_000).decode("utf-8", errors="replace"))
-        provider_error = payload.get("error", {})
+        provider_error = payload.get("error")
+        details = []
         if isinstance(provider_error, dict):
             message = provider_error.get("message") or provider_error.get("status")
             if message:
-                return str(message)[:500]
-        if isinstance(provider_error, str):
-            return provider_error[:500]
+                details.append(str(message))
+        elif isinstance(provider_error, str) and provider_error:
+            details.append(provider_error)
         description = payload.get("error_description")
-        if description:
-            return str(description)[:500]
+        if description and str(description) not in details:
+            details.append(str(description))
+        if details:
+            return ": ".join(details)[:700]
     except Exception:
         pass
     return str(error.reason or "The provider rejected the request")[:200]
