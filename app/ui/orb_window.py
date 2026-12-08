@@ -21,6 +21,7 @@ class OrbCanvas(QWidget):
         "thinking": 1.25,
         "speaking": 2.2,
         "working": 1.55,
+        "approval": 0.7,
         "stopped": 0.25,
         "error": 0.8,
     }
@@ -30,6 +31,7 @@ class OrbCanvas(QWidget):
         "thinking": (112, 126, 255),
         "speaking": (105, 190, 255),
         "working": (67, 245, 205),
+        "approval": (255, 190, 90),
         "stopped": (145, 165, 190),
         "error": (255, 105, 125),
     }
