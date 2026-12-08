@@ -45,8 +45,11 @@ def parse_project_requirements(requirements_path):
 
 
 def install_project_dependencies(project_path, cancel_event=None, progress=None, timeout=600):
-    root = Path(project_path).resolve()
-    if not root.is_dir() or root.is_symlink():
+    original_root = Path(project_path)
+    if original_root.is_symlink():
+        raise DependencyInstallError("Project folder cannot be a symbolic link.")
+    root = original_root.resolve()
+    if not root.is_dir():
         raise DependencyInstallError("Project folder is not a normal directory.")
     requirements = parse_project_requirements(root / "requirements.txt")
     if not requirements:
