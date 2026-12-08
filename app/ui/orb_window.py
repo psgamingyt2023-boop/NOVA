@@ -14,7 +14,7 @@ from PySide6.QtWidgets import QWidget
 class OrbCanvas(QWidget):
     """State-reactive holographic orb with a fluid, Siri-like energy surface."""
 
-    TARGET_FRAME_INTERVAL_MS = 33
+    TARGET_FRAME_INTERVAL_MS = 8
     STATE_SPEED = {
         "idle": 0.55,
         "listening": 1.8,
@@ -163,7 +163,7 @@ class OrbCanvas(QWidget):
 class OrbWindow(QWidget):
     activated = Signal()
 
-    ORB_SIZE = 76
+    ORB_SIZE = 52
 
     def __init__(self):
         super().__init__()
