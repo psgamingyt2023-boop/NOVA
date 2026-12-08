@@ -55,3 +55,17 @@ def test_masculine_preference_fails_instead_of_silently_using_default():
     default_voice = SimpleNamespace(name="Microsoft Zira Desktop", gender="Female", id="zira")
     with pytest.raises(RuntimeError, match="No supported male Windows speech voice"):
         select_voice([default_voice], "masculine")
+
+
+def test_masculine_voice_prefers_best_available_named_voice():
+    voices = [
+        SimpleNamespace(name="Microsoft Guy Desktop", gender="male", id="guy"),
+        SimpleNamespace(name="Microsoft David Desktop", gender="male", id="david"),
+        SimpleNamespace(name="Microsoft Mark Desktop", gender="male", id="mark"),
+    ]
+    assert select_voice(voices, "masculine").id == "david"
+
+
+def test_masculine_voice_uses_gender_metadata_when_name_is_unknown():
+    voice = SimpleNamespace(name="Installed Voice", gender="male", id="male-id")
+    assert select_voice([voice], "masculine") is voice
