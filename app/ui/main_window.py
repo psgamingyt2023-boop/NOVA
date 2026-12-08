@@ -743,6 +743,7 @@ class MainWindow(QWidget):
         self.agent_planning_worker.start()
 
     def on_agent_plan_ready(self, provider, plan):
+        self._set_orb_state("approval")
         lines = ["Certainly, Sir. Here is what I plan to do:", f"Summary: {plan.summary}", "", "Proposed steps:"]
         for index, step in enumerate(plan.steps, start=1):
             approval = " · requires your approval" if step.requires_approval else ""
@@ -756,6 +757,7 @@ class MainWindow(QWidget):
         )
         if answer != QMessageBox.StandardButton.Yes:
             self.status.setText("Task plan cancelled; no desktop actions were run.")
+            self._set_orb_state("idle")
             return
         self.agent_supervisor = TaskSupervisor(idle_seconds=2.0)
         self.agent_paused = False
@@ -766,6 +768,7 @@ class MainWindow(QWidget):
         self.agent_execution_worker.completed.connect(self.on_agent_execution_completed)
         self.agent_execution_worker.finished.connect(self.on_agent_execution_finished)
         self.status.setText("Plan approved. NOVA will wait until the PC is idle before each step.")
+        self._set_orb_state("working")
         self.agent_execution_worker.start()
 
     def toggle_agent_pause(self):
@@ -919,7 +922,7 @@ class MainWindow(QWidget):
             "Nothing has been written yet. Generated code will not be executed automatically.",
         ]
         self.code_project_preview.setPlainText("\n".join(preview))
-        self._set_orb_state("idle")
+        self._set_orb_state("approval")
         answer = QMessageBox.question(
             self, "Write generated project?",
             "Sir, create this new project in NOVA's Projects folder? Existing folders "
@@ -929,7 +932,9 @@ class MainWindow(QWidget):
         )
         if answer != QMessageBox.StandardButton.Yes:
             self.code_project_status.setText("Project generation cancelled · no files were written.")
+            self._set_orb_state("idle")
             return
+        self._set_orb_state("working")
         try:
             created = create_project(spec, self.cloud_projects_dir)
             self.code_project_status.setText(
@@ -937,6 +942,7 @@ class MainWindow(QWidget):
             )
             self.code_project_preview.appendPlainText("\n\nCREATED AT:\n" + str(created.path))
             self.status.setText("Code project created · no code was executed.")
+            self._set_orb_state("idle")
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(created.path)))
         except Exception as error:
             self.on_code_project_failed(str(error))
