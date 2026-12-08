@@ -1,4 +1,4 @@
-from app.brain import BrainRequest, NOVABrain
+from app.brain import BrainRequest, ModelRole, NOVABrain
 from app.brain.provider_adapter import NOVAEngineRouter, StructuredCodingRouter
 
 
