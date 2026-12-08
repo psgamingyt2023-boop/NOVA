@@ -49,6 +49,7 @@ NOVA Brain (single orchestration authority)
           +--> registered Windows capabilities
           +--> isolated coding workspace (future; never host shell)
           +--> research/browser and artifact workers (future)
+```
 
 ## Implementation status
 
