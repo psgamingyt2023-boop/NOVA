@@ -1,0 +1,33 @@
+"""Bridge NOVA's provider-neutral brain to the existing authorised model router.
+
+The adapter deliberately exposes no tools yet: the desktop's established,
+reviewed task planner remains the only path for PC actions until native
+provider tool-call parsing and approval UI are fully integrated.
+"""
+from app.brain.contracts import ModelResponse, ModelRole
+
+
+class NOVAEngineRouter:
+    """Use the existing NOVAEngine as the inference backend for NOVABrain."""
+
+    def __init__(self, history=None, engine_factory=None):
+        if engine_factory is None:
+            from app.intelligence.core import NOVAEngine
+            engine_factory = NOVAEngine
+        self.engine = engine_factory()
+        self.history = list(history or [])
+        self.last_provider = "nova"
+
+    def complete(self, role: ModelRole, messages, tools) -> ModelResponse:
+        # NOVABrain owns the request lifecycle. The established engine owns
+        # specialist selection, provider fallback, local replies and language.
+        prompt = next(
+            (str(item.get("content", "")) for item in reversed(messages)
+             if item.get("role") == "user"),
+            "",
+        )
+        if not prompt.strip():
+            return ModelResponse(text="I couldn't find the latest user request.")
+        provider, answer = self.engine.respond(prompt, history=self.history)
+        self.last_provider = str(provider or "nova")
+        return ModelResponse(text=str(answer or ""))
