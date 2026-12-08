@@ -174,6 +174,11 @@ class NOVABrain:
                         call, f"Tool failed: {type(error).__name__}: {str(error)[:240]}"
                     ))
                     events.append({"type": "tool_failed", "name": call.name})
+            if pending:
+                return self._finish(
+                    "approval_required", "NOVA is waiting for approval before continuing.",
+                    request, history, events, pending,
+                )
         return self._finish(
             "limit_reached", "NOVA stopped after reaching its safety limit.",
             request, history, events, pending,
