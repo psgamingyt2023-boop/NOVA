@@ -16,7 +16,11 @@ from app.core.logging_setup import configure_logging
 
 
 def make_tray_icon() -> QIcon:
-    """Create a crisp NOVA icon without shipping a separate image asset."""
+    """Load NOVA's branded holographic logo, with a vector fallback."""
+    logo_path = Path(__file__).resolve().parent / "app" / "assets" / "nova_logo.svg"
+    logo_icon = QIcon(str(logo_path))
+    if not logo_icon.isNull():
+        return logo_icon
     pixmap = QPixmap(64, 64)
     pixmap.fill(Qt.GlobalColor.transparent)
     painter = QPainter(pixmap)
@@ -49,6 +53,7 @@ def main() -> int:
     app = QApplication(sys.argv[:1])
     app.setApplicationName("NOVA")
     app.setOrganizationName("NOVA")
+    app.setWindowIcon(make_tray_icon())
     app.setQuitOnLastWindowClosed(False)
 
     if not QSystemTrayIcon.isSystemTrayAvailable():
