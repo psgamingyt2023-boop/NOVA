@@ -40,6 +40,7 @@ from app.coding.worker import CodeProjectWorker
 
 class MainWindow(QWidget):
     voice_wake = Signal()
+    orb_state_changed = Signal(str)
 
     def __init__(self):
         super().__init__()
@@ -82,6 +83,7 @@ class MainWindow(QWidget):
         self._cloud_delivery_prompt_active = False
         self.cloud_projects_dir = Path(app_data) / "Projects"
         self._build_ui()
+        self._set_orb_state("idle")
         self._restore_chat()
         QTimer.singleShot(300, self.restore_firebase_session)
         QTimer.singleShot(500, self.show_first_run_onboarding)
@@ -91,6 +93,12 @@ class MainWindow(QWidget):
         self.cloud_delivery_timer.timeout.connect(self.check_cloud_deliveries)
         self.cloud_delivery_timer.start()
         QTimer.singleShot(2200, self.check_cloud_deliveries)
+
+    def _set_orb_state(self, state):
+        """Keep the main orb and floating HUD in the same visual state."""
+        if hasattr(self, "main_orb"):
+            self.main_orb.set_state(state)
+        self.orb_state_changed.emit(str(state))
 
     def _build_ui(self):
         self.setStyleSheet("""
@@ -643,6 +651,7 @@ class MainWindow(QWidget):
         self.chat_input.setEnabled(False)
         self.status.setText("NOVA is thinking...")
         self.orb_status_label.setText("THINKING · AI REASONING")
+        self._set_orb_state("thinking")
         memory_context = self.memory_store.format_context(prompt)
         request_prompt = language_instruction(self.language_mode) + "\n\n" + prompt + ("\n\n" + memory_context if memory_context else "")
         self.ai_worker = AIRequestWorker(request_prompt, self.chat_history[:-1], self)
@@ -659,6 +668,7 @@ class MainWindow(QWidget):
         self._save_chat()
         self.status.setText("Ready · NOVA Core response")
         self.orb_status_label.setText("READY · RESPONSE COMPLETE")
+        self._set_orb_state("idle")
         if self.speak_replies.isChecked():
             self.speak(answer)
 
@@ -666,6 +676,7 @@ class MainWindow(QWidget):
         self._append_chat("NOVA", "I couldn't complete that request: " + message)
         self.status.setText("AI request failed")
         self.orb_status_label.setText("ERROR · RETRY AVAILABLE")
+        self._set_orb_state("error")
 
     def on_ai_finished(self):
         self.send_button.setEnabled(True)
@@ -694,6 +705,7 @@ class MainWindow(QWidget):
             stopped = True
         if stopped:
             self.orb_status_label.setText("STOPPING · CANCELLATION REQUESTED")
+            self._set_orb_state("stopped")
             self.status.setText(
                 "Stop requested. An in-flight network request may finish before its worker exits; "
                 "no further agent steps will start."
@@ -1914,6 +1926,7 @@ class MainWindow(QWidget):
 
     def on_voice_wake(self, command_in_same_phrase):
         self.orb_status_label.setText("LISTENING · HEY NOVA")
+        self._set_orb_state("listening")
         self.voice_wake.emit()
         if not command_in_same_phrase:
             # Wake acknowledgement is a local, deterministic response. It must
@@ -1925,6 +1938,7 @@ class MainWindow(QWidget):
         if normalized in ("nova stop", "stop nova", "stop"):
             self.stop_current_work()
             self.orb_status_label.setText("STOPPED · READY")
+            self._set_orb_state("stopped")
             self._append_chat("NOVA", "Certainly, Sir. Stop requested.")
             if self.speak_replies.isChecked():
                 self.speak("Certainly, Sir. Stop requested.")
@@ -1946,6 +1960,7 @@ class MainWindow(QWidget):
     def on_voice_failed(self, message):
         self.voice_status.setText(message)
         self.voice_enabled.setChecked(False)
+        self._set_orb_state("error")
         QMessageBox.warning(self, "NOVA voice", message)
 
     def speak(self, text):
@@ -1954,6 +1969,7 @@ class MainWindow(QWidget):
         if self.voice_worker and self.voice_worker.isRunning():
             self.voice_worker.set_speech_active(True)
         self.speech_worker = SpeechWorker(text, self.voice_preference.currentData(), self)
+        self._set_orb_state("speaking")
         self.speech_worker.failed.connect(
             lambda error: self.status.setText("Speech output unavailable: " + error)
         )
@@ -1962,6 +1978,7 @@ class MainWindow(QWidget):
 
     def on_speech_finished(self):
         self.orb_status_label.setText("READY · WAITING FOR YOU")
+        self._set_orb_state("idle")
         if self.voice_worker and self.voice_worker.isRunning():
             self.voice_worker.set_speech_active(False)
 
