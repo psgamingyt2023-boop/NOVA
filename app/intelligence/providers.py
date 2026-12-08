@@ -184,7 +184,7 @@ def ask_ollama(prompt, history=None):
     messages.append({"role": "user", "content": str(prompt)[:12000]})
 
     complex_task = _is_coding_prompt(prompt) or bool(re.search(
-        r"\\b(analy[sz]e|reason|architecture|debug|prove|deep dive|complex)\\b",
+        r"\b(analy[sz]e|reason|architecture|debug|prove|deep dive|complex)\b",
         str(prompt), flags=re.IGNORECASE,
     ))
     payload = {
