@@ -54,11 +54,12 @@ def test_non_read_only_tool_waits_for_explicit_approval():
     ))
     router = FakeRouter([
         ModelResponse(tool_calls=(ToolCall("c2", "type_text", {"target": "notepad"}),)),
-        ModelResponse(text="I am waiting for your approval."),
     ])
     result = NOVABrain(router, registry).respond(BrainRequest("type something"))
+    assert result.status == "approval_required"
     assert calls == []
     assert len(result.pending_approvals) == 1
+    assert router.responses == []
 
 
 def test_approved_tool_runs_only_for_exact_call_id():
