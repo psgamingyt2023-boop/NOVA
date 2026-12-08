@@ -4,7 +4,8 @@ import os
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QUrl, QStandardPaths, QSettings, Signal, QTimer
-from PySide6.QtGui import QDesktopServices, QFont, QPixmap, QIcon
+from PySide6.QtGui import QDesktopServices, QFont, QPixmap, QIcon, QPainter
+from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
     QApplication, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton,
     QFrame, QTabWidget, QFileDialog, QListWidget, QListWidgetItem,
@@ -124,11 +125,17 @@ class MainWindow(QWidget):
         outer.setContentsMargins(26, 22, 26, 22)
         header = QHBoxLayout()
         logo_path = Path(__file__).resolve().parents[1] / "assets" / "nova_logo.svg"
-        logo_icon = QIcon(str(logo_path))
-        if not logo_icon.isNull():
+        renderer = QSvgRenderer(str(logo_path))
+        if renderer.isValid():
+            logo_pixmap = QPixmap(42, 42)
+            logo_pixmap.fill(Qt.GlobalColor.transparent)
+            logo_painter = QPainter(logo_pixmap)
+            renderer.render(logo_painter)
+            logo_painter.end()
+            logo_icon = QIcon(logo_pixmap)
             self.setWindowIcon(logo_icon)
             logo = QLabel()
-            logo.setPixmap(logo_icon.pixmap(42, 42))
+            logo.setPixmap(logo_pixmap)
             header.addWidget(logo)
         title = QLabel("NOVA")
         title.setFont(QFont("Segoe UI", 22, QFont.Weight.DemiBold))
