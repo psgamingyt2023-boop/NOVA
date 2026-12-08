@@ -735,6 +735,7 @@ class MainWindow(QWidget):
         self.agent_stop_button.setEnabled(True)
         self.stop_ai_button.setEnabled(True)
         self.status.setText("NOVA is preparing a safe task plan...")
+        self._set_orb_state("thinking")
         self.agent_planning_worker = AgentPlanningWorker(task, self)
         self.agent_planning_worker.planned.connect(self.on_agent_plan_ready)
         self.agent_planning_worker.failed.connect(self.on_agent_plan_failed)
@@ -796,6 +797,7 @@ class MainWindow(QWidget):
 
     def on_agent_step_progress(self, index, total, description):
         self.status.setText(f"Task step {index}/{total}: {description}")
+        self._set_orb_state("working")
 
     def on_agent_execution_completed(self, result):
         details = result.message or result.status.replace("_", " ").title()
@@ -812,6 +814,7 @@ class MainWindow(QWidget):
                 details += "\nDiagnostic output:\n" + str(item.get("result") or "(no output)")[:12000]
         self.status.setText("Task " + result.status.replace("_", " "))
         self._append_chat("NOVA", f"Sir, task status: {result.status}. {details}")
+        self._set_orb_state("idle" if result.status == "completed" else "stopped")
 
     def on_agent_execution_finished(self):
         self.agent_execution_worker = None
@@ -823,6 +826,7 @@ class MainWindow(QWidget):
             self.stop_ai_button.setEnabled(False)
         self.agent_stop_button.setEnabled(False)
         self.status.setText("Ready · local tools available")
+        self._set_orb_state("idle")
 
     def _build_code_tab(self):
         page = QWidget()
@@ -892,6 +896,7 @@ class MainWindow(QWidget):
         self.code_project_button.setEnabled(False)
         self.code_project_stop_button.setEnabled(True)
         self.code_project_status.setText("NOVA is designing the project and generating its files...")
+        self._set_orb_state("working")
         worker = CodeProjectWorker(task, self)
         self.code_project_worker = worker
         worker.completed.connect(self.on_code_project_ready)
@@ -914,6 +919,7 @@ class MainWindow(QWidget):
             "Nothing has been written yet. Generated code will not be executed automatically.",
         ]
         self.code_project_preview.setPlainText("\n".join(preview))
+        self._set_orb_state("idle")
         answer = QMessageBox.question(
             self, "Write generated project?",
             "Sir, create this new project in NOVA's Projects folder? Existing folders "
@@ -937,6 +943,7 @@ class MainWindow(QWidget):
 
     def on_code_project_failed(self, message):
         self.code_project_status.setText("Project generation failed.")
+        self._set_orb_state("error")
         QMessageBox.warning(self, "NOVA Code Studio", message)
 
     def _clear_code_project_worker(self, worker):
