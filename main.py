@@ -6,6 +6,7 @@ from dotenv import load_dotenv
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QAction, QColor, QIcon, QPainter, QPen, QPixmap
+from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
 from app.ui.main_window import MainWindow
@@ -16,7 +17,16 @@ from app.core.logging_setup import configure_logging
 
 
 def make_tray_icon() -> QIcon:
-    """Create a crisp NOVA icon without shipping a separate image asset."""
+    """Load NOVA's branded holographic logo, with a vector fallback."""
+    logo_path = Path(__file__).resolve().parent / "app" / "assets" / "nova_logo.svg"
+    renderer = QSvgRenderer(str(logo_path))
+    if renderer.isValid():
+        pixmap = QPixmap(64, 64)
+        pixmap.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(pixmap)
+        renderer.render(painter)
+        painter.end()
+        return QIcon(pixmap)
     pixmap = QPixmap(64, 64)
     pixmap.fill(Qt.GlobalColor.transparent)
     painter = QPainter(pixmap)
@@ -49,6 +59,7 @@ def main() -> int:
     app = QApplication(sys.argv[:1])
     app.setApplicationName("NOVA")
     app.setOrganizationName("NOVA")
+    app.setWindowIcon(make_tray_icon())
     app.setQuitOnLastWindowClosed(False)
 
     if not QSystemTrayIcon.isSystemTrayAvailable():
@@ -56,6 +67,8 @@ def main() -> int:
 
     window = MainWindow()
     orb = OrbWindow()
+    window.orb_state_changed.connect(orb.set_state)
+    orb.set_state("idle")
     tray = QSystemTrayIcon(make_tray_icon(), app)
     tray.setToolTip("NOVA — Ready")
 

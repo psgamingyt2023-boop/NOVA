@@ -5,7 +5,9 @@ from threading import Event
 from app.agent.actions import build_action_registry
 from app.agent.executor import AgentExecutor
 from app.agent.task_supervisor import TaskSupervisor
-from app.intelligence.core import NOVAEngine
+from app.brain import BrainRequest, ModelRole, NOVABrain
+from app.brain.provider_adapter import TaskPlanningRouter
+from app.agent.planner import parse_plan
 
 
 class AgentPlanningWorker(QThread):
@@ -24,11 +26,23 @@ class AgentPlanningWorker(QThread):
         try:
             if self._cancelled.is_set():
                 return
-            provider, plan = NOVAEngine().plan_task(self.task)
+            router = TaskPlanningRouter()
+            brain = NOVABrain(router)
+            result = brain.respond(
+                BrainRequest(
+                    self.task,
+                    conversation_id="desktop-task-planning",
+                    channel="desktop-task",
+                ),
+                role=ModelRole.PLANNER,
+            )
             if self._cancelled.is_set():
                 return
+            if result.status != "completed":
+                raise RuntimeError(result.text or "NOVA could not prepare the desktop task plan.")
+            plan = parse_plan(result.text)
             if not self._cancelled.is_set():
-                self.planned.emit(provider, plan)
+                self.planned.emit(router.last_provider, plan)
         except Exception as error:
             if not self._cancelled.is_set():
                 self.failed.emit(str(error))

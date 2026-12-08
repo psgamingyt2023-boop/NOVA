@@ -8,8 +8,9 @@ import re
 from dataclasses import dataclass
 from typing import Callable
 
-from app.intelligence.providers import ask_ai
+from app.intelligence.providers import ask_ai, ask_coding_ensemble
 from app.agent.planner import plan_with_ai
+from app.intelligence.specialists import specialist_prompt, select_specialist
 
 
 CORE_DIRECTIVE = """NOVA CORE CONTROL:
@@ -84,16 +85,23 @@ class NOVAEngine:
         local = self.handle_local(prompt)
         if local:
             return "local", local.answer
-        self.last_intent = "general"
-        provider, answer = self._inference(
-            CORE_DIRECTIVE + "\n\nNOVA task for this turn:\n" + str(prompt),
-            history=history or [],
-        )
+        specialist = select_specialist(prompt)
+        self.last_intent = specialist.name
+        request = CORE_DIRECTIVE + "\n\n" + specialist_prompt(prompt)
+        if specialist.name == "coding" and self._inference is ask_ai:
+            provider, answer = ask_coding_ensemble(
+                request, history=history or [], inference=self._inference
+            )
+        else:
+            provider, answer = self._inference(request, history=history or [])
         return provider, self._validate_response(answer)
 
     def plan_task(self, task: str):
         """NOVA owns planning and validates specialist-proposed structured steps."""
         self.last_intent = "desktop_task"
         def request_specialist(prompt):
-            return self._inference(CORE_DIRECTIVE + "\n\n" + prompt, history=[])
+            # Desktop action plans are strict JSON validated locally. Keep this
+            # single-pass so a prose review cannot corrupt the machine schema.
+            request = CORE_DIRECTIVE + "\n\n" + specialist_prompt(prompt)
+            return self._inference(request, history=[])
         return plan_with_ai(task, request_specialist)

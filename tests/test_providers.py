@@ -5,9 +5,28 @@ import pytest
 from app.intelligence import providers
 
 
-def test_provider_routing():
+def test_provider_routing_is_free_first_by_default(monkeypatch):
+    monkeypatch.delenv("NOVA_ALLOW_PAID_PROVIDERS", raising=False)
+    assert providers.choose_provider("Please debug this Python code") == "gemini"
+    assert providers.choose_provider("What is the capital of India?") == "gemini"
+
+
+def test_provider_routing_can_use_paid_specialist_only_when_explicitly_enabled(monkeypatch):
+    monkeypatch.setenv("NOVA_ALLOW_PAID_PROVIDERS", "true")
+    monkeypatch.setattr(providers, "get_secret", lambda name: "configured" if name == "ANTHROPIC_API_KEY" else None)
     assert providers.choose_provider("Please debug this Python code") == "claude"
     assert providers.choose_provider("What is the capital of India?") == "gemini"
+
+
+def test_gemini_model_fallback_chain_is_configurable(monkeypatch):
+    monkeypatch.delenv("NOVA_GEMINI_MODEL", raising=False)
+    monkeypatch.delenv("NOVA_GEMINI_FALLBACK_MODELS", raising=False)
+    assert providers.gemini_model_candidates("build an app")[0] == "gemini-3.8-flash"
+    monkeypatch.setenv("NOVA_GEMINI_MODEL", "my-primary-model")
+    monkeypatch.setenv("NOVA_GEMINI_FALLBACK_MODELS", "backup-a,backup-b")
+    assert providers.gemini_model_candidates() == [
+        "my-primary-model", "backup-a", "backup-b"
+    ]
 
 
 def test_no_keys_means_no_network(monkeypatch):
@@ -145,12 +164,13 @@ def test_provider_router_falls_back_when_preferred_model_fails(monkeypatch):
     monkeypatch.delenv("NOVA_CLOUD_ACCESS_TOKEN", raising=False)
     monkeypatch.setenv("ANTHROPIC_API_KEY", "test-claude")
     monkeypatch.setenv("GEMINI_API_KEY", "test-gemini")
+    monkeypatch.setenv("NOVA_ALLOW_PAID_PROVIDERS", "true")
 
-    def fail_claude(prompt, history=None):
+    def fail_claude(prompt, history=None, model=None):
         raise providers.ProviderRequestError("Claude is temporarily unavailable")
 
     monkeypatch.setattr(providers, "ask_claude", fail_claude)
-    monkeypatch.setattr(providers, "ask_gemini", lambda prompt, history=None: "Fallback answer")
+    monkeypatch.setattr(providers, "ask_gemini", lambda prompt, history=None, model=None: "Fallback answer")
     assert providers.ask_ai("Please debug this Python code") == ("gemini", "Fallback answer")
 
 
@@ -164,5 +184,245 @@ def test_provider_router_falls_back_from_cloud_gateway(monkeypatch):
         raise providers.ProviderRequestError("Gateway unavailable")
 
     monkeypatch.setattr(providers, "ask_cloud", fail_cloud)
-    monkeypatch.setattr(providers, "ask_gemini", lambda prompt, history=None: "Gemini fallback")
+    monkeypatch.setattr(providers, "ask_gemini", lambda prompt, history=None, model=None: "Gemini fallback")
     assert providers.ask_ai("What is the capital of India?") == ("gemini", "Gemini fallback")
+
+
+
+def test_provider_router_tries_free_gemini_fallback_models(monkeypatch):
+    monkeypatch.delenv("NOVA_CLOUD_URL", raising=False)
+    monkeypatch.delenv("NOVA_CLOUD_ACCESS_TOKEN", raising=False)
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.setenv("GEMINI_API_KEY", "test-gemini")
+    monkeypatch.delenv("NOVA_GEMINI_MODEL", raising=False)
+    monkeypatch.delenv("NOVA_GEMINI_FALLBACK_MODELS", raising=False)
+    attempts = []
+
+    def fake_gemini(prompt, history=None, model=None):
+        attempts.append(model)
+        if model != "gemini-3.7-flash":
+            raise providers.ProviderRequestError("model unavailable")
+        return "Fallback model response"
+
+    monkeypatch.setattr(providers, "ask_gemini", fake_gemini)
+    assert providers.ask_ai("Explain this topic") == ("gemini", "Fallback model response")
+    assert attempts[:2] == ["gemini-3.8-flash", "gemini-3.7-flash"]
+
+
+def test_coding_ensemble_uses_second_model_review_and_synthesis(monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    monkeypatch.setenv("NOVA_CODE_REVIEW_ENABLED", "true")
+    calls = []
+
+    def fake_inference(prompt, history=None):
+        calls.append(prompt)
+        if len(calls) == 1:
+            return "gemini", "Initial implementation"
+        return "gemini", "Improved implementation"
+
+    def fake_gemini(prompt, history=None, model=None):
+        assert model == "gemini-3.7-flash"
+        assert "Initial implementation" in prompt
+        return "Independent review: add error handling"
+
+    monkeypatch.setattr(providers, "ask_gemini", fake_gemini)
+    provider, answer = providers.ask_coding_ensemble(
+        "Build a reliable Python app", inference=fake_inference
+    )
+    assert provider == "gemini"
+    assert answer == "Improved implementation"
+    assert len(calls) == 2
+    assert "add error handling" in calls[1]
+
+
+def test_coding_ensemble_falls_back_to_primary_when_no_review_key(monkeypatch):
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.setattr(
+        providers, "get_secret",
+        lambda name: None,
+    )
+    called = []
+    def fake_inference(prompt, history=None):
+        called.append(prompt)
+        return "primary", "Usable first answer"
+    assert providers.ask_coding_ensemble(
+        "Build an app", inference=fake_inference
+    ) == ("primary", "Usable first answer")
+    assert len(called) == 1
+
+
+
+def test_firebase_session_marks_cloud_as_configured(monkeypatch):
+    monkeypatch.setenv("NOVA_CLOUD_URL", "https://nova.example.test")
+    monkeypatch.delenv("NOVA_CLOUD_ACCESS_TOKEN", raising=False)
+    monkeypatch.setattr(
+        providers, "get_secret",
+        lambda name: {
+            "FIREBASE_WEB_API_KEY": "firebase-web-key",
+            "FIREBASE_REFRESH_TOKEN": "firebase-refresh-token",
+        }.get(name),
+    )
+    status = providers.provider_status()
+    assert status["cloud_configured"] is True
+
+
+def test_cloud_chat_uses_firebase_id_token(monkeypatch):
+    monkeypatch.setenv("NOVA_CLOUD_URL", "https://nova.example.test")
+    monkeypatch.delenv("NOVA_CLOUD_ACCESS_TOKEN", raising=False)
+    monkeypatch.setattr(
+        providers, "get_secret",
+        lambda name: "configured" if name in {
+            "FIREBASE_WEB_API_KEY", "FIREBASE_REFRESH_TOKEN"
+        } else None,
+    )
+    monkeypatch.setattr(
+        "app.core.firebase_auth.get_firebase_id_token",
+        lambda: "firebase-id-token",
+    )
+    captured = {}
+
+    class FakeResponse:
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def __iter__(self):
+            return iter([
+                b"event: delta\n",
+                b'data: {"text":"Firebase authenticated"}\n',
+                b"\n",
+                b"event: done\n",
+                b"data: {}\n",
+            ])
+
+    def fake_urlopen(request, timeout=0):
+        captured["authorization"] = request.get_header("Authorization")
+        return FakeResponse()
+
+    monkeypatch.setattr(providers, "urlopen", fake_urlopen)
+    assert providers.ask_ai("Explain this") == (
+        "nova-cloud", "Firebase authenticated"
+    )
+    assert captured["authorization"] == "Bearer firebase-id-token"
+
+
+def test_structured_code_ensemble_preserves_json_contract(monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    monkeypatch.setenv("NOVA_CODE_REVIEW_ENABLED", "true")
+    calls = []
+    def fake_inference(prompt, history=None):
+        calls.append(prompt)
+        return "gemini", '{"name":"demo","files":[]}' if len(calls) == 1 else '{"name":"demo","files":[{"path":"README.md","content":"ok"}]}'
+    def fake_gemini(prompt, history=None, model=None):
+        assert model == "gemini-3.7-flash"
+        return "Add a README and check all imports."
+    monkeypatch.setattr(providers, "ask_gemini", fake_gemini)
+    provider, result = providers.ask_structured_code_ensemble(
+        "NOVA CODE STUDIO: build a small app", inference=fake_inference
+    )
+    assert provider == "gemini"
+    assert '"files"' in result
+    assert len(calls) == 2
+    assert "Return only corrected JSON" in calls[1]
+
+
+def test_structured_code_ensemble_skips_review_without_gemini_key(monkeypatch):
+    monkeypatch.setattr(providers, "get_secret", lambda name: None)
+    calls = []
+    def fake_inference(prompt, history=None):
+        calls.append(prompt)
+        return "cloud", '{"name":"demo","files":[{"path":"README.md","content":"ok"}]}'
+    assert providers.ask_structured_code_ensemble(
+        "NOVA CODE STUDIO: build", inference=fake_inference
+    )[0] == "cloud"
+    assert len(calls) == 1
+
+
+
+def test_openai_responses_adapter_uses_secure_header_and_current_api(monkeypatch):
+    monkeypatch.setattr(providers, "get_secret", lambda name: "test-openai-key")
+    captured = {}
+    def fake_post(url, headers, payload, timeout=35):
+        captured.update({"url": url, "headers": headers, "payload": payload, "timeout": timeout})
+        return {"output_text": "OpenAI answer"}
+    monkeypatch.setattr(providers, "_post_json", fake_post)
+    assert providers.ask_openai("Explain this") == "OpenAI answer"
+    assert captured["url"] == "https://api.openai.com/v1/responses"
+    assert captured["headers"]["Authorization"] == "Bearer test-openai-key"
+    assert captured["payload"]["model"] == "gpt-6.2-sol"
+    assert captured["payload"]["instructions"]
+    assert captured["timeout"] == 60
+
+
+def test_openai_is_only_selected_when_paid_providers_are_explicitly_enabled(monkeypatch):
+    monkeypatch.setattr(providers, "get_secret", lambda name: "configured" if name == "OPENAI_API_KEY" else None)
+    monkeypatch.delenv("NOVA_ALLOW_PAID_PROVIDERS", raising=False)
+    assert providers.choose_provider("Please code a desktop app") == "gemini"
+    monkeypatch.setenv("NOVA_ALLOW_PAID_PROVIDERS", "true")
+    assert providers.choose_provider("Please code a desktop app") == "openai"
+
+
+def test_openai_failure_falls_back_to_free_gemini(monkeypatch):
+    monkeypatch.delenv("NOVA_CLOUD_URL", raising=False)
+    monkeypatch.delenv("NOVA_CLOUD_ACCESS_TOKEN", raising=False)
+    monkeypatch.setenv("NOVA_ALLOW_PAID_PROVIDERS", "true")
+    monkeypatch.setattr(
+        providers, "get_secret",
+        lambda name: "configured" if name in {"OPENAI_API_KEY", "GEMINI_API_KEY"} else None,
+    )
+    monkeypatch.setattr(
+        providers, "ask_openai",
+        lambda *args, **kwargs: (_ for _ in ()).throw(
+            providers.ProviderRequestError("OpenAI unavailable")
+        ),
+    )
+    monkeypatch.setattr(
+        providers, "ask_gemini",
+        lambda prompt, history=None, model=None: "Free Gemini fallback",
+    )
+    assert providers.ask_ai("Please write code") == ("gemini", "Free Gemini fallback")
+
+
+
+def test_claude_coding_route_prefers_opus_and_has_sonnet_fallback(monkeypatch):
+    monkeypatch.delenv("NOVA_CLAUDE_MODEL", raising=False)
+    monkeypatch.delenv("NOVA_CLAUDE_CODING_MODEL", raising=False)
+    candidates = providers.claude_model_candidates(
+        "NOVA SPECIALIST ROLE: CODING\nBuild an application"
+    )
+    assert candidates == ["claude-opus-5-5", "claude-sonnet-5", "claude-sonnet-4-6"]
+
+
+def test_claude_general_route_uses_sonnet(monkeypatch):
+    monkeypatch.delenv("NOVA_CLAUDE_MODEL", raising=False)
+    assert providers.claude_model_candidates("Explain a topic") == [
+        "claude-sonnet-5", "claude-haiku-4-5-20251001"
+    ]
+
+
+
+def test_openai_uses_flagship_model_and_large_output_budget_for_coding(monkeypatch):
+    monkeypatch.setattr(providers, "get_secret", lambda name: "test-key")
+    captured = {}
+    def fake_post(url, headers, payload, timeout=35):
+        captured.update(payload)
+        return {"output_text": "Code"}
+    monkeypatch.setattr(providers, "_post_json", fake_post)
+    assert providers.ask_openai(
+        "NOVA SPECIALIST ROLE: CODING\nBuild a complete application"
+    ) == "Code"
+    assert captured["model"] == "gpt-6.2-astra"
+    assert captured["max_output_tokens"] == 8192
+
+
+def test_gemini_uses_large_output_budget_for_coding(monkeypatch):
+    monkeypatch.setattr(providers, "get_secret", lambda name: "test-key")
+    captured = {}
+    def fake_post(url, headers, payload, timeout=35):
+        captured.update(payload)
+        return {"candidates": [{"content": {"parts": [{"text": "Code"}]}}]}
+    monkeypatch.setattr(providers, "_post_json", fake_post)
+    assert providers.ask_gemini(
+        "NOVA SPECIALIST ROLE: CODING\nBuild a complete application"
+    ) == "Code"
+    assert captured["generationConfig"]["maxOutputTokens"] == 8192

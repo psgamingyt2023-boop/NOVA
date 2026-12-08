@@ -1,11 +1,11 @@
 from PyInstaller.utils.hooks import collect_all, collect_submodules
 
-datas = []
+datas = [("app/assets/nova_logo.svg", "app/assets")]
 binaries = []
-hiddenimports = collect_submodules("PySide6")
+hiddenimports = collect_submodules("PySide6") + collect_submodules("keyring.backends")
 
 # These packages are imported lazily by the local document parser.
-for package in ("fitz", "docx", "pptx", "openpyxl", "vosk", "sounddevice", "pyttsx3", "psutil", "pyautogui", "pywinauto", "PIL"):
+for package in ("fitz", "docx", "pptx", "openpyxl", "vosk", "sounddevice", "pyttsx3", "psutil", "pyautogui", "pywinauto", "PIL", "keyring"):
     package_datas, package_binaries, package_hiddenimports = collect_all(package)
     datas += package_datas
     binaries += package_binaries
