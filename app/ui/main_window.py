@@ -626,6 +626,7 @@ class MainWindow(QWidget):
         if local_target:
             try:
                 result = open_allowed_target(local_target)
+                self._record_code_activity(f"Opened app or folder · {local_target}")
                 self._append_chat("Sir", prompt)
                 self._append_chat("NOVA", result)
                 self.chat_input.clear()
@@ -650,6 +651,7 @@ class MainWindow(QWidget):
                         self.chat_input.clear()
                         return
                     result = open_website(address)
+                    self._record_code_activity(f"Opened website in browser · {address}")
                 elif action == "list_windows":
                     titles = list_visible_windows()
                     result = "Visible windows:\n" + ("\n".join(f"• {title}" for title in titles) if titles else "(none found)")
@@ -735,6 +737,7 @@ class MainWindow(QWidget):
         for address in sites:
             if QDesktopServices.openUrl(QUrl(address)):
                 opened.append(address)
+                self._record_code_activity(f"Opened browser AI · {address}")
         self._append_chat("NOVA", (
             "Your task is copied to the clipboard. I opened the available AI websites. "
             "Paste the same prompt into each, then use Synthesize to compare their replies."
@@ -1541,6 +1544,7 @@ class MainWindow(QWidget):
     def run_local_action(self, target):
         try:
             result = open_allowed_target(target)
+            self._record_code_activity(f"Opened app or folder · {target}")
             self.status.setText(result)
         except Exception as error:
             QMessageBox.warning(self, "NOVA action", str(error))
