@@ -3,7 +3,7 @@ import json
 import os
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QUrl, QStandardPaths, QSettings, Signal, QTimer
+from PySide6.QtCore import Qt, QUrl, QStandardPaths, QSettings, Signal, QTimer, QDateTime
 from PySide6.QtGui import QDesktopServices, QFont, QPixmap, QIcon, QPainter
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
@@ -965,6 +965,19 @@ class MainWindow(QWidget):
         row.addWidget(self.code_project_stop_button)
         row.addStretch()
         layout.addLayout(row)
+        options_row = QHBoxLayout()
+        self.code_background_mode = QCheckBox("Work in background (hide NOVA while coding)")
+        self.code_background_mode.setChecked(False)
+        self.code_background_mode.setToolTip(
+            "Off by default. Enable this or say 'NOVA, work in the background' to let "
+            "the coding task continue while you use other apps."
+        )
+        self.code_open_folder = QCheckBox("Open project folder when finished")
+        self.code_open_folder.setChecked(False)
+        options_row.addWidget(self.code_background_mode)
+        options_row.addWidget(self.code_open_folder)
+        options_row.addStretch()
+        layout.addLayout(options_row)
         self.code_project_preview = QPlainTextEdit()
         self.code_project_preview.setReadOnly(True)
         self.code_project_preview.setPlaceholderText(
@@ -974,6 +987,11 @@ class MainWindow(QWidget):
         self.code_project_status = QLabel("Ready · project files are only written after your approval.")
         self.code_project_status.setObjectName("muted")
         layout.addWidget(self.code_project_status)
+        layout.addWidget(QLabel("LIVE ACTIVITY · actions NOVA has taken"))
+        self.code_activity_feed = QListWidget()
+        self.code_activity_feed.setMaximumHeight(116)
+        self.code_activity_feed.addItem("NOVA is idle. No applications have been launched by Code Studio.")
+        layout.addWidget(self.code_activity_feed)
         return page
 
     def start_code_project(self):
@@ -985,6 +1003,13 @@ class MainWindow(QWidget):
         task = self.code_project_input.toPlainText().strip()
         if not task:
             return
+        background_phrase = any(
+            phrase in task.casefold()
+            for phrase in ("work in the background", "in background", "background mode")
+        )
+        if background_phrase:
+            self.code_background_mode.setChecked(True)
+            task = task.replace("work in the background", "").replace("in background", "").strip()
         if not self._ensure_cloud_consent():
             return
         answer = QMessageBox.question(
@@ -1000,14 +1025,37 @@ class MainWindow(QWidget):
             return
         self.code_project_button.setEnabled(False)
         self.code_project_stop_button.setEnabled(True)
-        self.code_project_status.setText("NOVA is designing the project and generating its files...")
+        self.code_project_status.setText("NOVA is designing the project and starting its iterative coding loop...")
+        self._record_code_activity("Coding agent started · iterative generation and validation")
         self._set_orb_state("working")
         worker = CodeProjectWorker(task, self)
         self.code_project_worker = worker
+        worker.progress.connect(self.on_code_project_progress)
         worker.completed.connect(self.on_code_project_ready)
         worker.failed.connect(self.on_code_project_failed)
         worker.finished.connect(lambda worker=worker: self._clear_code_project_worker(worker))
         worker.start()
+        if self.code_background_mode.isChecked():
+            self._record_code_activity("Background mode enabled by user · NOVA window hidden")
+            self.hide()
+
+    def _record_code_activity(self, message):
+        if not hasattr(self, "code_activity_feed"):
+            return
+        stamp = QDateTime.currentDateTime().toString("HH:mm:ss")
+        self.code_activity_feed.insertItem(0, f"{stamp}  ·  {message}")
+        while self.code_activity_feed.count() > 40:
+            self.code_activity_feed.takeItem(self.code_activity_feed.count() - 1)
+
+    def on_code_project_progress(self, message):
+        self.code_project_status.setText(message)
+        self._record_code_activity(message)
+        if self.speak_replies.isChecked() and (
+            "starting" in message.casefold()
+            or "repair pass" in message.casefold()
+            or "passed" in message.casefold()
+        ):
+            self.speak("Sir, " + message)
 
     def on_code_project_ready(self, provider, spec):
         files = [
@@ -1044,8 +1092,11 @@ class MainWindow(QWidget):
             )
             self.code_project_preview.appendPlainText("\n\nCREATED AT:\n" + str(created.path))
             self.status.setText("Code project created · generated code was not executed.")
+            self._record_code_activity(f"Project files written · {created.path}")
             self._set_orb_state("idle")
-            QDesktopServices.openUrl(QUrl.fromLocalFile(str(created.path)))
+            if self.code_open_folder.isChecked():
+                if QDesktopServices.openUrl(QUrl.fromLocalFile(str(created.path))):
+                    self._record_code_activity("Opened project folder in File Explorer")
             if (created.path / "requirements.txt").is_file():
                 answer = QMessageBox.question(
                     self, "Install project dependencies?",
@@ -1093,6 +1144,7 @@ class MainWindow(QWidget):
 
     def on_code_project_failed(self, message):
         self.code_project_status.setText("Project generation failed.")
+        self._record_code_activity("Coding task stopped or failed · " + str(message)[:180])
         self._set_orb_state("error")
         QMessageBox.warning(self, "NOVA Code Studio", message)
 
@@ -1101,6 +1153,9 @@ class MainWindow(QWidget):
             self.code_project_worker = None
         self.code_project_button.setEnabled(True)
         self.code_project_stop_button.setEnabled(False)
+        if self.code_background_mode.isChecked() and self.isHidden():
+            self.show_and_raise()
+            self._record_code_activity("Task finished · NOVA window restored")
 
     def _build_cloud_tasks_tab(self):
         page = QWidget()
