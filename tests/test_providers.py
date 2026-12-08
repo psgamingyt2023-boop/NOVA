@@ -200,13 +200,13 @@ def test_provider_router_tries_free_gemini_fallback_models(monkeypatch):
 
     def fake_gemini(prompt, history=None, model=None):
         attempts.append(model)
-        if model != "gemini-3.7-flash":
+        if model != "gemini-3.6-flash":
             raise providers.ProviderRequestError("model unavailable")
         return "Fallback model response"
 
     monkeypatch.setattr(providers, "ask_gemini", fake_gemini)
     assert providers.ask_ai("Explain this topic") == ("gemini", "Fallback model response")
-    assert attempts[:2] == ["gemini-3.8-flash", "gemini-3.7-flash"]
+    assert attempts[:2] == ["gemini-3.8-flash", "gemini-3.6-flash"]
 
 
 def test_coding_ensemble_uses_second_model_review_and_synthesis(monkeypatch):
