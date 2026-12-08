@@ -57,10 +57,14 @@ NOVA Brain (single orchestration authority)
 
 - Typed provider-neutral brain contracts and a bounded tool orchestrator in `app/brain/`.
 - Exact tool-call approval IDs and locally-owned risk levels.
-- A queued offline pyttsx3/SAPI speech adapter in `app/brain/speech.py`, adapted from itvikash/jarvis under MIT and recorded in `third_party/THIRD_PARTY_NOTICES.md`.
-- Unit tests for the orchestration and speech adapter.
+- A provider adapter (`NOVAEngineRouter`) that sends typed chat and wake-word voice turns through `NOVABrain` while retaining the existing authorised specialist/provider fallback and saved chat history.
+- A structured coding adapter (`StructuredCodingRouter`) that sends Code Studio generation and its bounded repair attempt through `NOVABrain` with the CODER role. Existing project JSON validation, static syntax checks, preview-before-write and no-auto-execution safeguards remain active.
+- A desktop planning adapter (`TaskPlanningRouter`) that sends desktop task planning through `NOVABrain` with the PLANNER role, then revalidates the returned plan with the existing strict local parser.
+- A state-reactive holographic orb shared between the main chat and floating HUD, with idle/listening/thinking/speaking/working/approval/stopped/error states.
+- A queued offline pyttsx3/SAPI speech adapter in `app/brain/speech.py`, adapted from itvikash/jarvis under MIT and recorded in `third_party/THIRD_PARTY_NOTICES.md`. This adapter remains optional; the existing production SAPI speaker is still active.
+- Unit tests for orchestration, provider adapters and the optional speech adapter.
 
-These modules are foundations and are not yet connected to the production chat/voice UI. Existing production planner, executor, Vosk wake listener, voice settings and orb remain the active runtime until integration is complete and tested.
+The production Vosk wake listener, existing Windows SAPI speaker, local memory store, specialist model selection, desktop action registry and supervised executor remain active. NOVABrain is now the shared request entry point for chat/voice, Code Studio and desktop task planning.
 
 ## Integration sequence
 
@@ -94,4 +98,4 @@ Target hardware is the Dynabook Portégé X30L-J with an 11th-gen i7, Iris Xe an
 
 ## Not complete yet
 
-This branch is not a finished replacement installer. The brain modules are not wired into the production UI, no full autonomous coding loop is active, no new voice provider has been activated, and no installer has been built from this branch.
+This branch is not a finished replacement installer. Native model tool-calling inside NOVABrain is not enabled; PC actions continue through the existing locally validated planner and supervised executor. Code Studio currently generates a bounded starter project with one validation-repair attempt; the multi-hour autonomous coder/reviewer loop and disposable execution sandbox are not implemented. The optional speech adapter is not active in production. The latest CI run must pass tests and complete the Windows installer build before this branch can be considered build-verified.
