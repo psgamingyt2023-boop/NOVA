@@ -20,11 +20,23 @@ def select_voice(voices, preference="female"):
         return None
     hints = MALE_VOICE_HINTS if preference == "masculine" else FEMALE_VOICE_HINTS
     expected = "male" if preference == "masculine" else "female"
+    candidates = []
+    preferred_names = (
+        ("david", "mark", "guy", "ryan", "james", "george", "daniel", "thomas", "aaron", "liam", "oliver")
+        if preference == "masculine"
+        else ("zira", "susan", "hazel", "aria", "jenny", "samantha", "heera", "kalpana", "neerja", "sonia")
+    )
     for voice in voices or []:
         name = str(getattr(voice, "name", "")).casefold()
         gender = str(getattr(voice, "gender", "")).casefold()
         if gender == expected or any(hint in name for hint in hints):
-            return voice
+            score = next(
+                (len(preferred_names) - index for index, hint in enumerate(preferred_names) if hint in name),
+                1 if gender == expected else 0,
+            )
+            candidates.append((score, voice))
+    if candidates:
+        return max(candidates, key=lambda item: item[0])[1]
     raise RuntimeError(
         f"No supported {expected} Windows speech voice is installed. "
         "Install a matching voice in Windows Settings > Time & language > Speech, "
