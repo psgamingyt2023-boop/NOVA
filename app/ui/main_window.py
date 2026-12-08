@@ -1905,6 +1905,12 @@ class MainWindow(QWidget):
         self.voice_preference.addItem("Piper · male voice · offline", "piper")
         self.voice_preference.addItem("Windows · installed male voice fallback", "masculine")
         saved_voice = self.settings.value("voice/output_preference", "piper", str)
+        # Migrate legacy SAPI preferences once so the new bundled male voice is
+        # actually selected on existing installs, not just on fresh profiles.
+        if not self.settings.value("voice/piper_default_migrated", False, bool):
+            saved_voice = "piper"
+            self.settings.setValue("voice/output_preference", saved_voice)
+            self.settings.setValue("voice/piper_default_migrated", True)
         if saved_voice not in ("piper", "masculine"):
             saved_voice = "piper"
             self.settings.setValue("voice/output_preference", saved_voice)

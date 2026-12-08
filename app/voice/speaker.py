@@ -112,7 +112,20 @@ class SpeechWorker(QThread):
             return
         try:
             if self.voice_preference == "piper":
-                self._speak_piper()
+                try:
+                    self._speak_piper()
+                except Exception as piper_error:
+                    if self._stop_requested.is_set():
+                        return
+                    try:
+                        self._speak_windows_male()
+                    except Exception as fallback_error:
+                        raise RuntimeError(
+                            "Offline Piper speech failed: "
+                            + str(piper_error)[:240]
+                            + ". Windows male fallback also failed: "
+                            + str(fallback_error)[:240]
+                        ) from fallback_error
             else:
                 self._speak_windows_male()
         except Exception as error:
