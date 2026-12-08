@@ -56,6 +56,8 @@ def main() -> int:
 
     window = MainWindow()
     orb = OrbWindow()
+    window.orb_state_changed.connect(orb.set_state)
+    orb.set_state("idle")
     tray = QSystemTrayIcon(make_tray_icon(), app)
     tray.setToolTip("NOVA — Ready")
 
