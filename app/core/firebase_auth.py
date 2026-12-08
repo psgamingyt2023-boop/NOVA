@@ -12,6 +12,7 @@ import secrets
 import time
 import urllib.parse
 import urllib.request
+from urllib.error import HTTPError
 from dataclasses import dataclass, field
 from threading import Lock
 from threading import Event
@@ -49,8 +50,12 @@ def _post_form(url, values, timeout=8):
         "Content-Type": "application/x-www-form-urlencoded",
         "Accept": "application/json",
     }, method="POST")
-    with urllib.request.urlopen(request, timeout=timeout) as response:
-        return json.loads(response.read(1_000_000).decode("utf-8"))
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            return json.loads(response.read(1_000_000).decode("utf-8"))
+    except HTTPError as error:
+        detail = _http_error_detail(error)
+        raise RuntimeError(f"Google OAuth token exchange failed (HTTP {error.code}): {detail}") from None
 
 
 def _post_json(url, payload, timeout=8):
@@ -59,8 +64,31 @@ def _post_json(url, payload, timeout=8):
         "Content-Type": "application/json",
         "Accept": "application/json",
     }, method="POST")
-    with urllib.request.urlopen(request, timeout=timeout) as response:
-        return json.loads(response.read(1_000_000).decode("utf-8"))
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            return json.loads(response.read(1_000_000).decode("utf-8"))
+    except HTTPError as error:
+        detail = _http_error_detail(error)
+        raise RuntimeError(f"Firebase sign-in exchange failed (HTTP {error.code}): {detail}") from None
+
+
+def _http_error_detail(error):
+    """Extract a safe provider error description without logging request credentials."""
+    try:
+        payload = json.loads(error.read(64_000).decode("utf-8", errors="replace"))
+        provider_error = payload.get("error", {})
+        if isinstance(provider_error, dict):
+            message = provider_error.get("message") or provider_error.get("status")
+            if message:
+                return str(message)[:500]
+        if isinstance(provider_error, str):
+            return provider_error[:500]
+        description = payload.get("error_description")
+        if description:
+            return str(description)[:500]
+    except Exception:
+        pass
+    return str(error.reason or "The provider rejected the request")[:200]
 
 
 @dataclass(frozen=True)
