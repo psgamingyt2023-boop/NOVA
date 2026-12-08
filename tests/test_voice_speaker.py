@@ -29,3 +29,29 @@ def test_windows_default_preference_keeps_system_default():
 def test_empty_voice_list_fails_for_female_preference():
     with pytest.raises(RuntimeError, match="No supported female Windows speech voice"):
         select_voice([], "female")
+
+
+def test_speech_worker_stop_sets_interrupt_flag():
+    from app.voice.speaker import SpeechWorker
+
+    worker = SpeechWorker("A short test response")
+    assert not worker._stop_requested.is_set()
+    worker.stop()
+    assert worker._stop_requested.is_set()
+
+
+
+def test_select_voice_matches_explicit_masculine_gender():
+    voice = SimpleNamespace(name="Windows Voice", gender="Male", id="male-1")
+    assert select_voice([voice], "masculine") is voice
+
+
+def test_select_voice_matches_known_masculine_voice_name_when_gender_missing():
+    voice = SimpleNamespace(name="Microsoft David Desktop", id="david")
+    assert select_voice([voice], "masculine") is voice
+
+
+def test_masculine_preference_fails_instead_of_silently_using_default():
+    default_voice = SimpleNamespace(name="Microsoft Zira Desktop", gender="Female", id="zira")
+    with pytest.raises(RuntimeError, match="No supported male Windows speech voice"):
+        select_voice([default_voice], "masculine")

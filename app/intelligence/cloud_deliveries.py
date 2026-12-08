@@ -31,10 +31,18 @@ class CloudDeliveryError(RuntimeError):
 def _cloud_config():
     base = os.getenv("NOVA_CLOUD_URL", "").strip().rstrip("/")
     token = os.getenv("NOVA_CLOUD_ACCESS_TOKEN", "").strip()
+    if len(token) < 32:
+        # Production desktop sessions use short-lived Firebase ID tokens.
+        # The refresh credential remains in Windows Credential Manager.
+        try:
+            from app.core.firebase_auth import get_firebase_id_token
+            token = get_firebase_id_token()
+        except Exception:
+            token = ""
     parsed = urllib.parse.urlsplit(base)
     local_http = parsed.scheme == "http" and parsed.hostname in {"127.0.0.1", "localhost"}
-    if not base or len(token) < 32:
-        raise CloudDeliveryError("NOVA Cloud sign-in is not configured on this computer.")
+    if not base or not token:
+        raise CloudDeliveryError("Connect Google in NOVA and configure the NOVA Cloud URL before using cloud tasks.")
     if (parsed.scheme != "https" and not local_http) or not parsed.hostname or parsed.username or parsed.password:
         raise CloudDeliveryError("NOVA Cloud URL must use HTTPS.")
     return base, token

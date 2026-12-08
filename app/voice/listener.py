@@ -104,7 +104,9 @@ class VoiceListener(QThread):
             )
 
             awake_until = 0.0
-            blocksize = max(1024, int(sample_rate * 0.25))
+            # Smaller audio blocks reduce wake-word detection latency without
+            # changing the offline recognition model or uploading microphone data.
+            blocksize = max(512, int(sample_rate * 0.08))
             with sd.RawInputStream(
                 device=device_index,
                 samplerate=sample_rate,
@@ -123,6 +125,16 @@ class VoiceListener(QThread):
                     if overflowed:
                         continue
                     if self._speech_active:
+                        # Keep a narrow local interrupt channel alive while NOVA speaks.
+                        # Only the explicit stop phrase is acted on; ordinary speech is ignored.
+                        if recognizer.AcceptWaveform(bytes(data)):
+                            result = json.loads(recognizer.Result())
+                            phrase = re.sub(
+                                r"[^a-z0-9 ]", " ", result.get("text", "").lower()
+                            )
+                            phrase = " ".join(phrase.split())
+                            if is_stop_phrase(phrase):
+                                self.command_recognized.emit("nova stop")
                         recognizer.Reset()
                         awake_until = 0.0
                         continue

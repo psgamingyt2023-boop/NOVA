@@ -8,7 +8,7 @@ from PySide6.QtGui import QDesktopServices, QFont, QPixmap
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton,
     QFrame, QTabWidget, QFileDialog, QListWidget, QListWidgetItem,
-    QProgressBar, QCheckBox, QTextBrowser, QMessageBox, QPlainTextEdit, QComboBox, QDialog, QSpinBox,
+    QProgressBar, QCheckBox, QTextBrowser, QMessageBox, QPlainTextEdit, QComboBox, QDialog, QSpinBox, QInputDialog, QMenu,
 )
 
 from app.file_intelligence.indexer import search_index, list_files_by_extension
@@ -20,6 +20,10 @@ from app.intelligence.cloud_tasks import CloudTaskWorker
 from app.intelligence.core import NOVAEngine
 from app.intelligence.ollama_setup import OllamaModelWorker
 from app.core.memory_store import MemoryStore, suggest_memory, infer_category
+from app.core.language import detect_language_command, language_instruction, localize_local_reply
+from app.core.credentials import delete_secret, get_secret, set_secret
+from app.core.build_config import get_firebase_config
+from app.core.firebase_auth_worker import FirebaseAuthWorker
 from app.intelligence.worker import AIRequestWorker
 from app.platform.windows_actions import open_allowed_target, parse_local_command
 from app.platform.diagnostics import get_system_report
@@ -27,8 +31,11 @@ from app.platform.desktop_automation import (parse_automation_command, open_webs
 from app.voice.listener import VoiceListener
 from app.voice.model_download import VoiceModelDownloadWorker, MODEL_NAME
 from app.voice.speaker import SpeechWorker
+from app.ui.orb_window import OrbCanvas
 from app.agent.worker import AgentPlanningWorker, AgentExecutionWorker
 from app.agent.task_supervisor import TaskSupervisor
+from app.coding.project_builder import create_project, is_project_build_request
+from app.coding.worker import CodeProjectWorker
 
 
 class MainWindow(QWidget):
@@ -40,15 +47,19 @@ class MainWindow(QWidget):
         self.resize(1040, 740)
         self.setMinimumSize(800, 600)
         self.settings = QSettings("NOVA", "NOVA")
+        self.language_mode = self.settings.value("conversation/language", "hinglish", str) or "hinglish"
         app_data = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppLocalDataLocation)
         self.memory_store = MemoryStore(Path(app_data) / "memory.sqlite3")
         self.selected_folder = self.settings.value("files/folder", "", str) or None
         self.worker = None
+        self.firebase_auth_worker = None
+        self._firebase_restoring = False
         self.ai_worker = None
         self.voice_worker = None
         self.speech_worker = None
         self.agent_planning_worker = None
         self.agent_execution_worker = None
+        self.code_project_worker = None
         self.agent_supervisor = None
         self.agent_paused = False
         try:
@@ -72,6 +83,8 @@ class MainWindow(QWidget):
         self.cloud_projects_dir = Path(app_data) / "Projects"
         self._build_ui()
         self._restore_chat()
+        QTimer.singleShot(300, self.restore_firebase_session)
+        QTimer.singleShot(500, self.show_first_run_onboarding)
         QTimer.singleShot(900, self.initialize_voice_setup)
         self.cloud_delivery_timer = QTimer(self)
         self.cloud_delivery_timer.setInterval(60_000)
@@ -106,17 +119,28 @@ class MainWindow(QWidget):
         header.addWidget(title)
         header.addStretch()
         header.addWidget(sub)
+        self.menu_button = QPushButton("☰")
+        self.menu_button.setFixedWidth(46)
+        self.menu_button.setToolTip("NOVA tools and settings")
+        self.menu_button.clicked.connect(self.show_tools_menu)
+        header.addWidget(self.menu_button)
         outer.addLayout(header)
 
         self.tabs = QTabWidget()
         self.tabs.addTab(self._build_home_tab(), "Overview")
-        self.tabs.addTab(self._build_chat_tab(), "Assistant")
+        self.chat_tab = self._build_chat_tab()
+        self.tabs.addTab(self.chat_tab, "Assistant")
         self.tabs.addTab(self._build_cloud_tasks_tab(), "Cloud Tasks")
         self.tabs.addTab(self._build_files_tab(), "File intelligence")
         self.tabs.addTab(self._build_tools_tab(), "PC tools")
         self.tabs.addTab(self._build_automation_tab(), "Automation")
         self.tabs.addTab(self._build_memory_tab(), "Memory")
         self.tabs.addTab(self._build_voice_tab(), "Voice")
+        self.code_tab = self._build_code_tab()
+        self.tabs.addTab(self.code_tab, "Code Studio")
+        self.tabs.tabBar().hide()
+        self.tabs.currentChanged.connect(self._on_primary_page_changed)
+        self.tabs.setCurrentWidget(self.chat_tab)
         outer.addWidget(self.tabs, 1)
         self.status = QLabel("Ready · local tools available")
         self.status.setObjectName("muted")
@@ -148,6 +172,15 @@ class MainWindow(QWidget):
         content.addWidget(detail)
         content.addStretch()
         layout.addWidget(panel, 1)
+        self.google_signin_button = QPushButton("Continue with Google")
+        self.google_signin_button.clicked.connect(self.configure_and_sign_in)
+        self.google_signin_button.hide()
+        layout.addWidget(self.google_signin_button, 0, Qt.AlignmentFlag.AlignHCenter)
+        self.firebase_status_label = QLabel("Google sign-in is optional until Firebase is configured.")
+        self.firebase_status_label.setObjectName("muted")
+        self.firebase_status_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.firebase_status_label.hide()
+        layout.addWidget(self.firebase_status_label)
         return page
 
     def _build_chat_tab(self):
@@ -162,6 +195,18 @@ class MainWindow(QWidget):
         note.setObjectName("muted")
         note.setWordWrap(True)
         layout.addWidget(heading)
+        orb_row = QHBoxLayout()
+        orb_row.addStretch()
+        self.main_orb = OrbCanvas()
+        self.main_orb.setFixedSize(132, 132)
+        self.main_orb.start_animation()
+        orb_row.addWidget(self.main_orb)
+        orb_row.addStretch()
+        layout.addLayout(orb_row)
+        self.orb_status_label = QLabel("READY · LOCAL CONTROLS AVAILABLE")
+        self.orb_status_label.setObjectName("muted")
+        self.orb_status_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(self.orb_status_label)
         layout.addWidget(note)
         self.chat_view = QTextBrowser()
         self.chat_view.setOpenExternalLinks(False)
@@ -169,6 +214,7 @@ class MainWindow(QWidget):
         provider = provider_status()
         configured = [
             name for name, ok in (
+                ("OpenAI", provider["openai_configured"]),
                 ("Claude", provider["claude_configured"]),
                 ("Gemini", provider["gemini_configured"]),
             ) if ok
@@ -180,11 +226,18 @@ class MainWindow(QWidget):
         )
         self.provider_label.setObjectName("muted")
         layout.addWidget(self.provider_label)
+        self.gemini_setup_button = QPushButton("Connect free-tier Gemini AI")
+        self.gemini_setup_button.clicked.connect(self.configure_gemini_key)
+        self.gemini_setup_button.setVisible(not provider["gemini_configured"])
+        self.gemini_setup_button.hide()
+        layout.addWidget(self.gemini_setup_button)
         self.cloud_permission_button = QPushButton("Disable cloud AI permission")
         self.cloud_permission_button.clicked.connect(self.revoke_cloud_consent)
         self.cloud_permission_button.setVisible(
             self.settings.value("privacy/cloud_ai_consent", False, bool)
         )
+        self.cloud_permission_button.hide()
+        self.provider_label.hide()
         layout.addWidget(self.cloud_permission_button)
         setup_row = QHBoxLayout()
         self.ollama_install_button = QPushButton("Install Ollama (free)")
@@ -241,6 +294,169 @@ class MainWindow(QWidget):
             f'<span style="color:#EAF2FF">{safe_message}</span></p>'
         )
 
+    def restore_firebase_session(self):
+        config = get_firebase_config()
+        api_key = config["api_key"] or self.settings.value("firebase/api_key", "", str)
+        if not api_key or not get_secret("FIREBASE_REFRESH_TOKEN"):
+            return
+        self._firebase_restoring = True
+        self.firebase_status_label.setText("Restoring your secure Google session…")
+        worker = FirebaseAuthWorker(api_key, refresh_only=True, parent=self)
+        self.firebase_auth_worker = worker
+        worker.completed.connect(self.on_firebase_sign_in_completed)
+        worker.failed.connect(self.on_firebase_sign_in_failed)
+        worker.finished.connect(lambda worker=worker: self._clear_firebase_auth_worker(worker))
+        worker.start()
+
+    def show_first_run_onboarding(self):
+        if get_secret("FIREBASE_REFRESH_TOKEN"):
+            return
+        if self.settings.value("onboarding/completed", False, bool):
+            return
+        dialog = QMessageBox(self)
+        dialog.setWindowTitle("Welcome to NOVA")
+        dialog.setText("Welcome, Sir. Let's connect your assistant.")
+        dialog.setInformativeText(
+            "Google sign-in connects NOVA to your Firebase identity. AI reasoning is a "
+            "separate setup and may use free-tier quotas. You can also start in local mode "
+            "and connect services later from the menu."
+        )
+        continue_button = dialog.addButton(
+            "Continue with Google", QMessageBox.ButtonRole.AcceptRole
+        )
+        local_button = dialog.addButton(
+            "Use local mode", QMessageBox.ButtonRole.RejectRole
+        )
+        dialog.exec()
+        if dialog.clickedButton() is continue_button:
+            self.configure_and_sign_in()
+        elif dialog.clickedButton() is local_button:
+            self.settings.setValue("onboarding/completed", True)
+
+    def _on_primary_page_changed(self, index):
+        if self.tabs.widget(index) is self.chat_tab:
+            self.main_orb.start_animation()
+        else:
+            self.main_orb.stop_animation()
+
+    def show_tools_menu(self):
+        menu = QMenu(self)
+        sections = [
+            ("Assistant", self.chat_tab),
+            ("Overview", self.tabs.widget(0)),
+            ("Cloud Tasks", self.tabs.widget(2)),
+            ("File Search", self.tabs.widget(3)),
+            ("PC Tools", self.tabs.widget(4)),
+            ("Automation", self.tabs.widget(5)),
+            ("Memory", self.tabs.widget(6)),
+            ("Voice & Microphone", self.tabs.widget(7)),
+            ("Code Studio", self.code_tab),
+        ]
+        for label, page in sections:
+            action = menu.addAction(label)
+            action.triggered.connect(
+                lambda checked=False, page=page: self.tabs.setCurrentWidget(page)
+            )
+        menu.addSeparator()
+        sign_in = menu.addAction("Continue with Google")
+        sign_in.triggered.connect(self.configure_and_sign_in)
+        gemini = menu.addAction("Connect Gemini AI")
+        gemini.triggered.connect(self.configure_gemini_key)
+        consent = menu.addAction("Disable cloud AI permission")
+        consent.setEnabled(self.settings.value("privacy/cloud_ai_consent", False, bool))
+        consent.triggered.connect(self.revoke_cloud_consent)
+        menu.exec(self.menu_button.mapToGlobal(self.menu_button.rect().bottomLeft()))
+
+    def configure_and_sign_in(self):
+        """Configure public Firebase/OAuth identifiers once, then sign in via PKCE."""
+        config = get_firebase_config()
+        api_key = config["api_key"] or self.settings.value("firebase/api_key", "", str)
+        client_id = config["google_client_id"] or self.settings.value("firebase/google_client_id", "", str)
+        if not api_key or not client_id:
+            QMessageBox.information(
+                self, "NOVA sign-in configuration",
+                "Google sign-in is not configured in this NOVA build yet. "
+                "The project owner must add the Firebase and Google OAuth application "
+                "variables in the private GitHub repository and create a new installer. "
+                "You can continue using NOVA in local mode.",
+            )
+            return
+        if self.firebase_auth_worker and self.firebase_auth_worker.isRunning():
+            return
+        self.google_signin_button.setEnabled(False)
+        self.firebase_status_label.setText("Opening Google sign-in in your browser…")
+        self.status.setText("Waiting for Google sign-in")
+        worker = FirebaseAuthWorker(api_key.strip(), client_id.strip(), parent=self)
+        self.firebase_auth_worker = worker
+        worker.completed.connect(self.on_firebase_sign_in_completed)
+        worker.failed.connect(self.on_firebase_sign_in_failed)
+        worker.finished.connect(lambda worker=worker: self._clear_firebase_auth_worker(worker))
+        worker.start()
+
+    def _clear_firebase_auth_worker(self, worker):
+        if self.firebase_auth_worker is worker:
+            self.firebase_auth_worker = None
+        self.google_signin_button.setEnabled(True)
+
+    def on_firebase_sign_in_completed(self, user):
+        was_restoring = self._firebase_restoring
+        self._firebase_restoring = False
+        self.settings.setValue("onboarding/completed", True)
+        label = user.display_name or user.email or "Google account"
+        self.firebase_status_label.setText("Signed in · " + label)
+        self.status.setText("Firebase Authentication connected.")
+        if not was_restoring:
+            QMessageBox.information(
+                self, "NOVA sign-in complete",
+                "Google sign-in succeeded through Firebase Authentication. "
+                "AI inference is a separate connection and must be configured independently.",
+            )
+
+    def on_firebase_sign_in_failed(self, message):
+        was_restoring = self._firebase_restoring
+        self._firebase_restoring = False
+        if was_restoring:
+            # A revoked/expired refresh token must not trap the user in a
+            # permanent "restore failed" loop; clear it and offer fresh login.
+            delete_secret("FIREBASE_REFRESH_TOKEN")
+        self.firebase_status_label.setText("Google sign-in not connected.")
+        self.status.setText("Firebase session could not be restored." if was_restoring else "Firebase sign-in failed.")
+        if was_restoring:
+            QTimer.singleShot(0, self.show_first_run_onboarding)
+        else:
+            QMessageBox.warning(self, "NOVA Google sign-in", message)
+
+    def configure_gemini_key(self):
+        """Store a user-supplied Gemini key in the OS credential vault."""
+        QDesktopServices.openUrl(QUrl("https://aistudio.google.com/app/apikey"))
+        key, accepted = QInputDialog.getText(
+            self,
+            "Connect Gemini AI",
+            "Create a Gemini API key in Google AI Studio, then paste it here. "
+            "NOVA stores it in the Windows credential vault, not in its settings or files. "
+            "Free quotas and availability are controlled by Google.",
+            QLineEdit.EchoMode.Password,
+        )
+        if not accepted:
+            return
+        if not key.strip():
+            QMessageBox.information(self, "No key entered", "No changes were made.")
+            return
+        try:
+            set_secret("GEMINI_API_KEY", key)
+        except RuntimeError as error:
+            QMessageBox.warning(self, "Secure storage unavailable", str(error))
+            return
+        self.provider_label.setText("Gemini AI configured · free-tier limits apply")
+        self.gemini_setup_button.setVisible(False)
+        self.status.setText("Gemini credential saved in the OS credential vault.")
+        QMessageBox.information(
+            self,
+            "Gemini connected",
+            "Sir, NOVA has saved the credential securely. Before the first cloud request, "
+            "NOVA will ask permission to send your prompt to Google Gemini.",
+        )
+
     def revoke_cloud_consent(self):
         self.settings.setValue("privacy/cloud_ai_consent", False)
         self.cloud_permission_button.setVisible(False)
@@ -278,9 +494,25 @@ class MainWindow(QWidget):
 
     def send_chat(self):
         prompt = self.chat_input.text().strip()
-        if not prompt or (self.ai_worker and self.ai_worker.isRunning()) or (self.agent_planning_worker and self.agent_planning_worker.isRunning()) or (self.agent_execution_worker and self.agent_execution_worker.isRunning()):
+        if not prompt or (self.ai_worker and self.ai_worker.isRunning()) or (self.agent_planning_worker and self.agent_planning_worker.isRunning()) or (self.agent_execution_worker and self.agent_execution_worker.isRunning()) or (self.code_project_worker and self.code_project_worker.isRunning()):
             return
         normalized_prompt = " ".join(prompt.lower().split())
+        language_command = detect_language_command(normalized_prompt)
+        if language_command:
+            self.language_mode = language_command
+            self.settings.setValue("conversation/language", language_command)
+            message = (
+                "Theek hai Sir, ab se English mein baat karunga."
+                if language_command == "english"
+                else "Bilkul Sir, Hinglish default language wapas set kar di."
+            )
+            self._append_chat("Sir", prompt)
+            self._append_chat("NOVA", message)
+            self.chat_input.clear()
+            self.status.setText("Language preference saved · " + language_command)
+            if self.speak_replies.isChecked():
+                self.speak(message)
+            return
         if normalized_prompt.startswith(("remember that ", "remember ", "save memory ")):
             if normalized_prompt.startswith("remember that "):
                 content = prompt[len("remember that "):].strip()
@@ -333,11 +565,12 @@ class MainWindow(QWidget):
         local_reply = NOVAEngine().handle_local(prompt)
         if local_reply:
             self._append_chat("Sir", prompt)
-            self._append_chat("NOVA", local_reply.answer)
+            local_answer = localize_local_reply(local_reply.intent, self.language_mode, local_reply.answer)
+            self._append_chat("NOVA", local_answer)
             self.chat_input.clear()
             self.status.setText("Ready · handled locally by NOVA Core")
             if self.speak_replies.isChecked():
-                self.speak(local_reply.answer)
+                self.speak(local_answer)
             return
         local_target = parse_local_command(prompt)
         if local_target:
@@ -392,6 +625,13 @@ class MainWindow(QWidget):
             except Exception as error:
                 QMessageBox.warning(self, "Desktop action failed", str(error))
             return
+        if is_project_build_request(prompt):
+            self.chat_input.clear()
+            self._append_chat("Sir", prompt)
+            self.tabs.setCurrentWidget(self.code_tab)
+            self.code_project_input.setPlainText(prompt)
+            self.start_code_project()
+            return
         if not self._ensure_cloud_consent():
             return
         self.chat_input.clear()
@@ -402,8 +642,9 @@ class MainWindow(QWidget):
         self.stop_ai_button.setEnabled(True)
         self.chat_input.setEnabled(False)
         self.status.setText("NOVA is thinking...")
+        self.orb_status_label.setText("THINKING · AI REASONING")
         memory_context = self.memory_store.format_context(prompt)
-        request_prompt = prompt + ("\n\n" + memory_context if memory_context else "")
+        request_prompt = language_instruction(self.language_mode) + "\n\n" + prompt + ("\n\n" + memory_context if memory_context else "")
         self.ai_worker = AIRequestWorker(request_prompt, self.chat_history[:-1], self)
         self.ai_worker.completed.connect(self.on_ai_completed)
         self.ai_worker.failed.connect(self.on_ai_failed)
@@ -417,12 +658,14 @@ class MainWindow(QWidget):
         self.chat_history = self.chat_history[-12:]
         self._save_chat()
         self.status.setText("Ready · NOVA Core response")
+        self.orb_status_label.setText("READY · RESPONSE COMPLETE")
         if self.speak_replies.isChecked():
             self.speak(answer)
 
     def on_ai_failed(self, message):
         self._append_chat("NOVA", "I couldn't complete that request: " + message)
         self.status.setText("AI request failed")
+        self.orb_status_label.setText("ERROR · RETRY AVAILABLE")
 
     def on_ai_finished(self):
         self.send_button.setEnabled(True)
@@ -434,8 +677,14 @@ class MainWindow(QWidget):
 
     def stop_current_work(self):
         stopped = False
+        if self.speech_worker and self.speech_worker.isRunning():
+            self.speech_worker.stop()
+            stopped = True
         if self.agent_planning_worker and self.agent_planning_worker.isRunning():
             self.agent_planning_worker.cancel()
+            stopped = True
+        if self.code_project_worker and self.code_project_worker.isRunning():
+            self.code_project_worker.cancel()
             stopped = True
         if self.ai_worker and self.ai_worker.isRunning():
             self.ai_worker.cancel()
@@ -444,6 +693,7 @@ class MainWindow(QWidget):
             self.agent_execution_worker.stop()
             stopped = True
         if stopped:
+            self.orb_status_label.setText("STOPPING · CANCELLATION REQUESTED")
             self.status.setText(
                 "Stop requested. An in-flight network request may finish before its worker exits; "
                 "no further agent steps will start."
@@ -452,7 +702,7 @@ class MainWindow(QWidget):
             self.status.setText("No interruptible task is currently running.")
 
     def plan_pc_task(self):
-        if (self.ai_worker and self.ai_worker.isRunning()) or (self.agent_planning_worker and self.agent_planning_worker.isRunning()) or (self.agent_execution_worker and self.agent_execution_worker.isRunning()):
+        if (self.ai_worker and self.ai_worker.isRunning()) or (self.agent_planning_worker and self.agent_planning_worker.isRunning()) or (self.agent_execution_worker and self.agent_execution_worker.isRunning()) or (self.code_project_worker and self.code_project_worker.isRunning()):
             QMessageBox.information(self, "NOVA is busy", "Sir, let the current task finish or stop it before starting another.")
             return
         task = self.task_plan_input.text().strip()
@@ -561,6 +811,127 @@ class MainWindow(QWidget):
             self.stop_ai_button.setEnabled(False)
         self.agent_stop_button.setEnabled(False)
         self.status.setText("Ready · local tools available")
+
+    def _build_code_tab(self):
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        heading = QLabel("NOVA Code Studio")
+        heading.setFont(QFont("Segoe UI", 19, QFont.Weight.DemiBold))
+        note = QLabel(
+            "Describe a website, desktop tool or software project in plain language. "
+            "NOVA generates a structured project, previews every file, and asks before "
+            "writing anything into its dedicated Projects folder. Generated code is "
+            "not executed automatically."
+        )
+        note.setObjectName("muted")
+        note.setWordWrap(True)
+        layout.addWidget(heading)
+        layout.addWidget(note)
+        self.code_project_input = QPlainTextEdit()
+        self.code_project_input.setPlaceholderText(
+            "Example: Build a polished student timetable web app with a responsive "
+            "dashboard, editable subjects, and local data storage..."
+        )
+        self.code_project_input.setMaximumHeight(130)
+        layout.addWidget(self.code_project_input)
+        row = QHBoxLayout()
+        self.code_project_button = QPushButton("Generate project")
+        self.code_project_button.clicked.connect(self.start_code_project)
+        self.code_project_stop_button = QPushButton("Stop")
+        self.code_project_stop_button.setEnabled(False)
+        self.code_project_stop_button.clicked.connect(self.stop_current_work)
+        row.addWidget(self.code_project_button)
+        row.addWidget(self.code_project_stop_button)
+        row.addStretch()
+        layout.addLayout(row)
+        self.code_project_preview = QPlainTextEdit()
+        self.code_project_preview.setReadOnly(True)
+        self.code_project_preview.setPlaceholderText(
+            "The proposed project structure and file list will appear here."
+        )
+        layout.addWidget(self.code_project_preview, 1)
+        self.code_project_status = QLabel("Ready · project files are only written after your approval.")
+        self.code_project_status.setObjectName("muted")
+        layout.addWidget(self.code_project_status)
+        return page
+
+    def start_code_project(self):
+        if self.code_project_worker and self.code_project_worker.isRunning():
+            return
+        if (self.ai_worker and self.ai_worker.isRunning()) or (self.agent_planning_worker and self.agent_planning_worker.isRunning()) or (self.agent_execution_worker and self.agent_execution_worker.isRunning()):
+            QMessageBox.information(self, "NOVA is busy", "Sir, stop or finish the current AI request first.")
+            return
+        task = self.code_project_input.toPlainText().strip()
+        if not task:
+            return
+        if not self._ensure_cloud_consent():
+            return
+        answer = QMessageBox.question(
+            self, "Generate this project?",
+            "Sir, send this project description to the configured AI provider? "
+            "No local files are attached. NOVA previews generated files and asks "
+            "again before writing them to its Projects folder. Provider quotas and "
+            "charges depend on your configured account.\n\n" + task,
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        self.code_project_button.setEnabled(False)
+        self.code_project_stop_button.setEnabled(True)
+        self.code_project_status.setText("NOVA is designing the project and generating its files...")
+        worker = CodeProjectWorker(task, self)
+        self.code_project_worker = worker
+        worker.completed.connect(self.on_code_project_ready)
+        worker.failed.connect(self.on_code_project_failed)
+        worker.finished.connect(lambda worker=worker: self._clear_code_project_worker(worker))
+        worker.start()
+
+    def on_code_project_ready(self, provider, spec):
+        files = [
+            f"• {relative}  ({len(content.encode('utf-8')):,} bytes)"
+            for relative, content in spec.files
+        ]
+        preview = [
+            f"PROJECT: {spec.name}",
+            f"MODEL ROUTE: {provider}",
+            f"FILES: {len(spec.files)}",
+            "",
+            *files,
+            "",
+            "Nothing has been written yet. Generated code will not be executed automatically.",
+        ]
+        self.code_project_preview.setPlainText("\n".join(preview))
+        answer = QMessageBox.question(
+            self, "Write generated project?",
+            "Sir, create this new project in NOVA's Projects folder? Existing folders "
+            "will never be overwritten. Review the file list in Code Studio first.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            self.code_project_status.setText("Project generation cancelled · no files were written.")
+            return
+        try:
+            created = create_project(spec, self.cloud_projects_dir)
+            self.code_project_status.setText(
+                f"Created {created.name} · {len(created.files)} files · {created.path}"
+            )
+            self.code_project_preview.appendPlainText("\n\nCREATED AT:\n" + str(created.path))
+            self.status.setText("Code project created · no code was executed.")
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(created.path)))
+        except Exception as error:
+            self.on_code_project_failed(str(error))
+
+    def on_code_project_failed(self, message):
+        self.code_project_status.setText("Project generation failed.")
+        QMessageBox.warning(self, "NOVA Code Studio", message)
+
+    def _clear_code_project_worker(self, worker):
+        if self.code_project_worker is worker:
+            self.code_project_worker = None
+        self.code_project_button.setEnabled(True)
+        self.code_project_stop_button.setEnabled(False)
 
     def _build_cloud_tasks_tab(self):
         page = QWidget()
@@ -1310,6 +1681,7 @@ class MainWindow(QWidget):
         voice_row = QHBoxLayout()
         voice_row.addWidget(QLabel("Speech voice"))
         self.voice_preference = QComboBox()
+        self.voice_preference.addItem("Masculine voice (requires installed male voice)", "masculine")
         self.voice_preference.addItem("Female voice (requires installed female voice)", "female")
         self.voice_preference.addItem("Windows default voice", "default")
         saved_voice = self.settings.value("voice/output_preference", "female", str)
@@ -1541,19 +1913,23 @@ class MainWindow(QWidget):
             self.voice_status.setText("Voice is off. Microphone is not in use.")
 
     def on_voice_wake(self, command_in_same_phrase):
+        self.orb_status_label.setText("LISTENING · HEY NOVA")
         self.voice_wake.emit()
-        if not command_in_same_phrase and self.speak_replies.isChecked():
+        if not command_in_same_phrase:
+            # Wake acknowledgement is a local, deterministic response. It must
+            # not wait for Gemini/Claude or be disabled by chat auto-speech.
             self.speak("Yes, Sir?")
 
     def on_voice_command(self, text):
         normalized = " ".join(str(text).lower().split())
         if normalized in ("nova stop", "stop nova", "stop"):
             self.stop_current_work()
+            self.orb_status_label.setText("STOPPED · READY")
             self._append_chat("NOVA", "Certainly, Sir. Stop requested.")
             if self.speak_replies.isChecked():
                 self.speak("Certainly, Sir. Stop requested.")
             return
-        self.tabs.setCurrentWidget(self.tabs.widget(1))
+        self.tabs.setCurrentWidget(self.chat_tab)
         if parse_automation_command(text):
             self.chat_input.setText(text)
             self.send_chat()
@@ -1585,10 +1961,14 @@ class MainWindow(QWidget):
         self.speech_worker.start()
 
     def on_speech_finished(self):
+        self.orb_status_label.setText("READY · WAITING FOR YOU")
         if self.voice_worker and self.voice_worker.isRunning():
             self.voice_worker.set_speech_active(False)
 
     def stop_background_tasks(self):
+        if self.firebase_auth_worker and self.firebase_auth_worker.isRunning():
+            self.firebase_auth_worker.cancel()
+            self.firebase_auth_worker.wait(18000)
         # Stop cooperative desktop execution before the Qt app tears down its
         # worker objects. Planning HTTP calls cannot be force-killed safely;
         # cancellation suppresses their result and wait() lets the timeout end.
@@ -1598,6 +1978,9 @@ class MainWindow(QWidget):
         if self.agent_planning_worker and self.agent_planning_worker.isRunning():
             self.agent_planning_worker.cancel()
             self.agent_planning_worker.wait()
+        if self.code_project_worker and self.code_project_worker.isRunning():
+            self.code_project_worker.cancel()
+            self.code_project_worker.wait()
         if self.worker and self.worker.isRunning():
             self.worker.cancel()
             self.worker.wait()
@@ -1708,6 +2091,7 @@ class MainWindow(QWidget):
         )
 
     def show_and_raise(self):
+        self.main_orb.start_animation()
         self.show()
         self.raise_()
         self.activateWindow()

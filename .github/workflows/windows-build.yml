@@ -45,7 +45,28 @@ jobs:
         run: python -m pytest -q
 
       - name: Build NOVA
-        run: python -m PyInstaller --noconfirm NOVA.spec
+        shell: pwsh
+        env:
+          NOVA_FIREBASE_API_KEY: ${{ vars.NOVA_FIREBASE_API_KEY }}
+          NOVA_FIREBASE_PROJECT_ID: ${{ vars.NOVA_FIREBASE_PROJECT_ID }}
+          NOVA_GOOGLE_CLIENT_ID: ${{ vars.NOVA_GOOGLE_CLIENT_ID }}
+        run: |
+          @'
+          import json
+          import os
+          from pathlib import Path
+
+          values = {
+              "FIREBASE_API_KEY": os.environ.get("NOVA_FIREBASE_API_KEY", "").strip(),
+              "FIREBASE_PROJECT_ID": os.environ.get("NOVA_FIREBASE_PROJECT_ID", "").strip(),
+              "GOOGLE_CLIENT_ID": os.environ.get("NOVA_GOOGLE_CLIENT_ID", "").strip(),
+          }
+          Path("app/core/_build_config.py").write_text(
+              "\n".join(f"{name} = {json.dumps(value)}" for name, value in values.items()) + "\n",
+              encoding="utf-8",
+          )
+          '@ | python -
+          python -m PyInstaller --noconfirm NOVA.spec
 
       - name: Install Inno Setup
         run: choco install innosetup --yes --no-progress
@@ -54,6 +75,15 @@ jobs:
         shell: pwsh
         run: |
           & "${env:ProgramFiles(x86)}\\Inno Setup 6\\ISCC.exe" installer\\NOVA.iss
+
+      - name: Upload Windows installer artifact
+        continue-on-error: true # GitHub artifact quota must not block the private release asset
+        uses: actions/upload-artifact@v4
+        with:
+          name: NOVA-Setup-x64
+          path: dist-installer/NOVA-Setup-x64.exe
+          if-no-files-found: error
+          retention-days: 14
 
       - name: Publish installer to private GitHub release
         if: github.event_name != 'pull_request'

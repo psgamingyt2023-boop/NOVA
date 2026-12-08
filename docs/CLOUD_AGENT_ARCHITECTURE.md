@@ -212,3 +212,25 @@ For an app-building request, NOVA should:
 ### Hosting decision
 
 Keep the current FastAPI cloud API as the first NOVA-owned control plane, but do not equate source code or a CI pass with a deployed cloud. Production requires an account-owner-approved host, secret manager, persistent database/object storage, isolated task workers, monitoring, backups, authentication and cost limits. Vercel can host suitable API endpoints, but long-running coding workspaces need a separate isolated worker/compute service; do not run untrusted project code inside the public API process or a serverless request handler.
+
+
+## Multi-specialist inference routing
+
+The Windows companion now classifies each user request into a focused reasoning
+profile (software engineering, research, planning, analysis or general help).
+The profile is prepended to the task before it reaches the shared model router;
+NOVA retains one identity, memory store, permission model and task supervisor.
+
+The default Gemini chain starts with `gemini-3.8-flash` and falls back through
+configured compatible Flash models if an endpoint is unavailable. Model IDs can
+be overridden with `NOVA_GEMINI_MODEL` and
+`NOVA_GEMINI_FALLBACK_MODELS`. The free tier exposes only selected models and
+has quotas; availability must be checked against the current provider account.
+Paid specialist providers are not selected unless
+`NOVA_ALLOW_PAID_PROVIDERS=true` is explicitly configured. Do not set that
+flag or enable billing without the account owner's approval.
+
+This is model routing and specialist prompting, not a merger of model weights.
+A future multi-model review pass can ask an independent model to critique a
+draft and then synthesize the final answer; it must be opt-in and respect
+per-user quotas and account spending controls.
