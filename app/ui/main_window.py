@@ -1905,10 +1905,10 @@ class MainWindow(QWidget):
         voice_row = QHBoxLayout()
         voice_row.addWidget(QLabel("Speech voice"))
         self.voice_preference = QComboBox()
-        self.voice_preference.addItem("Masculine voice (requires installed male voice)", "masculine")
+        self.voice_preference.addItem("JARVIS · best installed male Windows voice", "masculine")
         self.voice_preference.addItem("Female voice (requires installed female voice)", "female")
         self.voice_preference.addItem("Windows default voice", "default")
-        saved_voice = self.settings.value("voice/output_preference", "female", str)
+        saved_voice = self.settings.value("voice/output_preference", "masculine", str)
         saved_index = self.voice_preference.findData(saved_voice)
         if saved_index >= 0:
             self.voice_preference.setCurrentIndex(saved_index)
@@ -1919,6 +1919,14 @@ class MainWindow(QWidget):
         )
         voice_row.addWidget(self.voice_preference, 1)
         layout.addLayout(voice_row)
+        voice_hint = QLabel(
+            "JARVIS voice mode selects the best matching male SAPI voice already installed "
+            "on Windows (for example Microsoft David/Mark when available). No voice is "
+            "downloaded or paid for automatically."
+        )
+        voice_hint.setObjectName("muted")
+        voice_hint.setWordWrap(True)
+        layout.addWidget(voice_hint)
 
         self.voice_status = QLabel("Voice is off. Microphone is not in use.")
         self.voice_status.setObjectName("muted")
