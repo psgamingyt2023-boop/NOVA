@@ -38,6 +38,8 @@ class OrbCanvas(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground)
         self.phase = 0.0
         self.state = "idle"
         self._state_mix = 0.0
