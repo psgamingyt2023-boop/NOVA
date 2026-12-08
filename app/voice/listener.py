@@ -17,6 +17,11 @@ def is_stop_phrase(phrase):
     normalized = " ".join(str(phrase).lower().split())
     return bool(re.search(r"\b(?:nova\s+stop|stop\s+nova)\b", normalized))
 
+def is_wake_phrase(phrase):
+    """Match the intended wake phrase plus common English ASR variants."""
+    normalized = " ".join(str(phrase).lower().split())
+    return bool(re.search(r"\bhey\s+(?:nova|noah|noba)\b", normalized))
+
 
 def choose_input_format(sounddevice, device_index=None):
     """Choose a mono int16 input format supported by the selected device."""
@@ -93,6 +98,12 @@ class VoiceListener(QThread):
             self.status_changed.emit("Loading offline speech model...")
             model = Model(self.model_path)
             recognizer = KaldiRecognizer(model, sample_rate)
+            # Restrict the always-on recogniser to the wake phrase so that a
+            # general speech model does not have to guess "NOVA" from its full vocabulary.
+            wake_recognizer = KaldiRecognizer(
+                model, sample_rate,
+                json.dumps(["hey nova", "hey noah", "hey noba", "[unk]"])
+            )
             device_label = "Windows default microphone"
             try:
                 device_info = sd.query_devices(device_index, "input")
@@ -100,12 +111,10 @@ class VoiceListener(QThread):
             except Exception:
                 pass
             self.status_changed.emit(
-                "Listening locally on " + device_label + " for 'Hey NOVA'…"
+                "Listening locally on " + device_label + ' for "Hey NOVA"…'
             )
 
             awake_until = 0.0
-            # Smaller audio blocks reduce wake-word detection latency without
-            # changing the offline recognition model or uploading microphone data.
             blocksize = max(512, int(sample_rate * 0.08))
             with sd.RawInputStream(
                 device=device_index,
@@ -124,10 +133,11 @@ class VoiceListener(QThread):
                         raise
                     if overflowed:
                         continue
+
+                    audio = bytes(data)
                     if self._speech_active:
-                        # Keep a narrow local interrupt channel alive while NOVA speaks.
-                        # Only the explicit stop phrase is acted on; ordinary speech is ignored.
-                        if recognizer.AcceptWaveform(bytes(data)):
+                        # While NOVA speaks, only the local stop command is active.
+                        if recognizer.AcceptWaveform(audio):
                             result = json.loads(recognizer.Result())
                             phrase = re.sub(
                                 r"[^a-z0-9 ]", " ", result.get("text", "").lower()
@@ -136,31 +146,49 @@ class VoiceListener(QThread):
                             if is_stop_phrase(phrase):
                                 self.command_recognized.emit("nova stop")
                         recognizer.Reset()
+                        wake_recognizer.Reset()
                         awake_until = 0.0
                         continue
-                    if recognizer.AcceptWaveform(bytes(data)):
+
+                    wake_handled = False
+                    if recognizer.AcceptWaveform(audio):
                         result = json.loads(recognizer.Result())
                         phrase = re.sub(
                             r"[^a-z0-9 ]", " ", result.get("text", "").lower()
                         )
                         phrase = " ".join(phrase.split())
-                        if not phrase:
-                            continue
-                        if is_stop_phrase(phrase):
-                            self.command_recognized.emit("nova stop")
-                            awake_until = 0.0
-                            continue
-                        match = re.search(r"\bhey nova\b", phrase)
-                        if match:
-                            remainder = phrase[match.end():].strip()
-                            self.wake_detected.emit(bool(remainder))
-                            awake_until = time.monotonic() + 8.0
-                            if remainder:
-                                self.command_recognized.emit(remainder)
+                        if phrase:
+                            match = re.search(
+                                r"\bhey\s+(?:nova|noah|noba)\b", phrase
+                            )
+                            if match:
+                                remainder = phrase[match.end():].strip()
+                                self.wake_detected.emit(bool(remainder))
+                                wake_handled = True
+                                if remainder:
+                                    self.command_recognized.emit(remainder)
+                                    awake_until = 0.0
+                                else:
+                                    awake_until = time.monotonic() + 8.0
+                            elif is_stop_phrase(phrase):
+                                self.command_recognized.emit("nova stop")
                                 awake_until = 0.0
-                        elif time.monotonic() <= awake_until:
-                            self.command_recognized.emit(phrase)
-                            awake_until = 0.0
+                            elif time.monotonic() <= awake_until:
+                                self.command_recognized.emit(phrase)
+                                awake_until = 0.0
+                        recognizer.Reset()
+
+                    if not wake_handled and wake_recognizer.AcceptWaveform(audio):
+                        wake_result = json.loads(wake_recognizer.Result())
+                        wake_text = re.sub(
+                            r"[^a-z0-9 ]", " ", wake_result.get("text", "").lower()
+                        )
+                        wake_text = " ".join(wake_text.split())
+                        if is_wake_phrase(wake_text):
+                            self.wake_detected.emit(False)
+                            awake_until = time.monotonic() + 8.0
+                            recognizer.Reset()
+                        wake_recognizer.Reset()
         except Exception as error:
             self.failed.emit("Offline voice is unavailable: " + str(error))
         finally:

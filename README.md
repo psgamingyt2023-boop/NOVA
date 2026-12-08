@@ -41,20 +41,23 @@ This is an architectural foundation, not a claim that NOVA has a fully independe
 
 ## Voice setup
 
-The desktop supports spoken replies through an installed Windows SAPI voice. The default JARVIS preference selects the best matching installed male voice when available. In the Voice tab, use **Install / manage Windows speech voices** to open Microsoft's Narrator settings and choose **Add legacy voices** if that option is available on the Windows build. Install a compatible English male voice if offered, then return to NOVA and select **Test spoken response**. NOVA does not silently modify Windows optional features or download unofficial voice packages. If no matching male voice is installed, NOVA reports that clearly; users can select an installed female voice or Windows default instead. Modern Windows/OneCore voices are not necessarily registered as legacy SAPI voices, so only voices exposed to SAPI can be selected by this desktop build. This is separate from ChatGPT's in-app voice and does not clone it.
+NOVA uses the bundled Piper en_US-joe-medium male voice for offline speech output. The
+voice model is downloaded and SHA-256 verified during the Windows installer build, then
+included with the application. The voice dataset is CC0 according to its upstream model
+card. Piper TTS 1.9.0 runs locally through ONNX Runtime; it does not send speech text or
+audio to a cloud TTS provider. A compatible installed male Windows SAPI voice is retained
+as a fallback. Female voices are not selected by the default JARVIS profile.
 
-The Voice tab also supports an optional local Vosk wake listener. NOVA can download the small English model after confirmation, with progress and cancellation, or use an existing model folder. The download is stored locally and does not activate the microphone. Wake listening is separately opt-in and audio is processed on the PC. The current Vosk model is English-focused; reliable Hinglish transcription and a full natural, continuous voice conversation loop are not implemented. Text chat remains available.
+At startup, NOVA preloads Piper on a background thread so the first spoken response does not
+have to initialise the model. This uses additional memory while NOVA is running. The wake
+listener remains a separate opt-in microphone feature. It uses Vosk locally, with a
+restricted wake grammar for "Hey NOVA" and common speech-recognition variants; command
+transcription remains local. Microphone audio is not uploaded. Once awake, only the recognised
+command text is sent to the configured reasoning provider.
 
-## Google sign-in configuration
-
-Google sign-in uses the native-app OAuth authorization-code flow with PKCE. Configure
-`NOVA_GOOGLE_CLIENT_ID` with an OAuth 2.0 Client ID whose application type is **Desktop app**
-in the Google Cloud project. Do not use a **Web application** client ID: Google expects a
-client secret for that client type, while this desktop app intentionally does not embed one.
-Also configure `NOVA_FIREBASE_API_KEY` and `NOVA_FIREBASE_PROJECT_ID` as repository Actions
-variables before building the installer. The Firebase project must have Google as an enabled
-sign-in provider. After changing these values, rebuild and reinstall NOVA. Never add a client
-secret to the repository, installer, screenshots, or chat.
+The Piper runtime is GPL-3.0; see the upstream license and the third-party notices. The
+bundled Joe voice model card identifies its training dataset as CC0. These are separate
+licenses: the runtime license does not replace the model's dataset license.
 
 ## Requirements
 

@@ -29,9 +29,8 @@ def _is_coding_prompt(prompt):
 DEFAULT_OLLAMA_MODEL = "qwen2.5:3b"
 DEFAULT_GEMINI_MODEL = "gemini-3.8-flash"
 DEFAULT_GEMINI_FALLBACKS = (
-    "gemini-3.7-flash",
     "gemini-3.6-flash",
-    "gemini-2.5-flash",
+    "gemini-3.5-flash-lite",
 )
 
 

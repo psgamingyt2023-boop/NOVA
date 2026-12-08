@@ -42,6 +42,60 @@ jobs:
           PYTHONPATH: ${{ github.workspace }}\\cloud
         run: python -m pytest -q
 
+      - name: Bundle verified offline male Piper voice
+        shell: pwsh
+        run: |
+          @'
+          import hashlib
+          import json
+          import urllib.request
+          from pathlib import Path
+
+          target = Path("app/assets/voices")
+          target.mkdir(parents=True, exist_ok=True)
+          base = "https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/joe/medium/"
+          files = {
+              "en_US-joe-medium.onnx": (
+                  "en_US-joe-medium.onnx",
+                  "abf4b998e34045cbd00eaf050de2de620f81ded6eb8b85a24b022a1c2b3f08d2",
+                  100 * 1024 * 1024,
+              ),
+              "en_US-joe-medium.onnx.json": (
+                  "en_US-joe-medium.onnx.json", None, 100 * 1024
+              ),
+              "en_US-joe-medium.MODEL_CARD": (
+                  "MODEL_CARD", None, 20 * 1024
+              ),
+          }
+          for output_name, (remote_name, expected_sha, max_bytes) in files.items():
+              destination = target / output_name
+              request = urllib.request.Request(
+                  base + remote_name,
+                  headers={"User-Agent": "NOVA-Windows-Build/1.0"},
+              )
+              temporary = destination.with_suffix(destination.suffix + ".part")
+              digest = hashlib.sha256()
+              total = 0
+              with urllib.request.urlopen(request, timeout=60) as response, temporary.open("wb") as output:
+                  while True:
+                      chunk = response.read(1024 * 1024)
+                      if not chunk:
+                          break
+                      total += len(chunk)
+                      if total > max_bytes:
+                          raise RuntimeError(f"{remote_name} exceeded its size limit")
+                      digest.update(chunk)
+                      output.write(chunk)
+              actual_sha = digest.hexdigest()
+              if expected_sha and actual_sha != expected_sha:
+                  temporary.unlink(missing_ok=True)
+                  raise RuntimeError(f"SHA-256 mismatch for {remote_name}: {actual_sha}")
+              temporary.replace(destination)
+              print(f"Bundled {output_name}: {total} bytes · sha256 {actual_sha}")
+          config = json.loads((target / "en_US-joe-medium.onnx.json").read_text(encoding="utf-8"))
+          if config.get("language", {}).get("code") != "en_US":
+              raise RuntimeError("Unexpected Piper voice language metadata")
+          '@ | python -
       - name: Build NOVA
         shell: pwsh
         env:

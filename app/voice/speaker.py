@@ -1,31 +1,41 @@
-"""Optional local Windows speech output with explicit voice selection."""
-from PySide6.QtCore import QThread, Signal
-from threading import Event
+"""Offline neural male speech output using Piper, with a male SAPI fallback."""
+from __future__ import annotations
+
+import os
+import tempfile
+import threading
 import time
+import wave
+from pathlib import Path
+from threading import Event
+
+from PySide6.QtCore import QThread, Signal
 
 MALE_VOICE_HINTS = (
     "male", "david", "mark", "guy", "ryan", "james", "george",
     "daniel", "thomas", "aaron", "liam", "oliver",
 )
-
 FEMALE_VOICE_HINTS = (
     "female", "zira", "susan", "hazel", "aria", "jenny",
     "samantha", "heera", "kalpana", "neerja", "sonia",
 )
+VOICE_MODEL_NAME = "en_US-joe-medium.onnx"
+_VOICE_LOCK = threading.Lock()
+_VOICE_CACHE = {}
 
 
-def select_voice(voices, preference="female"):
-    """Return a matching SAPI voice or fail clearly when the preference is unavailable."""
+def select_voice(voices, preference="masculine"):
+    """Select a matching installed Windows voice; never silently select female."""
     if preference == "default":
         return None
     hints = MALE_VOICE_HINTS if preference == "masculine" else FEMALE_VOICE_HINTS
     expected = "male" if preference == "masculine" else "female"
-    candidates = []
     preferred_names = (
         ("david", "mark", "guy", "ryan", "james", "george", "daniel", "thomas", "aaron", "liam", "oliver")
         if preference == "masculine"
         else ("zira", "susan", "hazel", "aria", "jenny", "samantha", "heera", "kalpana", "neerja", "sonia")
     )
+    candidates = []
     for voice in voices or []:
         name = str(getattr(voice, "name", "")).casefold()
         gender = str(getattr(voice, "gender", "")).casefold()
@@ -39,24 +49,108 @@ def select_voice(voices, preference="female"):
         return max(candidates, key=lambda item: item[0])[1]
     raise RuntimeError(
         f"No supported {expected} Windows speech voice is installed. "
-        "Install a matching voice in Windows Settings > Time & language > Speech, "
-        "or select Windows default voice in NOVA."
+        "NOVA will use its bundled offline male Piper voice when available."
     )
+
+
+def bundled_voice_path() -> Path:
+    """Resolve the voice model both in source checkouts and PyInstaller builds."""
+    return Path(__file__).resolve().parents[1] / "assets" / "voices" / VOICE_MODEL_NAME
+
+
+def _load_piper_voice():
+    model_path = bundled_voice_path()
+    if not model_path.is_file():
+        raise FileNotFoundError(
+            "The bundled Piper male voice is missing. Reinstall NOVA using the latest installer."
+        )
+    cache_key = str(model_path.resolve())
+    with _VOICE_LOCK:
+        voice = _VOICE_CACHE.get(cache_key)
+        if voice is None:
+            from piper_tts import PiperVoice
+            voice = PiperVoice.load(cache_key)
+            _VOICE_CACHE[cache_key] = voice
+        return voice
+
+
+def warm_piper_voice():
+    """Load the neural voice once in the background so later replies start faster."""
+    _load_piper_voice()
+
+
+class VoiceWarmupWorker(QThread):
+    failed = Signal(str)
+
+    def run(self):
+        try:
+            warm_piper_voice()
+        except Exception as error:
+            self.failed.emit(str(error)[:500])
 
 
 class SpeechWorker(QThread):
     failed = Signal(str)
 
-    def __init__(self, text, voice_preference="female", parent=None):
+    def __init__(self, text, voice_preference="piper", parent=None):
         super().__init__(parent)
-        self.text = str(text)[:2500]
-        self.voice_preference = voice_preference
+        self.text = str(text or "").strip()[:2500]
+        self.voice_preference = str(voice_preference or "piper")
         self._stop_requested = Event()
 
     def stop(self):
         self._stop_requested.set()
+        self.requestInterruption()
+        try:
+            import sounddevice as sd
+            sd.stop()
+        except Exception:
+            pass
 
     def run(self):
+        if not self.text:
+            return
+        try:
+            if self.voice_preference == "piper":
+                self._speak_piper()
+            else:
+                self._speak_windows_male()
+        except Exception as error:
+            self.failed.emit(str(error)[:700])
+
+    def _speak_piper(self):
+        import numpy as np
+        import sounddevice as sd
+
+        voice = _load_piper_voice()
+        if self._stop_requested.is_set():
+            return
+        fd, wav_path = tempfile.mkstemp(prefix="nova-piper-", suffix=".wav")
+        os.close(fd)
+        try:
+            with wave.open(wav_path, "wb") as wav_file:
+                voice.synthesize_wav(self.text, wav_file)
+            if self._stop_requested.is_set():
+                return
+            with wave.open(wav_path, "rb") as wav_file:
+                channels = wav_file.getnchannels()
+                sample_rate = wav_file.getframerate()
+                sample_width = wav_file.getsampwidth()
+                frames = wav_file.readframes(wav_file.getnframes())
+            if sample_width != 2:
+                raise RuntimeError("Piper returned an unsupported audio sample format.")
+            audio = np.frombuffer(frames, dtype=np.int16)
+            if channels > 1:
+                audio = audio.reshape(-1, channels)
+            if audio.size and not self._stop_requested.is_set():
+                sd.play(audio, samplerate=sample_rate, blocking=True)
+        finally:
+            try:
+                os.remove(wav_path)
+            except OSError:
+                pass
+
+    def _speak_windows_male(self):
         pythoncom = None
         try:
             try:
@@ -67,11 +161,10 @@ class SpeechWorker(QThread):
                 pass
             import pyttsx3
             engine = pyttsx3.init(driverName="sapi5")
-            engine.setProperty("rate", 178)
+            engine.setProperty("rate", 170)
             voices = engine.getProperty("voices") or []
-            selected = select_voice(voices, self.voice_preference)
-            if selected is not None:
-                engine.setProperty("voice", selected.id)
+            selected = select_voice(voices, "masculine")
+            engine.setProperty("voice", selected.id)
             engine.say(self.text)
             engine.startLoop(False)
             try:
@@ -81,8 +174,6 @@ class SpeechWorker(QThread):
             finally:
                 engine.stop()
                 engine.endLoop()
-        except Exception as error:
-            self.failed.emit(str(error))
         finally:
             if pythoncom is not None:
                 try:

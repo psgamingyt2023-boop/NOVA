@@ -69,3 +69,10 @@ def test_masculine_voice_prefers_best_available_named_voice():
 def test_masculine_voice_uses_gender_metadata_when_name_is_unknown():
     voice = SimpleNamespace(name="Installed Voice", gender="male", id="male-id")
     assert select_voice([voice], "masculine") is voice
+
+
+
+def test_voice_selector_defaults_to_male():
+    from types import SimpleNamespace
+    voice = SimpleNamespace(name="Microsoft David Desktop", id="david")
+    assert select_voice([voice]).id == "david"

@@ -1,11 +1,15 @@
 from PyInstaller.utils.hooks import collect_all, collect_submodules
+from pathlib import Path
 
-datas = [("app/assets/nova_logo.svg", "app/assets")]
+datas = [("app/assets/nova_logo.svg", "app/assets"), ("THIRD_PARTY_NOTICES.md", ".")]
+voice_asset_dir = Path("app/assets/voices")
+if voice_asset_dir.is_dir():
+    datas.extend((str(item), "app/assets/voices") for item in voice_asset_dir.iterdir() if item.is_file())
 binaries = []
 hiddenimports = collect_submodules("PySide6") + collect_submodules("keyring.backends")
 
 # These packages are imported lazily by the local document parser.
-for package in ("fitz", "docx", "pptx", "openpyxl", "vosk", "sounddevice", "pyttsx3", "psutil", "pyautogui", "pywinauto", "PIL", "keyring"):
+for package in ("fitz", "docx", "pptx", "openpyxl", "vosk", "sounddevice", "pyttsx3", "piper_tts", "onnxruntime", "psutil", "pyautogui", "pywinauto", "PIL", "keyring"):
     package_datas, package_binaries, package_hiddenimports = collect_all(package)
     datas += package_datas
     binaries += package_binaries

@@ -31,7 +31,7 @@ from app.platform.diagnostics import get_system_report
 from app.platform.desktop_automation import (parse_automation_command, open_website, type_into_active_window, send_hotkey, click_screen, capture_screen, list_visible_windows, activate_window)
 from app.voice.listener import VoiceListener
 from app.voice.model_download import VoiceModelDownloadWorker, MODEL_NAME
-from app.voice.speaker import SpeechWorker
+from app.voice.speaker import SpeechWorker, VoiceWarmupWorker
 from app.ui.orb_window import OrbCanvas
 from app.ui.theme import NOVAHeroPanel
 from app.agent.worker import AgentPlanningWorker, AgentExecutionWorker
@@ -61,6 +61,7 @@ class MainWindow(QWidget):
         self.ai_worker = None
         self.voice_worker = None
         self.speech_worker = None
+        self.voice_warmup_worker = None
         self.agent_planning_worker = None
         self.agent_execution_worker = None
         self.code_project_worker = None
@@ -89,9 +90,9 @@ class MainWindow(QWidget):
         self._build_ui()
         self._set_orb_state("idle")
         self._restore_chat()
-        QTimer.singleShot(300, self.restore_firebase_session)
-        QTimer.singleShot(500, self.show_first_run_onboarding)
+        # Google/Firebase identity login is not required for NOVA desktop use.
         QTimer.singleShot(900, self.initialize_voice_setup)
+        QTimer.singleShot(1200, self.preload_speech_voice)
         self.cloud_delivery_timer = QTimer(self)
         self.cloud_delivery_timer.setInterval(60_000)
         self.cloud_delivery_timer.timeout.connect(self.check_cloud_deliveries)
@@ -315,15 +316,7 @@ class MainWindow(QWidget):
         self.stop_ai_button = QPushButton("Stop")
         self.stop_ai_button.setEnabled(False)
         self.stop_ai_button.clicked.connect(self.stop_current_work)
-        self.browser_ai_button = QPushButton("AI Council")
-        self.browser_ai_button.setToolTip("Open ChatGPT, Claude and Gemini in your browser with the task copied")
-        self.browser_ai_button.clicked.connect(self.open_browser_ai_council)
-        self.synthesize_ai_button = QPushButton("Synthesize")
-        self.synthesize_ai_button.setToolTip("Paste responses from browser AIs and let NOVA compare them")
-        self.synthesize_ai_button.clicked.connect(self.synthesize_browser_responses)
         row.addWidget(self.chat_input, 1)
-        row.addWidget(self.browser_ai_button)
-        row.addWidget(self.synthesize_ai_button)
         row.addWidget(self.send_button)
         row.addWidget(self.stop_ai_button)
         layout.addLayout(row)
@@ -408,8 +401,6 @@ class MainWindow(QWidget):
                 lambda checked=False, page=page: self.tabs.setCurrentWidget(page)
             )
         menu.addSeparator()
-        sign_in = menu.addAction("Continue with Google")
-        sign_in.triggered.connect(self.configure_and_sign_in)
         gemini = menu.addAction("Connect Gemini AI")
         gemini.triggered.connect(self.configure_gemini_key)
         consent = menu.addAction("Disable cloud AI permission")
@@ -497,14 +488,17 @@ class MainWindow(QWidget):
         except RuntimeError as error:
             QMessageBox.warning(self, "Secure storage unavailable", str(error))
             return
-        self.provider_label.setText("Gemini AI configured · free-tier limits apply")
+        self.settings.setValue("privacy/cloud_ai_consent", True)
+        self.cloud_permission_button.setVisible(True)
+        self.provider_label.setText("Gemini cloud brain connected · automatic replies")
         self.gemini_setup_button.setVisible(False)
-        self.status.setText("Gemini credential saved in the OS credential vault.")
+        self.status.setText("Gemini credential saved securely · automatic routing enabled.")
         QMessageBox.information(
             self,
-            "Gemini connected",
-            "Sir, NOVA has saved the credential securely. Before the first cloud request, "
-            "NOVA will ask permission to send your prompt to Google Gemini.",
+            "NOVA cloud brain connected",
+            "Sir, NOVA will now route chat requests directly to Gemini automatically. "
+            "No Google sign-in inside NOVA, browser AI council, or copy-and-paste synthesis "
+            "is required. API usage follows your Google AI Studio quota and billing settings.",
         )
 
     def revoke_cloud_consent(self):
@@ -1849,21 +1843,20 @@ class MainWindow(QWidget):
         title = QLabel("NOVA Voice")
         title.setFont(QFont("Segoe UI", 19, QFont.Weight.DemiBold))
         note = QLabel(
-            "Optional offline wake-word listening runs on this PC using a Vosk model folder "
-            "you choose. Microphone access stays off until you enable it. Wake detection "
-            "does not upload audio; spoken requests use NOVA's normal permission and provider "
-            "checks before any online reasoning or desktop action."
+            "The wake phrase is detected locally on this PC. Once you enable it, NOVA "
+            "keeps listening while the app is running. Microphone audio is never uploaded; "
+            "only recognised command text is sent to your connected AI provider."
         )
         note.setObjectName("muted")
         note.setWordWrap(True)
         layout.addWidget(title)
         layout.addWidget(note)
 
-        self.voice_enabled = QCheckBox("Enable offline 'Hey NOVA' wake listening")
+        self.voice_enabled = QCheckBox("Enable local always-on 'Hey NOVA' wake listening")
         self.voice_enabled.setChecked(False)
         self.voice_enabled.setToolTip(
-            "Uses the selected local microphone and the Vosk model folder you choose. "
-            "Listening starts only while this option is enabled."
+            "Uses the selected microphone and the bundled offline speech recogniser. "
+            "Uncheck this control to stop listening."
         )
         self.voice_enabled.toggled.connect(self.toggle_voice)
         layout.addWidget(self.voice_enabled)
@@ -1899,7 +1892,7 @@ class MainWindow(QWidget):
         self.voice_model_progress.setVisible(False)
         layout.addWidget(self.voice_model_progress)
 
-        self.speak_replies = QCheckBox("Speak NOVA's replies using an installed Windows voice")
+        self.speak_replies = QCheckBox("Speak NOVA's replies aloud")
         self.speak_replies.setChecked(self.settings.value("voice/speak_replies", True, bool))
         self.speak_replies.toggled.connect(
             lambda enabled: self.settings.setValue("voice/speak_replies", enabled)
@@ -1909,10 +1902,12 @@ class MainWindow(QWidget):
         voice_row = QHBoxLayout()
         voice_row.addWidget(QLabel("Speech voice"))
         self.voice_preference = QComboBox()
-        self.voice_preference.addItem("JARVIS · best installed male Windows voice", "masculine")
-        self.voice_preference.addItem("Female voice (requires installed female voice)", "female")
-        self.voice_preference.addItem("Windows default voice", "default")
-        saved_voice = self.settings.value("voice/output_preference", "masculine", str)
+        self.voice_preference.addItem("Piper · male voice · offline", "piper")
+        self.voice_preference.addItem("Windows · installed male voice fallback", "masculine")
+        saved_voice = self.settings.value("voice/output_preference", "piper", str)
+        if saved_voice not in ("piper", "masculine"):
+            saved_voice = "piper"
+            self.settings.setValue("voice/output_preference", saved_voice)
         saved_index = self.voice_preference.findData(saved_voice)
         if saved_index >= 0:
             self.voice_preference.setCurrentIndex(saved_index)
@@ -1924,9 +1919,9 @@ class MainWindow(QWidget):
         voice_row.addWidget(self.voice_preference, 1)
         layout.addLayout(voice_row)
         voice_hint = QLabel(
-            "JARVIS voice mode selects the best matching male SAPI voice already installed "
-            "on Windows (for example Microsoft David/Mark when available). No voice is "
-            "downloaded or paid for automatically."
+            "Piper is the bundled offline male voice. NOVA preloads it in the background "
+            "so spoken replies do not wait for an internet service. Windows male SAPI is "
+            "available only as a fallback."
         )
         voice_hint.setObjectName("muted")
         voice_hint.setWordWrap(True)
@@ -1939,7 +1934,7 @@ class MainWindow(QWidget):
         voice_setup_button.clicked.connect(self.open_windows_voice_settings)
         layout.addWidget(voice_setup_button)
 
-        self.voice_status = QLabel("Voice is off. Microphone is not in use.")
+        self.voice_status = QLabel("Offline male voice · microphone off until enabled")
         self.voice_status.setObjectName("muted")
         layout.addWidget(self.voice_status)
 
@@ -2048,6 +2043,21 @@ class MainWindow(QWidget):
         )
         if answer == QMessageBox.StandardButton.Yes:
             self.voice_enabled.setChecked(True)
+
+    def preload_speech_voice(self):
+        """Warm the local Piper model off the UI thread for fast first speech."""
+        if self.voice_warmup_worker and self.voice_warmup_worker.isRunning():
+            return
+        self.voice_warmup_worker = VoiceWarmupWorker(self)
+        self.voice_warmup_worker.failed.connect(
+            lambda message: self.voice_status.setText(
+                "Piper voice preload failed · Windows male fallback available · " + message
+            )
+        )
+        self.voice_warmup_worker.finished.connect(
+            lambda: setattr(self, "voice_warmup_worker", None)
+        )
+        self.voice_warmup_worker.start()
 
     def open_windows_voice_settings(self):
         """Open Microsoft's supported voice-management UI without changing OS settings."""
@@ -2272,7 +2282,10 @@ class MainWindow(QWidget):
             self.voice_model_download_worker.requestInterruption()
             self.voice_model_download_worker.wait()
         if self.speech_worker and self.speech_worker.isRunning():
+            self.speech_worker.stop()
             self.speech_worker.wait()
+        if self.voice_warmup_worker and self.voice_warmup_worker.isRunning():
+            self.voice_warmup_worker.wait(5000)
 
     def check_cloud_deliveries(self):
         """Poll the private cloud inbox after startup and after the PC resumes."""
