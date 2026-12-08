@@ -31,3 +31,28 @@ class NOVAEngineRouter:
         provider, answer = self.engine.respond(prompt, history=self.history)
         self.last_provider = str(provider or "nova")
         return ModelResponse(text=str(answer or ""))
+
+
+
+class StructuredCodingRouter:
+    """Route a bounded Code Studio generation request through NOVABrain."""
+
+    def __init__(self, generator=None):
+        self._generator = generator
+        self.last_provider = "coding"
+
+    def complete(self, role: ModelRole, messages, tools) -> ModelResponse:
+        prompt = next(
+            (str(item.get("content", "")) for item in reversed(messages)
+             if item.get("role") == "user"),
+            "",
+        )
+        if not prompt.strip():
+            return ModelResponse(text="The coding request was empty.")
+        generator = self._generator
+        if generator is None:
+            from app.intelligence.providers import ask_structured_code_ensemble
+            generator = ask_structured_code_ensemble
+        provider, answer = generator(prompt)
+        self.last_provider = str(provider or "coding")
+        return ModelResponse(text=str(answer or ""))
