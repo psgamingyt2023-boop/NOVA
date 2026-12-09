@@ -29,14 +29,21 @@ def test_gemini_model_fallback_chain_is_configurable(monkeypatch):
     ]
 
 
-def test_no_keys_means_no_network(monkeypatch):
+def test_no_keys_and_no_local_model_never_call_cloud(monkeypatch):
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.delenv("NOVA_CLOUD_URL", raising=False)
+    monkeypatch.delenv("NOVA_CLOUD_ACCESS_TOKEN", raising=False)
+    monkeypatch.setattr(
+        providers, "ollama_status",
+        lambda: {"available": False, "model_available": False, "model": providers.DEFAULT_OLLAMA_MODEL},
+    )
     monkeypatch.setattr(
         providers, "_post_json",
-        lambda *args, **kwargs: pytest.fail("network must not be called"),
+        lambda *args, **kwargs: pytest.fail("cloud network must not be called"),
     )
-    with pytest.raises(providers.ProviderNotConfigured):
+    with pytest.raises(providers.ProviderNotConfigured, match="Install the free Ollama"):
         providers.ask_ai("Hello NOVA")
 
 
@@ -69,20 +76,72 @@ def test_claude_request_uses_system_personality(monkeypatch):
     assert "Address the user as Sir" in captured["system"]
 
 
-def test_local_llm_is_not_required_or_probed(monkeypatch):
+def test_local_brain_is_primary_and_needs_no_api_key(monkeypatch):
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     monkeypatch.delenv("NOVA_CLOUD_URL", raising=False)
     monkeypatch.delenv("NOVA_CLOUD_ACCESS_TOKEN", raising=False)
     monkeypatch.setattr(
         providers, "ollama_status",
-        lambda: pytest.fail("NOVA must not probe or require a local model"),
+        lambda: {"available": True, "model_available": True, "model": "qwen3.5:4b"},
     )
-    with pytest.raises(providers.ProviderNotConfigured, match="No cloud AI provider is connected"):
-        providers.ask_ai("Explain this")
+    monkeypatch.setattr(providers, "ask_ollama", lambda prompt, history=None: "Local Qwen answer")
+    monkeypatch.setattr(
+        providers, "ask_cloud",
+        lambda *args, **kwargs: pytest.fail("local model must be preferred"),
+    )
+    assert providers.ask_ai("Explain this") == ("ollama", "Local Qwen answer")
+
+
+def test_local_provider_status_reports_real_ollama_state(monkeypatch):
+    monkeypatch.setattr(
+        providers, "ollama_status",
+        lambda: {"available": True, "model_available": True, "model": "qwen3.5:4b"},
+    )
     status = providers.provider_status()
-    assert status["ollama_available"] is False
-    assert status["ollama_model_available"] is False
+    assert status["ollama_available"] is True
+    assert status["ollama_model_available"] is True
+    assert status["ollama_model"] == "qwen3.5:4b"
+
+
+def test_ollama_model_tag_requires_exact_variant(monkeypatch):
+    monkeypatch.setattr(
+        providers, "_get_json",
+        lambda url: {"models": [{"name": "qwen3.5:2b"}]},
+    )
+    assert providers.ollama_status()["available"] is True
+    assert providers.ollama_status()["model_available"] is False
+    monkeypatch.setattr(
+        providers, "_get_json",
+        lambda url: {"models": [{"name": "qwen3.5:4b"}]},
+    )
+    assert providers.ollama_status()["model_available"] is True
+
+
+def test_ollama_chat_payload_uses_local_qwen_settings(monkeypatch):
+    monkeypatch.setattr(
+        providers, "ollama_status",
+        lambda: {"available": True, "model_available": True, "model": "qwen3.5:4b"},
+    )
+    captured = {}
+    def fake_post(url, headers, payload, timeout=35):
+        captured.update({"url": url, "headers": headers, "payload": payload, "timeout": timeout})
+        return {"message": {"content": "Reviewed local answer"}}
+    monkeypatch.setattr(providers, "_post_json", fake_post)
+    answer = providers.ask_ollama(
+        "NOVA SPECIALIST ROLE: CODING\\nDebug this project",
+        history=[{"role": "user", "content": "Earlier context"}],
+    )
+    assert answer == "Reviewed local answer"
+    assert captured["url"] == "http://127.0.0.1:11434/api/chat"
+    assert captured["payload"]["model"] == "qwen3.5:4b"
+    assert captured["payload"]["stream"] is False
+    assert captured["payload"]["keep_alive"] == "5m"
+    assert captured["payload"]["think"] == "low"
+    assert captured["payload"]["options"]["num_ctx"] == 8192
+    assert captured["payload"]["options"]["num_predict"] == 4096
+
 
 
 
@@ -123,13 +182,13 @@ def test_cloud_stream_client_uses_bearer_token_and_collects_sse(monkeypatch):
     assert captured["timeout"] == 150
 
 
-def test_cloud_is_preferred_over_local_model(monkeypatch):
+def test_cloud_is_fallback_when_local_model_is_not_installed(monkeypatch):
     monkeypatch.setenv("NOVA_CLOUD_URL", "https://nova.example.test")
     monkeypatch.setenv("NOVA_CLOUD_ACCESS_TOKEN", "x" * 48)
     monkeypatch.setattr(providers, "ask_cloud", lambda prompt, history=None: "Cloud answer, Sir.")
     monkeypatch.setattr(
         providers, "ollama_status",
-        lambda: pytest.fail("local model should not be checked when cloud is configured"),
+        lambda: {"available": True, "model_available": False, "model": "qwen3.5:4b"},
     )
     assert providers.ask_ai("Explain this") == ("nova-cloud", "Cloud answer, Sir.")
 
@@ -145,21 +204,22 @@ def test_cloud_client_rejects_remote_http(monkeypatch):
         providers.ask_cloud("Hello")
 
 
-def test_provider_status_does_not_probe_local_model_when_cloud_is_configured(monkeypatch):
+def test_provider_status_reports_cloud_and_local_independently(monkeypatch):
     monkeypatch.setenv("NOVA_CLOUD_URL", "https://nova.example.test")
     monkeypatch.setenv("NOVA_CLOUD_ACCESS_TOKEN", "x" * 48)
     monkeypatch.setattr(
         providers, "ollama_status",
-        lambda: pytest.fail("cloud-first status must not probe a local model"),
+        lambda: {"available": True, "model_available": False, "model": "qwen3.5:4b"},
     )
     status = providers.provider_status()
     assert status["cloud_configured"] is True
-    assert status["ollama_available"] is False
+    assert status["ollama_available"] is True
     assert status["ollama_model_available"] is False
 
 
 
 def test_provider_router_falls_back_when_preferred_model_fails(monkeypatch):
+    monkeypatch.setattr(providers, "ollama_status", lambda: {"available": False, "model_available": False, "model": providers.DEFAULT_OLLAMA_MODEL})
     monkeypatch.delenv("NOVA_CLOUD_URL", raising=False)
     monkeypatch.delenv("NOVA_CLOUD_ACCESS_TOKEN", raising=False)
     monkeypatch.setenv("ANTHROPIC_API_KEY", "test-claude")
@@ -175,6 +235,7 @@ def test_provider_router_falls_back_when_preferred_model_fails(monkeypatch):
 
 
 def test_provider_router_falls_back_from_cloud_gateway(monkeypatch):
+    monkeypatch.setattr(providers, "ollama_status", lambda: {"available": False, "model_available": False, "model": providers.DEFAULT_OLLAMA_MODEL})
     monkeypatch.setenv("NOVA_CLOUD_URL", "https://nova.example.test")
     monkeypatch.setenv("NOVA_CLOUD_ACCESS_TOKEN", "x" * 48)
     monkeypatch.setenv("GEMINI_API_KEY", "test-gemini")
@@ -190,6 +251,7 @@ def test_provider_router_falls_back_from_cloud_gateway(monkeypatch):
 
 
 def test_provider_router_tries_free_gemini_fallback_models(monkeypatch):
+    monkeypatch.setattr(providers, "ollama_status", lambda: {"available": False, "model_available": False, "model": providers.DEFAULT_OLLAMA_MODEL})
     monkeypatch.delenv("NOVA_CLOUD_URL", raising=False)
     monkeypatch.delenv("NOVA_CLOUD_ACCESS_TOKEN", raising=False)
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
@@ -267,6 +329,7 @@ def test_firebase_session_marks_cloud_as_configured(monkeypatch):
 
 
 def test_cloud_chat_uses_firebase_id_token(monkeypatch):
+    monkeypatch.setattr(providers, "ollama_status", lambda: {"available": False, "model_available": False, "model": providers.DEFAULT_OLLAMA_MODEL})
     monkeypatch.setenv("NOVA_CLOUD_URL", "https://nova.example.test")
     monkeypatch.delenv("NOVA_CLOUD_ACCESS_TOKEN", raising=False)
     monkeypatch.setattr(

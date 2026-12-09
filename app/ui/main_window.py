@@ -255,18 +255,16 @@ class MainWindow(QWidget):
         self.chat_view.setOpenExternalLinks(False)
         layout.addWidget(self.chat_view, 1)
         provider = provider_status()
-        configured = [
-            name for name, ok in (
-                ("OpenAI", provider["openai_configured"]),
-                ("Claude", provider["claude_configured"]),
-                ("Gemini", provider["gemini_configured"]),
-            ) if ok
-        ]
         local_ready = provider["ollama_model_available"]
-        self.provider_label = QLabel(
-            "Cloud AI ready · automatic model routing" if provider["cloud_configured"] or configured
-            else "Cloud AI not connected · provider setup required"
-        )
+        local_running = provider["ollama_available"]
+        local_model = provider["ollama_model"]
+        if local_ready:
+            provider_message = "OFFLINE BRAIN READY · " + local_model
+        elif local_running:
+            provider_message = "OLLAMA READY · DOWNLOAD " + local_model + " ONCE"
+        else:
+            provider_message = "OFFLINE BRAIN SETUP · NO API KEY REQUIRED"
+        self.provider_label = QLabel(provider_message)
         self.provider_label.setObjectName("muted")
         layout.addWidget(self.provider_label)
         self.gemini_setup_button = QPushButton("Connect free-tier Gemini AI")
@@ -280,25 +278,35 @@ class MainWindow(QWidget):
             self.settings.value("privacy/cloud_ai_consent", False, bool)
         )
         self.cloud_permission_button.hide()
-        self.provider_label.hide()
         layout.addWidget(self.cloud_permission_button)
+
+        self.ollama_setup_note = QLabel(
+            "NOVA uses Qwen 3.5 4B locally. First setup downloads about 3.3–4.0 GB "
+            "and needs internet; after that, chat works offline without Gemini, "
+            "Google sign-in or API keys."
+        )
+        self.ollama_setup_note.setObjectName("muted")
+        self.ollama_setup_note.setWordWrap(True)
+        layout.addWidget(self.ollama_setup_note)
+
         setup_row = QHBoxLayout()
         self.ollama_install_button = QPushButton("Install Ollama (free)")
         self.ollama_install_button.clicked.connect(
             lambda: QDesktopServices.openUrl(QUrl("https://ollama.com/download/windows"))
         )
-        self.ollama_model_button = QPushButton("Download NOVA's free local AI model")
+        self.ollama_install_button.setVisible(not local_running)
+        self.ollama_model_button = QPushButton("Download NOVA's Qwen 3.5 4B brain")
         self.ollama_model_button.clicked.connect(self.download_ollama_model)
+        self.ollama_model_button.setVisible(not local_ready)
         self.ollama_cancel_button = QPushButton("Cancel download")
         self.ollama_cancel_button.setEnabled(False)
         self.ollama_cancel_button.clicked.connect(self.cancel_ollama_download)
+        self.ollama_cancel_button.hide()
         setup_row.addWidget(self.ollama_install_button)
         setup_row.addWidget(self.ollama_model_button)
         setup_row.addWidget(self.ollama_cancel_button)
         layout.addLayout(setup_row)
-        # Local model installation is not part of NOVA's cloud-first user experience.
-        for widget in (self.ollama_install_button, self.ollama_model_button, self.ollama_cancel_button):
-            widget.hide()
+
         self.ollama_setup_log = QPlainTextEdit()
         self.ollama_setup_log.setReadOnly(True)
         self.ollama_setup_log.setMaximumHeight(90)
@@ -306,7 +314,6 @@ class MainWindow(QWidget):
             "Local AI setup messages appear here. No API key is required."
         )
         layout.addWidget(self.ollama_setup_log)
-        self.ollama_setup_log.hide()
         row = QHBoxLayout()
         self.chat_input = QLineEdit()
         self.chat_input.setPlaceholderText("Message NOVA or try 'open notepad'...")
@@ -1824,8 +1831,13 @@ class MainWindow(QWidget):
             "NOVA Core ready · local model connected (" + status["ollama_model"] + ")"
         )
         self.ollama_setup_log.appendPlainText(
-            "Local AI model is installed and verified. NOVA can now answer without API keys."
+            "Local AI model is installed and verified. NOVA will now use it as the primary brain."
         )
+        self.provider_label.setText(
+            "OFFLINE BRAIN READY · " + status["ollama_model"]
+        )
+        self.ollama_install_button.hide()
+        self.ollama_model_button.hide()
         self.status.setText("NOVA local AI is ready.")
 
     def on_ollama_model_failed(self, message):
@@ -1835,6 +1847,7 @@ class MainWindow(QWidget):
     def on_ollama_worker_finished(self):
         self.ollama_model_button.setEnabled(True)
         self.ollama_cancel_button.setEnabled(False)
+        self.ollama_cancel_button.hide()
         self.ollama_worker = None
 
     def _build_voice_tab(self):
