@@ -144,6 +144,7 @@ class RepositoryKnowledge:
         branch = str(metadata.get("default_branch") or "main")
         full_name = str(metadata.get("full_name") or f"{owner}/{repo}").casefold()
         encoded_branch = urllib.parse.quote(branch, safe="")
+        raw_branch = urllib.parse.quote(branch, safe="/")
         tree_url = f"{api_base}/git/trees/{encoded_branch}?recursive=1"
         tree = json.loads(_read_url(tree_url, _MAX_TREE_BYTES).decode("utf-8"))
         entries = tree.get("tree", [])
@@ -168,7 +169,7 @@ class RepositoryKnowledge:
             limit = min(_MAX_FILE_BYTES, remaining)
             raw_url = (
                 f"https://raw.githubusercontent.com/{owner}/{repo}/"
-                f"{encoded_branch}/{urllib.parse.quote(path, safe='/')}"
+                f"{raw_branch}/{urllib.parse.quote(path, safe='/')}"
             )
             try:
                 raw = _read_url(raw_url, limit, timeout=15)
