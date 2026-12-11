@@ -91,6 +91,15 @@ For optional document parsers and voice features when running from source:
     pip install -r requirements-voice.txt
 pip install -r requirements-automation.txt
 
+## Repository knowledge
+
+NOVA can index selected public GitHub repositories as searchable technical
+reference material. In Assistant chat, use `/repo add https://github.com/owner/repository`,
+`/repo list`, or `/repo remove owner/repository`. Relevant excerpts are
+retrieved into chat context; downloaded repository code is never executed.
+See [repository knowledge setup](docs/REPOSITORY_KNOWLEDGE.md) for limits and
+security details.
+
 ## File intelligence
 
 Open File intelligence, choose a folder, and select Index folder. Indexing runs in the background and can be stopped between files. Search the local SQLite index by filename or extracted document text; type “show PDFs”, “show DOCX”, “show PPTX”, or “show XLSX” to list indexed files of that type. Select Find duplicates to compare same-size candidates by SHA-256. Double-click a result to open it.
