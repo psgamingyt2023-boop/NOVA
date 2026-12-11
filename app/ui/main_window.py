@@ -39,6 +39,8 @@ from app.agent.task_supervisor import TaskSupervisor
 from app.coding.project_builder import create_project, is_project_build_request
 from app.coding.worker import CodeProjectWorker
 from app.coding.environment_worker import ProjectDependencyWorker
+from app.repositories.knowledge import RepositoryKnowledge
+from app.repositories.worker import RepositoryIndexWorker
 
 
 class MainWindow(QWidget):
@@ -53,7 +55,9 @@ class MainWindow(QWidget):
         self.settings = QSettings("NOVA", "NOVA")
         self.language_mode = self.settings.value("conversation/language", "hinglish", str) or "hinglish"
         app_data = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppLocalDataLocation)
-        self.memory_store = MemoryStore(Path(app_data) / "memory.sqlite3")
+        self.app_data_dir = Path(app_data)
+        self.memory_store = MemoryStore(self.app_data_dir / "memory.sqlite3")
+        self.repo_worker = None
         self.selected_folder = self.settings.value("files/folder", "", str) or None
         self.worker = None
         self.firebase_auth_worker = None
@@ -548,6 +552,9 @@ class MainWindow(QWidget):
         if not prompt or (self.ai_worker and self.ai_worker.isRunning()) or (self.agent_planning_worker and self.agent_planning_worker.isRunning()) or (self.agent_execution_worker and self.agent_execution_worker.isRunning()) or (self.code_project_worker and self.code_project_worker.isRunning()):
             return
         normalized_prompt = " ".join(prompt.lower().split())
+        if normalized_prompt.startswith("/repo"):
+            self.handle_repository_command(prompt)
+            return
         language_command = detect_language_command(normalized_prompt)
         if language_command:
             self.language_mode = language_command
@@ -685,7 +692,9 @@ class MainWindow(QWidget):
             self.code_project_input.setPlainText(prompt)
             self.start_code_project()
             return
-        if not self._ensure_cloud_consent():
+        # Prefer the local Ollama brain without requiring cloud credentials or consent.
+        # Ask for cloud consent only when the local model is not ready and a cloud route is needed.
+        if not provider_status()["ollama_model_available"] and not self._ensure_cloud_consent():
             return
         self.chat_input.clear()
         self._append_chat("Sir", prompt)
@@ -698,12 +707,108 @@ class MainWindow(QWidget):
         self.orb_status_label.setText("THINKING · AI REASONING")
         self._set_orb_state("thinking")
         memory_context = self.memory_store.format_context(prompt)
-        request_prompt = language_instruction(self.language_mode) + "\n\n" + prompt + ("\n\n" + memory_context if memory_context else "")
+        repo_context = RepositoryKnowledge(self.app_data_dir / "repository_knowledge.sqlite3").search_context(prompt)
+        request_prompt = language_instruction(self.language_mode) + "\n\n" + prompt
+        if memory_context:
+            request_prompt += "\n\n" + memory_context
+        if repo_context:
+            request_prompt += "\n\n" + repo_context
         self.ai_worker = AIRequestWorker(request_prompt, self.chat_history[:-1], self)
         self.ai_worker.completed.connect(self.on_ai_completed)
         self.ai_worker.failed.connect(self.on_ai_failed)
         self.ai_worker.finished.connect(self.on_ai_finished)
         self.ai_worker.start()
+
+
+    def handle_repository_command(self, prompt):
+        """Manage public GitHub repository references from NOVA chat."""
+        parts = prompt.strip().split(maxsplit=2)
+        if len(parts) < 2 or parts[1].casefold() == "help":
+            message = (
+                "Repository knowledge commands:\n"
+                "/repo add https://github.com/owner/repository\n"
+                "/repo list\n"
+                "/repo remove owner/repository\n\n"
+                "NOVA indexes bounded text/source files as reference material. "
+                "It never executes downloaded repository code."
+            )
+            self._append_chat("Sir", prompt)
+            self._append_chat("NOVA", message)
+            self.chat_input.clear()
+            return
+        action = parts[1].casefold()
+        index = RepositoryKnowledge(self.app_data_dir / "repository_knowledge.sqlite3")
+        if action == "add":
+            if len(parts) < 3:
+                QMessageBox.information(self, "Add repository", "Use /repo add https://github.com/owner/repository")
+                return
+            if self.repo_worker and self.repo_worker.isRunning():
+                QMessageBox.information(self, "Repository indexing", "Sir, one repository is already being indexed.")
+                return
+            url = parts[2].strip()
+            self._append_chat("Sir", prompt)
+            self._append_chat("NOVA", "Sir, indexing the public repository in the background. Its code will be reference material only.")
+            self.chat_input.clear()
+            self.repo_worker = RepositoryIndexWorker(
+                url, self.app_data_dir / "repository_knowledge.sqlite3", self
+            )
+            self.repo_worker.completed.connect(self.on_repository_indexed)
+            self.repo_worker.failed.connect(self.on_repository_index_failed)
+            self.repo_worker.progress.connect(
+                lambda current, total: self.status.setText(
+                    f"Indexing GitHub repository · {current}/{total} files"
+                )
+            )
+            self.status.setText("Connecting to GitHub repository...")
+            self.repo_worker.start()
+            return
+        if action == "list":
+            repositories = index.list_repositories()
+            if repositories:
+                message = "Indexed repositories:\n" + "\n".join(
+                    f"• {item['full_name']} · {item['indexed_files']} files · {item['default_branch']}"
+                    for item in repositories
+                )
+            else:
+                message = "No GitHub repositories are indexed yet. Use /repo add https://github.com/owner/repository."
+            self._append_chat("Sir", prompt)
+            self._append_chat("NOVA", message)
+            self.chat_input.clear()
+            self.status.setText("Repository library checked.")
+            return
+        if action == "remove":
+            if len(parts) < 3:
+                QMessageBox.information(self, "Remove repository", "Use /repo remove owner/repository")
+                return
+            full_name = parts[2].strip()
+            if QMessageBox.question(
+                self, "Remove repository knowledge",
+                f"Sir, remove the indexed reference for {full_name}? This does not delete any online repository.",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+                QMessageBox.StandardButton.Cancel,
+            ) == QMessageBox.StandardButton.Yes:
+                removed = index.remove_repository(full_name)
+                self.status.setText("Repository reference removed." if removed else "Repository was not indexed.")
+            self.chat_input.clear()
+            return
+        QMessageBox.information(self, "Repository commands", "Use /repo add, /repo list, /repo remove, or /repo help.")
+
+    def on_repository_indexed(self, result):
+        message = (
+            f"Sir, indexed {result['full_name']} successfully. "
+            f"{result['indexed_files']} text/source files are now searchable by NOVA. "
+            "The repository code was not executed."
+        )
+        if result.get("tree_truncated"):
+            message += " GitHub marked the file tree as truncated, so this is a bounded partial index."
+        self._append_chat("NOVA", message)
+        self.status.setText(f"Repository ready · {result['full_name']}")
+        self.repo_worker = None
+
+    def on_repository_index_failed(self, error):
+        self._append_chat("NOVA", f"Sir, repository indexing failed: {error}")
+        self.status.setText("Repository indexing failed.")
+        self.repo_worker = None
 
     def open_browser_ai_council(self):
         """Open signed-in AI websites without collecting credentials or automating logins."""
