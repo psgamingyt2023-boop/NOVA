@@ -2,7 +2,7 @@ name: Windows build
 
 on:
   push:
-    branches: [main, feature/nova-unified-brain, feature/local-first-qwen-brain]
+    branches: [main, feature/nova-unified-brain, feature/local-first-qwen-brain, feature/repo-aware-brain]
   workflow_dispatch:
 
 permissions:
