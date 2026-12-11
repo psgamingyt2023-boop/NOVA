@@ -520,7 +520,7 @@ class MainWindow(QWidget):
     def _ensure_cloud_consent(self):
         """Ask once before chat context is sent to a configured external AI provider."""
         status = provider_status()
-        if not (status["cloud_configured"] or status["claude_configured"] or status["gemini_configured"]):
+        if not (status["cloud_configured"] or status["claude_configured"] or status["gemini_configured"] or status.get("openai_configured")):
             self._append_chat(
                 "NOVA",
                 "Sir, cloud AI is not connected yet. The desktop no longer needs a separate "
@@ -692,9 +692,13 @@ class MainWindow(QWidget):
             self.code_project_input.setPlainText(prompt)
             self.start_code_project()
             return
-        # Prefer the local Ollama brain without requiring cloud credentials or consent.
-        # Ask for cloud consent only when the local model is not ready and a cloud route is needed.
-        if not provider_status()["ollama_model_available"] and not self._ensure_cloud_consent():
+        # Local chat must work without a cloud account. If cloud providers are configured,
+        # preserve the explicit consent gate before any automatic cloud fallback is possible.
+        provider_state = provider_status()
+        cloud_ready = any(provider_state.get(key) for key in (
+            "cloud_configured", "claude_configured", "gemini_configured", "openai_configured"
+        ))
+        if (cloud_ready or not provider_state["ollama_model_available"]) and not self._ensure_cloud_consent():
             return
         self.chat_input.clear()
         self._append_chat("Sir", prompt)
@@ -803,12 +807,10 @@ class MainWindow(QWidget):
             message += " GitHub marked the file tree as truncated, so this is a bounded partial index."
         self._append_chat("NOVA", message)
         self.status.setText(f"Repository ready · {result['full_name']}")
-        self.repo_worker = None
 
     def on_repository_index_failed(self, error):
         self._append_chat("NOVA", f"Sir, repository indexing failed: {error}")
         self.status.setText("Repository indexing failed.")
-        self.repo_worker = None
 
     def open_browser_ai_council(self):
         """Open signed-in AI websites without collecting credentials or automating logins."""
