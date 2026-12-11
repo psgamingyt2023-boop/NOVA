@@ -37,8 +37,10 @@ _USER_AGENT = "NOVA-Repository-Knowledge/1.0"
 
 def _parse_github_url(url: str) -> tuple[str, str]:
     parsed = urllib.parse.urlparse(str(url).strip())
-    if parsed.scheme != "https" or parsed.netloc.casefold() not in {"github.com", "www.github.com"}:
-        raise ValueError("Only public HTTPS GitHub repository URLs are supported.")
+    if (parsed.scheme != "https"
+            or parsed.netloc.casefold() not in {"github.com", "www.github.com"}
+            or parsed.query or parsed.fragment):
+        raise ValueError("Only clean public HTTPS GitHub repository URLs are supported.")
     parts = [part for part in parsed.path.strip("/").split("/") if part]
     if len(parts) != 2:
         raise ValueError("Use a repository URL like https://github.com/owner/repository.")
