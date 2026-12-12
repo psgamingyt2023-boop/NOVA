@@ -14,6 +14,7 @@ ArchitecturesInstallIn64BitMode=x64
 OutputDir=..\dist-installer
 OutputBaseFilename=NOVA-Setup-x64
 UninstallDisplayIcon={app}\NOVA.exe
+SetupIconFile=..\app\assets\nova.ico
 WizardStyle=modern
 Compression=lzma2
 SolidCompression=yes

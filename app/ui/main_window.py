@@ -161,7 +161,12 @@ class MainWindow(QWidget):
         outer = QVBoxLayout(self)
         outer.setContentsMargins(26, 22, 26, 22)
         header = QHBoxLayout()
-        logo_path = Path(__file__).resolve().parents[1] / "assets" / "nova_logo.svg"
+        icon_file = Path(__file__).resolve().parents[1] / "assets" / "nova.ico"
+        if icon_file.is_file():
+            window_icon = QIcon(str(icon_file))
+            if not window_icon.isNull():
+                self.setWindowIcon(window_icon)
+        logo_path = Path(__file__).resolve().parents[1] / "assets" / "nova_icon.svg"
         renderer = QSvgRenderer(str(logo_path))
         if renderer.isValid():
             logo_pixmap = QPixmap(42, 42)

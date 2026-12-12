@@ -74,3 +74,35 @@ pricing page does not list the TTS models, so its free-tier status is not
 confirmed, and it should be assumed to need a key that can bill. The free voice
 stays Piper: offline, male, and not the sampled timbre. No amount of Piper tuning
 turns it into the cloud voice.
+
+## Measured on his own keys, 12 December 2026
+
+Not the published table: the response headers from real calls.
+
+| Provider | What the headers said | What the call did |
+| --- | --- | --- |
+| Groq, `openai/gpt-oss-120b` | `x-ratelimit-limit-requests: 1000` per day, `x-ratelimit-limit-tokens: 8000` per minute, reset windows reported per request | Answered in 0.24 s. Tool calling returned `list_windows` correctly. |
+| Groq, `openai/gpt-oss-20b` | 1,000 requests/day, 8,000 tokens/minute | Answered in 0.18 s, tool calling works. |
+| Groq, `qwen/qwen3.8-27b` | 1,000 requests/day, 8,000 tokens/minute | Answered in 0.11 s, tool calling works. |
+| Groq, `allam-2-7b` | 7,000 requests/day, **6,000** tokens/minute | Answered in 0.26 s, no tool calling, 4k context. |
+| Groq, `openai/gpt-oss-safeguard-20b` | 1,000 requests/day, **2,000** tokens/minute | Answered, but it is a safety classifier, not an assistant. |
+| Google AI Studio, `gemini-3.8-flash` | **No rate-limit headers at all**; the limits exist only in AI Studio | One call returned HTTP 503 "high demand"; the calls that worked took **15-38 s** against Groq's 0.1-0.3 s. Function calling works. |
+
+Three things the live calls changed in the code, all of them real bugs that the
+documented shapes did not show:
+
+1. **A User-Agent is mandatory.** Groq sits behind Cloudflare, and a request with
+   no User-Agent is answered `HTTP 403 error code: 1010`. urllib sends none by
+   default, so every Groq call failed until one was added. Fixed in
+   `providers._post_json` and in the coding harness's request path, streaming
+   included.
+2. **`gpt-oss` thinks inside `max_tokens`.** A 64-token budget was spent entirely
+   on reasoning (`reasoning_tokens: 62`) and the answer came back empty with
+   `finish_reason: length`. The code now sends `reasoning_effort: low` for these
+   models, keeps at least 1,200 tokens, and treats an empty answer with a
+   reasoning count as a provider error so the chain fails over instead of
+   returning nothing.
+3. **Gemini's free tier is slow and sometimes unavailable.** 15-38 s per call and
+   one 503 in five attempts, against Groq's 0.1-0.3 s. The fallback is real and it
+   works (a deliberately broken Groq key fell through to Gemini and answered), but
+   it is a fallback, not a peer: a user will feel the difference.

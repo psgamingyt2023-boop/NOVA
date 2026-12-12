@@ -1596,10 +1596,15 @@ class ModelClient:
                 time.sleep(1.5 * (attempt + 1))
         raise last or HarnessError("Model call failed.")
 
+    # Groq sits behind Cloudflare, which refuses a request with no User-Agent
+    # (HTTP 403, "error code: 1010"). Measured on the live endpoint, 12 Dec 2026.
+    USER_AGENT = "NOVA-Coding/1.0 (Windows desktop assistant)"
+
     def _post(self, url: str, payload: Dict[str, Any], headers: Dict[str, str]) -> Dict[str, Any]:
         data = json.dumps(payload).encode("utf-8")
         req = urllib.request.Request(url, data=data, method="POST")
         req.add_header("Content-Type", "application/json")
+        req.add_header("User-Agent", self.USER_AGENT)
         for k, v in headers.items():
             req.add_header(k, v)
         with urllib.request.urlopen(req, timeout=self.cfg.request_timeout) as resp:
@@ -1667,6 +1672,7 @@ class ModelClient:
         req.add_header("Content-Type", "application/json")
         req.add_header("Accept", "text/event-stream")
         req.add_header("Authorization", f"Bearer {key}")
+        req.add_header("User-Agent", self.USER_AGENT)
 
         text_parts: List[str] = []
         slots: Dict[int, Dict[str, str]] = {}

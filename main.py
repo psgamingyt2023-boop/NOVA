@@ -17,7 +17,12 @@ from app.core.logging_setup import configure_logging
 
 
 def make_tray_icon() -> QIcon:
-    """Load NOVA's branded holographic logo, with a vector fallback."""
+    """The NOVA spark: crisp at 16 px, which is the size a tray actually uses."""
+    icon_path = Path(__file__).resolve().parent / "app" / "assets" / "nova.ico"
+    if icon_path.is_file():
+        icon = QIcon(str(icon_path))
+        if not icon.isNull():
+            return icon
     logo_path = Path(__file__).resolve().parent / "app" / "assets" / "nova_logo.svg"
     renderer = QSvgRenderer(str(logo_path))
     if renderer.isValid():

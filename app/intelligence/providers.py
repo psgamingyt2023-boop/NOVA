@@ -187,10 +187,16 @@ def choose_provider(prompt):
     return "groq"
 
 
+# Groq sits behind Cloudflare, which answers a request with no User-Agent with
+# HTTP 403 "error code: 1010". Verified against the live endpoint on 12 Dec 2026:
+# urllib's default agent is refused, an ordinary one is served.
+USER_AGENT = "NOVA/3.0 (Windows desktop assistant)"
+
+
 def _post_json(url, headers, payload, timeout=35):
     data = json.dumps(payload).encode("utf-8")
     request = Request(url, data=data, headers={
-        **headers, "Content-Type": "application/json"
+        **headers, "Content-Type": "application/json", "User-Agent": USER_AGENT,
     }, method="POST")
     try:
         with urlopen(request, timeout=timeout) as response:
@@ -335,22 +341,37 @@ def ask_openai_compatible(base_url, api_key, model, prompt, history=None, extra_
     """One request against any OpenAI-shaped chat-completions endpoint."""
     if not api_key:
         raise ProviderNotConfigured("No API key is configured for this provider.")
+    payload = {
+        "model": model,
+        "messages": _openai_compatible_messages(prompt, history),
+        "max_tokens": 4096 if _is_coding_prompt(prompt) else 1400,
+        "temperature": 0.35 if _is_coding_prompt(prompt) else 0.6,
+    }
+    # gpt-oss models reason before they answer, and on Groq that reasoning is
+    # billed against max_tokens. Measured on the live endpoint: a 64-token budget
+    # was spent entirely on reasoning and the answer came back empty with
+    # finish_reason "length". Keep the thinking short and the budget generous.
+    if "gpt-oss" in str(model).casefold():
+        payload["reasoning_effort"] = "low"
+        payload["max_tokens"] = max(int(payload["max_tokens"]), 1200)
     result = _post_json(
         base_url.rstrip("/") + "/chat/completions",
         {"Authorization": f"Bearer {api_key}", **(extra_headers or {})},
-        {
-            "model": model,
-            "messages": _openai_compatible_messages(prompt, history),
-            "max_tokens": 4096 if _is_coding_prompt(prompt) else 1400,
-            "temperature": 0.35 if _is_coding_prompt(prompt) else 0.6,
-        },
+        payload,
     )
     choices = result.get("choices") or []
     if not choices:
         raise ProviderRequestError("The provider returned no response. Try again.")
-    message = choices[0].get("message") or {}
+    choice = choices[0] or {}
+    message = choice.get("message") or {}
     text = str(message.get("content") or "").strip()
     if not text:
+        finish = str(choice.get("finish_reason") or "")
+        usage = result.get("usage") or {}
+        if finish == "length" or usage.get("completion_tokens_details"):
+            raise ProviderRequestError(
+                "The model used its whole token budget thinking and returned no "
+                "answer. Try again, or raise the budget.")
         raise ProviderRequestError("The provider returned an empty response.")
     return text
 

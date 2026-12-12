@@ -149,19 +149,22 @@ class CallBudget:
 
 
 def available_candidates() -> list[tuple[str, str]]:
-    """Every free provider with a key, as (provider, model), best first."""
+    """Different models, best first, from the role table.
+
+    Not one model per provider: with a single Groq key this still gives two
+    genuinely different models (gpt-oss-120b and qwen3.8-27b), and a second
+    provider adds a third. Three copies of the same model would be a waste of a
+    turn, so the role table never repeats a model id.
+    """
+    from app.intelligence import model_roles
     from app.intelligence import providers
 
+    found = list(model_roles.ensemble_candidates(MAX_CANDIDATES))
     status = providers.provider_status()
-    found: list[tuple[str, str]] = []
-    if status.get("groq_configured"):
-        found.append(("groq", providers.groq_model_candidates()[0]))
-    if status.get("gemini_configured"):
-        found.append(("gemini", providers.gemini_model_candidates()[0]))
     if status.get("openrouter_configured"):
         models = providers.openrouter_model_candidates()
-        if models:
-            found.append(("openrouter", models[0]))
+        if models and all(models[0] != model for _, model in found):
+            found = (found + [("openrouter", models[0])])[:MAX_CANDIDATES]
     return found[:MAX_CANDIDATES]
 
 
