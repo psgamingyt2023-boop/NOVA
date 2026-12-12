@@ -1,5 +1,5 @@
 #define AppName "NOVA"
-#define AppVersion "0.1.0"
+#define AppVersion "0.3.0"
 #define AppPublisher "NOVA"
 
 [Setup]
@@ -19,6 +19,8 @@ WizardStyle=modern
 Compression=lzma2
 SolidCompression=yes
 CloseApplications=yes
+UsePreviousAppDir=yes
+UsePreviousTasks=yes
 RestartApplications=no
 
 [Tasks]

@@ -36,7 +36,9 @@ from app.core.firebase_auth_worker import FirebaseAuthWorker
 from app.intelligence.worker import AIRequestWorker, FastChatWorker
 from app.brain.tool_router import looks_actionable
 from app.intelligence.ensemble import is_hard
-from app.core.resilience import clip_text, friendly_provider_error
+from app.core.resilience import (
+    clip_text, friendly_provider_error, friendly_speech_error,
+)
 from app.core.personal_memory import PersonalMemory
 from app.core.care import CareEngine, MODES as CARE_MODES
 from app.platform.windows_actions import open_allowed_target, parse_local_command
@@ -3075,7 +3077,7 @@ class MainWindow(QWidget):
         self.speech_worker = SpeechWorker(text, self.voice_preference.currentData(), self)
         self._set_orb_state("speaking")
         self.speech_worker.failed.connect(
-            lambda error: self.status.setText("Speech output unavailable: " + error)
+            lambda error: self.status.setText(friendly_speech_error(error))
         )
         self.speech_worker.finished.connect(self.on_speech_finished)
         self.speech_worker.start()

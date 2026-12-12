@@ -70,6 +70,19 @@ def explain_audio_error(message):
     return text
 
 
+def friendly_speech_error(message):
+    """What to say when NOVA cannot speak."""
+    text = str(message or "")
+    lowered = text.lower()
+    if "no audio" in lowered or "no output device" in lowered or "device unavailable" in lowered:
+        return "No speakers found, Sir. Text replies still work."
+    if "no supported" in lowered and "voice" in lowered:
+        return "No usable Windows voice is installed. NOVA will use its bundled voice."
+    if "permission" in lowered or "access is denied" in lowered:
+        return "Windows is blocking audio output. Check Settings > System > Sound."
+    return clip_text(text, 300)
+
+
 def friendly_provider_error(message):
     """The one line shown in chat when an AI call fails."""
     text = str(message or "").strip()

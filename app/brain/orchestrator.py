@@ -186,8 +186,16 @@ class NOVABrain:
 
     @staticmethod
     def _tool_result(call: ToolCall, result: Any) -> dict[str, Any]:
+        # A tool that dumps a log file must not push the conversation out of the
+        # model's window, so the value is clipped with a visible note.
+        from app.core.resilience import MAX_TOOL_OUTPUT_CHARS, clip_text
+
         return {"role": "tool", "tool_call_id": call.call_id,
-                "name": call.name, "content": str(result)[:12_000]}
+                "name": call.name,
+                "content": clip_text(
+                    str(result), MAX_TOOL_OUTPUT_CHARS,
+                    note="(tool output cut here, it was longer)",
+                )}
 
     @staticmethod
     def _bounded_result(result: Any) -> str:

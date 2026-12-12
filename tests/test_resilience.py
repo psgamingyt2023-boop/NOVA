@@ -41,3 +41,22 @@ def test_provider_errors_are_friendly():
     assert "rate limited" in friendly_provider_error("Free-tier rate limit hit (HTTP 429).")
     assert "refused" in friendly_provider_error("That API key was rejected (HTTP 401).")
     assert "internet" in friendly_provider_error("NOVA could not reach the model provider: timed out")
+
+
+def test_a_huge_tool_output_is_clipped_with_a_note():
+    from app.brain.orchestrator import NOVABrain
+    from app.core.resilience import MAX_TOOL_OUTPUT_CHARS
+    from app.brain.contracts import ToolCall
+
+    call = ToolCall(call_id="c1", name="read_log", arguments={})
+    payload = NOVABrain._tool_result(call, "x" * 50_000)
+    assert len(payload["content"]) < MAX_TOOL_OUTPUT_CHARS + 100
+    assert "tool output cut here" in payload["content"]
+
+
+def test_no_speakers_is_one_sentence():
+    from app.core.resilience import friendly_speech_error
+
+    assert "No speakers" in friendly_speech_error("No audio output device found")
+    assert "blocking audio" in friendly_speech_error("Permission denied")
+    assert "bundled voice" in friendly_speech_error("No supported male Windows speech voice is installed.")
