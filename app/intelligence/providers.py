@@ -28,6 +28,12 @@ def _is_coding_prompt(prompt):
 
 DEFAULT_OLLAMA_MODEL = "qwen3.5:4b"
 DEFAULT_GEMINI_MODEL = "gemini-3.8-flash"
+# Free-tier OpenAI-compatible alternates. Both are wired here because a free key
+# is one env var away; nothing is called unless that key exists.
+DEFAULT_GROQ_MODEL = "openai/gpt-oss-120b"
+DEFAULT_GROQ_FALLBACKS = ("openai/gpt-oss-20b", "qwen/qwen3.8-27b")
+GROQ_BASE_URL = "https://api.groq.com/openai/v1"
+OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
 DEFAULT_GEMINI_FALLBACKS = (
     "gemini-3.6-flash",
     "gemini-3.5-flash-lite",
@@ -57,6 +63,30 @@ def gemini_model_candidates(prompt=""):
         [item.strip() for item in configured.split(",") if item.strip()]
         if configured else list(DEFAULT_GEMINI_FALLBACKS)
     )
+    return list(dict.fromkeys([primary, *fallbacks]))
+
+
+def groq_model_candidates():
+    primary = os.getenv("NOVA_GROQ_MODEL", DEFAULT_GROQ_MODEL).strip()
+    configured = os.getenv("NOVA_GROQ_FALLBACK_MODELS", "").strip()
+    fallbacks = (
+        [item.strip() for item in configured.split(",") if item.strip()]
+        if configured else list(DEFAULT_GROQ_FALLBACKS)
+    )
+    return list(dict.fromkeys([primary, *fallbacks]))
+
+
+def openrouter_model_candidates():
+    """OpenRouter free models are chosen by the user: their ids change often.
+
+    Set NOVA_OPENROUTER_MODEL (and optional comma-separated fallbacks) to the
+    exact ':free' model id from https://openrouter.ai/models?max_price=0
+    """
+    primary = os.getenv("NOVA_OPENROUTER_MODEL", "").strip()
+    if not primary:
+        return []
+    configured = os.getenv("NOVA_OPENROUTER_FALLBACK_MODELS", "").strip()
+    fallbacks = [item.strip() for item in configured.split(",") if item.strip()]
     return list(dict.fromkeys([primary, *fallbacks]))
 
 
@@ -124,6 +154,9 @@ def provider_status():
         "claude_configured": bool(get_secret("ANTHROPIC_API_KEY")),
         "openai_configured": bool(get_secret("OPENAI_API_KEY")),
         "gemini_configured": bool(get_secret("GEMINI_API_KEY")),
+        "groq_configured": bool(get_secret("GROQ_API_KEY")),
+        "openrouter_configured": bool(get_secret("OPENROUTER_API_KEY")),
+        "openrouter_model_configured": bool(openrouter_model_candidates()),
     }
 
 
@@ -304,6 +337,66 @@ def ask_gemini(prompt, history=None, model=None):
     return "".join(part.get("text", "") for part in parts).strip()
 
 
+
+
+def _openai_compatible_messages(prompt, history):
+    messages = [{"role": "system", "content": SYSTEM_PERSONALITY}]
+    for item in (history or [])[-12:]:
+        role = item.get("role")
+        text = item.get("content")
+        if role in ("user", "assistant") and text:
+            messages.append({"role": role, "content": str(text)[:8000]})
+    messages.append({"role": "user", "content": str(prompt)[:12000]})
+    return messages
+
+
+def ask_openai_compatible(base_url, api_key, model, prompt, history=None, extra_headers=None):
+    """One request against any OpenAI-shaped chat-completions endpoint."""
+    if not api_key:
+        raise ProviderNotConfigured("No API key is configured for this provider.")
+    result = _post_json(
+        base_url.rstrip("/") + "/chat/completions",
+        {"Authorization": f"Bearer {api_key}", **(extra_headers or {})},
+        {
+            "model": model,
+            "messages": _openai_compatible_messages(prompt, history),
+            "max_tokens": 4096 if _is_coding_prompt(prompt) else 1400,
+            "temperature": 0.35 if _is_coding_prompt(prompt) else 0.6,
+        },
+    )
+    choices = result.get("choices") or []
+    if not choices:
+        raise ProviderRequestError("The provider returned no response. Try again.")
+    message = choices[0].get("message") or {}
+    text = str(message.get("content") or "").strip()
+    if not text:
+        raise ProviderRequestError("The provider returned an empty response.")
+    return text
+
+
+def ask_groq(prompt, history=None, model=None):
+    """Groq's free plan, OpenAI-compatible (no card required)."""
+    return ask_openai_compatible(
+        GROQ_BASE_URL, get_secret("GROQ_API_KEY"),
+        model or groq_model_candidates()[0], prompt, history,
+    )
+
+
+def ask_openrouter(prompt, history=None, model=None):
+    """OpenRouter's ':free' models (no card required, daily request cap)."""
+    models = openrouter_model_candidates()
+    if not model and not models:
+        raise ProviderNotConfigured(
+            "Set NOVA_OPENROUTER_MODEL to an exact ':free' model id from "
+            "https://openrouter.ai/models?max_price=0 before using OpenRouter."
+        )
+    return ask_openai_compatible(
+        OPENROUTER_BASE_URL, get_secret("OPENROUTER_API_KEY"),
+        model or models[0], prompt, history,
+        # OpenRouter asks clients to identify themselves; harmless if ignored.
+        extra_headers={"HTTP-Referer": "https://github.com/psgamingyt2023-boop/NOVA",
+                       "X-Title": "NOVA"},
+    )
 
 
 def ask_cloud(prompt, history=None):
@@ -514,6 +607,18 @@ def ask_ai(prompt, history=None):
                     failures.append(f"gemini ({model}): " + str(error))
         except ProviderRequestError as error:
             failures.append(provider + ": " + str(error))
+
+    for provider, asker, models in (
+        ("groq", ask_groq, groq_model_candidates()),
+        ("openrouter", ask_openrouter, openrouter_model_candidates()),
+    ):
+        if not status.get(f"{provider}_configured") or not models:
+            continue
+        for model in models:
+            try:
+                return provider, asker(prompt, history, model=model)
+            except (ProviderNotConfigured, ProviderRequestError) as error:
+                failures.append(f"{provider} ({model}): " + str(error))
 
     if failures:
         raise ProviderRequestError(
