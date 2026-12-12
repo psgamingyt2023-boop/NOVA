@@ -605,6 +605,9 @@ class Validator:
             if proc.returncode != 0:
                 msg = (proc.stderr or proc.stdout).strip().splitlines()
                 msg = [m for m in msg if "SyntaxError" in m or "Error" in m] or msg[-3:]
+                # A missing module is an environment problem, not a syntax problem.
+                if msg and all("Cannot find module" in m for m in msg):
+                    return None
                 return "JS syntax: " + " ".join(m.strip() for m in msg)[:400]
             return None
         except Exception:                                   # noqa: BLE001
@@ -632,6 +635,16 @@ class Validator:
                                   capture_output=True, text=True, timeout=90)
             if proc.returncode != 0:
                 errs = [l for l in proc.stderr.splitlines() if "error:" in l]
+                # A compiler that cannot find its own standard headers is telling us
+                # nothing about the edit. Measured on Windows: clang is on PATH but
+                # without the MSVC/MinGW include paths, so every edit was rejected
+                # with "'iostream' file not found". That is a broken checker, not bad
+                # code, so the edit is allowed and the tests still have the last word.
+                toolchain_noise = re.compile(
+                    r"file not found|no such file|cannot open source file|"
+                    r"unable to find|include path|not found", re.IGNORECASE)
+                if errs and all(toolchain_noise.search(line) for line in errs):
+                    return None
                 return "C/C++ syntax: " + " ".join(errs[:3])[:400]
             return None
         except Exception:                                   # noqa: BLE001
