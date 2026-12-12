@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
     QApplication, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton,
     QFrame, QTabWidget, QFileDialog, QListWidget, QListWidgetItem,
     QProgressBar, QCheckBox, QTextBrowser, QMessageBox, QPlainTextEdit, QComboBox, QDialog, QSpinBox, QInputDialog, QMenu,
+    QScrollArea,
 )
 
 from app.file_intelligence.indexer import search_index, list_files_by_extension
@@ -46,6 +47,12 @@ from app.coding.worker import CodeProjectWorker
 from app.coding.environment_worker import ProjectDependencyWorker
 from app.coding.harness_worker import CodeHarnessWorker
 from app.ui.code_stream import CodeStreamView
+from app.external import apps as external_apps
+from app.external.brief import build_prompt as build_target_prompt
+from app.external.brief import parse_brief
+from app.external.driver import select_driver
+from app.external.guard import ApprovalDenied, ExternalAction, ExternalGuard
+from app.external.multi_ai import WARNING as MULTI_AI_WARNING
 
 
 class MainWindow(QWidget):
@@ -1074,8 +1081,226 @@ class MainWindow(QWidget):
         layout.addLayout(harness_row)
         layout.addWidget(QLabel("LIVE CODE · the model's output as it arrives, the diff that lands, the commands that ran"))
         self.code_stream = CodeStreamView()
+        self.code_stream.setMinimumHeight(320)
         layout.addWidget(self.code_stream, 2)
-        return page
+
+        # ---- external applications -------------------------------------
+        layout.addWidget(QLabel("EXTERNAL APPS · NOVA working in VS Code, the terminal and the browser"))
+        external_row = QHBoxLayout()
+        self.external_apps_enabled = QCheckBox(
+            "Let NOVA open and drive apps on this PC (needs Windows)")
+        self.external_apps_enabled.setChecked(
+            self.settings.value("external/drive_apps", False, bool))
+        self.external_apps_enabled.stateChanged.connect(self._on_external_apps_toggled)
+        external_row.addWidget(self.external_apps_enabled)
+        self.open_in_editor_button = QPushButton("Open project in VS Code")
+        self.open_in_editor_button.clicked.connect(self.open_project_in_editor)
+        external_row.addWidget(self.open_in_editor_button)
+        external_row.addStretch()
+        layout.addLayout(external_row)
+        self.external_apps_status = QLabel(self._external_status_text())
+        self.external_apps_status.setObjectName("muted")
+        self.external_apps_status.setWordWrap(True)
+        layout.addWidget(self.external_apps_status)
+
+        self.multi_ai_enabled = QCheckBox(
+            "Multi-AI collaboration: ask ChatGPT and Claude in Chrome (off, not supported)")
+        self.multi_ai_enabled.setChecked(
+            self.settings.value("external/multi_ai_collaboration", False, bool))
+        self.multi_ai_enabled.stateChanged.connect(self._on_multi_ai_toggled)
+        layout.addWidget(self.multi_ai_enabled)
+        multi_ai_note = QLabel(MULTI_AI_WARNING)
+        multi_ai_note.setObjectName("muted")
+        multi_ai_note.setWordWrap(True)
+        layout.addWidget(multi_ai_note)
+
+        layout.addWidget(QLabel("BRIEF -> PROMPT · your own words, made into a real prompt"))
+        self.brief_input = QPlainTextEdit()
+        self.brief_input.setMaximumHeight(96)
+        self.brief_input.setPlaceholderText(
+            "Explain the project the way you would to a person. NOVA turns it into a "
+            "prompt for whoever you name, and never sends it for you.")
+        layout.addWidget(self.brief_input)
+        brief_row = QHBoxLayout()
+        self.brief_target = QComboBox()
+        for key, label in (
+            ("chat_model", "For a chat model (ChatGPT, Claude, Gemini)"),
+            ("coding_tool", "For a coding tool or agent"),
+            ("freelancer", "For a freelancer or agency"),
+            ("repo_issue", "For a GitHub issue"),
+        ):
+            self.brief_target.addItem(label, key)
+        brief_row.addWidget(self.brief_target, 1)
+        self.brief_build_button = QPushButton("Make the prompt")
+        self.brief_build_button.clicked.connect(self.make_brief_prompt)
+        brief_row.addWidget(self.brief_build_button)
+        self.brief_copy_button = QPushButton("Copy prompt")
+        self.brief_copy_button.clicked.connect(self.copy_brief_prompt)
+        brief_row.addWidget(self.brief_copy_button)
+        layout.addLayout(brief_row)
+        self.brief_output = QPlainTextEdit()
+        self.brief_output.setReadOnly(True)
+        self.brief_output.setMinimumHeight(120)
+        self.brief_output.setMaximumHeight(180)
+        self.brief_output.setPlaceholderText("The finished prompt appears here.")
+        layout.addWidget(self.brief_output)
+
+        # The tab holds a lot now: let it scroll rather than crushing every pane.
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        scroll.setWidget(page)
+        return scroll
+
+    # -- external applications --------------------------------------------
+    def _external_driver(self):
+        driver = getattr(self, "external_driver", None)
+        if driver is None:
+            driver = select_driver()
+            self.external_driver = driver
+        return driver
+
+    def _external_status_text(self):
+        driver = self._external_driver()
+        if not driver.available():
+            return ("This PC cannot be driven: " + driver.why_unavailable() +
+                    " Everything above still works on any machine.")
+        return "Ready. Each action asks you first, and every one is written to the audit log."
+
+    def _confirm_external(self, action, question):
+        """The click-based yes. Spoken approval is a second route, never a shortcut."""
+        answer = QMessageBox.question(
+            self, "NOVA wants to act in another app", str(question),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        )
+        return answer == QMessageBox.StandardButton.Yes
+
+    def _external_guard(self):
+        repo = str(getattr(self, "harness_repo", "") or "")
+        roots = [repo] if repo else []
+        return ExternalGuard(
+            roots=roots,
+            approve=self._confirm_external,
+            audit=self.audit,
+            allowed_apps=[profile.label for profile in external_apps.PROFILES.values()],
+        )
+
+    def _on_external_apps_toggled(self, state):
+        enabled = bool(state)
+        self.settings.setValue("external/drive_apps", enabled)
+        self.external_apps_status.setText(self._external_status_text())
+        self._record_code_activity(
+            "External app control " + ("enabled by user" if enabled else "disabled"))
+
+    def _on_multi_ai_toggled(self, state):
+        if not state:
+            self.settings.setValue("external/multi_ai_collaboration", False)
+            self._record_code_activity("Multi-AI collaboration disabled")
+            return
+        answer = QMessageBox.question(
+            self, "Turn on multi-AI collaboration?",
+            "This asks ChatGPT and Claude through their web pages. It breaks their "
+            "terms of use, so an account can be limited or closed. It stops working "
+            "whenever they change their page. It gives worse code than the same "
+            "models through an API, and NOVA has not tested it against their live "
+            "sites.\n\nTurn it on anyway?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            self.multi_ai_enabled.blockSignals(True)
+            self.multi_ai_enabled.setChecked(False)
+            self.multi_ai_enabled.blockSignals(False)
+            self.settings.setValue("external/multi_ai_collaboration", False)
+            return
+        self.settings.setValue("external/multi_ai_collaboration", True)
+        self._record_code_activity(
+            "Multi-AI collaboration enabled by user · unsupported, may break without notice")
+
+    def _open_external_workspace(self, repo):
+        """Open the editor and the terminal on the project the harness is working in."""
+        driver = self._external_driver()
+        if not driver.available():
+            self._record_code_activity(
+                "External apps not available here · " + driver.why_unavailable()[:120])
+            return
+        try:
+            self._external_guard().run(
+                ExternalAction(kind="open_app", target=str(repo), app="VS Code"),
+                lambda: external_apps.open_in_editor(str(repo)),
+            )
+            self._record_code_activity("Opened the project in VS Code · " + str(repo)[:120])
+        except ApprovalDenied as error:
+            self._record_code_activity("Editor not opened · " + str(error)[:120])
+            return
+        except Exception as error:                              # noqa: BLE001
+            self._record_code_activity("Editor did not open · " + str(error)[:120])
+            return
+        try:
+            self._external_guard().run(
+                ExternalAction(kind="open_app", target=str(repo), app="Windows Terminal"),
+                lambda: external_apps.launch(external_apps.PROFILES["terminal"], [],
+                                             cwd=str(repo)),
+            )
+            self._record_code_activity("Opened a terminal in the project folder")
+        except Exception as error:                              # noqa: BLE001
+            self._record_code_activity("Terminal did not open · " + str(error)[:120])
+
+    def _show_change_in_editor(self, path):
+        """Put VS Code on the file that just changed, without typing into it."""
+        repo = str(getattr(self, "harness_repo", "") or "")
+        if not repo or not path:
+            return
+        target = path if Path(path).is_absolute() else str(Path(repo) / path)
+        try:
+            self._external_guard().run(
+                ExternalAction(kind="focus_window", target=target, app="VS Code"),
+                lambda: external_apps.open_in_editor(target),
+            )
+        except Exception as error:                              # noqa: BLE001
+            self._record_code_activity("Editor did not follow · " + str(error)[:120])
+
+    def open_project_in_editor(self):
+        repo = str(getattr(self, "harness_repo", "") or "")
+        if not repo or not Path(repo).is_dir():
+            QMessageBox.information(
+                self, "Choose a folder first",
+                "Sir, pick the project folder below. NOVA opens that folder, not a "
+                "guessed one.")
+            return
+        try:
+            message = self._external_guard().run(
+                ExternalAction(kind="open_app", target=repo, app="VS Code"),
+                lambda: external_apps.open_in_editor(repo),
+            )
+        except ApprovalDenied as error:
+            self._record_code_activity("Not opened · " + str(error)[:160])
+            return
+        except Exception as error:                              # noqa: BLE001
+            QMessageBox.warning(self, "NOVA could not open the editor", str(error)[:400])
+            return
+        self._record_code_activity(str(message)[:200])
+
+    def make_brief_prompt(self):
+        text = self.brief_input.toPlainText().strip()
+        if not text:
+            QMessageBox.information(self, "Nothing to work from",
+                                    "Sir, write the brief first, in your own words.")
+            return
+        target = str(self.brief_target.currentData() or "chat_model")
+        repo = str(getattr(self, "harness_repo", "") or "")
+        parsed = parse_brief(text, project=Path(repo).name if repo else "", stack="")
+        self.brief_output.setPlainText(build_target_prompt(parsed, target))
+        self._record_code_activity("Brief turned into a prompt · " + target)
+
+    def copy_brief_prompt(self):
+        text = self.brief_output.toPlainText().strip()
+        if not text:
+            return
+        QApplication.clipboard().setText(text)
+        self.status.setText("Prompt copied · NOVA has not sent it anywhere.")
+        self._record_code_activity("Prompt copied to the clipboard")
 
     def start_code_project(self):
         if (self.code_project_worker and self.code_project_worker.isRunning()) or (self.dependency_worker and self.dependency_worker.isRunning()):
@@ -1277,6 +1502,8 @@ class MainWindow(QWidget):
         self._record_code_activity("Coding harness started · " + task[:120])
         self._set_orb_state("working")
         worker.start()
+        if self.external_apps_enabled.isChecked():
+            self._open_external_workspace(repo)
         if self.code_background_mode.isChecked():
             self._record_code_activity(
                 "Background mode enabled by user · NOVA window hidden, work continues"
@@ -1299,6 +1526,8 @@ class MainWindow(QWidget):
         stage = str(event.get("stage", ""))
         detail = str(event.get("detail", "") or "")
         target = str(event.get("target", "") or "")
+        if stage == "edit" and self.external_apps_enabled.isChecked():
+            self._show_change_in_editor(str(event.get("path", "") or ""))
         if stage == "edit":
             self.code_stream.land_edit(
                 str(event.get("path", "") or ""),
