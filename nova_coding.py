@@ -116,6 +116,12 @@ class Config:
     request_timeout: int = 180
     retries: int = 2
 
+    # ---- live streaming ---------------------------------------------------
+    # Both callbacks receive what the model is producing right now. They are
+    # the only source of the live view: when a model is slow, the view is slow.
+    on_delta: Optional[Callable[[str], None]] = None          # assistant text
+    on_tool_delta: Optional[Callable[[str, int, bool], None]] = None  # (fragment, call index, first fragment of that call)
+
     # ---- loop ------------------------------------------------------------
     max_steps: int = 40                      # hard ceiling on model turns
     max_edits: int = 60                      # hard ceiling on file mutations
@@ -1561,6 +1567,10 @@ class ModelClient:
             return self._with_retries(self._anthropic, messages, tools, model, temperature)
         if self.cfg.api_style == "responses":
             return self._with_retries(self._openai_responses, messages, tools, model, temperature)
+        if self.cfg.on_delta or self.cfg.on_tool_delta:
+            # Real streaming: every callback is a piece the provider just sent.
+            return self._with_retries(self._openai_chat_stream, messages, tools, model,
+                                      temperature)
         return self._with_retries(self._openai_chat, messages, tools, model, temperature)
 
     # -- retries -----------------------------------------------------------
@@ -1621,6 +1631,99 @@ class ModelClient:
         usage = data.get("usage") or {}
         self._account(usage)
         return Reply(text=msg.get("content") or "", tool_calls=calls, raw=data,
+                     usage={"prompt": usage.get("prompt_tokens", 0),
+                            "completion": usage.get("completion_tokens", 0)})
+
+    # -- OpenAI-compatible streaming ---------------------------------------
+    def _openai_chat_stream(self, messages: List[Dict[str, Any]],
+                            tools: Optional[List[Dict[str, Any]]],
+                            model: str, temperature: float) -> Reply:
+        """One streamed chat completion, deltas handed to the callbacks as they land.
+
+        This is server-sent events, not a simulated typing effect: the loop below
+        only moves when the provider sends another chunk, so a slow model makes a
+        slow pane and a dead connection stalls it.
+        """
+        key = self.cfg.key()
+        if not key:
+            raise ModelUnavailable(
+                f"No API key: set {self.cfg.api_key_env} in the environment "
+                f"(or a .env file loaded by your app).")
+        payload: Dict[str, Any] = {
+            "model": model,
+            "messages": _wire_openai(messages),
+            "temperature": temperature,
+            "max_tokens": self.cfg.max_tokens,
+            "stream": True,
+        }
+        if tools:
+            payload["tools"] = [{"type": "function", "function": t} for t in tools]
+            payload["tool_choice"] = "auto"
+        data = json.dumps(payload).encode("utf-8")
+        req = urllib.request.Request(self.cfg.base_url.rstrip("/") + "/chat/completions",
+                                     data=data, method="POST")
+        req.add_header("Content-Type", "application/json")
+        req.add_header("Accept", "text/event-stream")
+        req.add_header("Authorization", f"Bearer {key}")
+
+        text_parts: List[str] = []
+        slots: Dict[int, Dict[str, str]] = {}
+        started: Dict[int, bool] = {}
+        usage: Dict[str, Any] = {}
+        with urllib.request.urlopen(req, timeout=self.cfg.request_timeout) as resp:
+            for raw in resp:
+                line = raw.decode("utf-8", "replace").strip()
+                if not line or not line.startswith("data:"):
+                    continue
+                chunk = line[len("data:"):].strip()
+                if chunk == "[DONE]":
+                    break
+                try:
+                    event = json.loads(chunk)
+                except ValueError:
+                    continue
+                if event.get("usage"):
+                    usage = event["usage"]
+                for choice in event.get("choices") or []:
+                    delta = choice.get("delta") or {}
+                    piece = delta.get("content")
+                    if piece:
+                        text_parts.append(piece)
+                        if self.cfg.on_delta:
+                            try:
+                                self.cfg.on_delta(piece)
+                            except Exception:                     # noqa: BLE001
+                                pass
+                    for tc in delta.get("tool_calls") or []:
+                        try:
+                            index = int(tc.get("index") or 0)
+                        except (TypeError, ValueError):
+                            index = 0
+                        slot = slots.setdefault(index, {"id": "", "name": "", "arguments": ""})
+                        if tc.get("id"):
+                            slot["id"] = tc["id"]
+                        fn = tc.get("function") or {}
+                        if fn.get("name"):
+                            slot["name"] = fn["name"]
+                        fragment = fn.get("arguments") or ""
+                        first = index not in started
+                        if fragment:
+                            slot["arguments"] += fragment
+                        if first:
+                            started[index] = True
+                        if self.cfg.on_tool_delta and (first or fragment):
+                            try:
+                                self.cfg.on_tool_delta(fragment, index, first)
+                            except Exception:                     # noqa: BLE001
+                                pass
+
+        calls: List[Dict[str, Any]] = [
+            {"id": slot["id"], "name": slot["name"],
+             "arguments": _safe_json(slot["arguments"] or "{}")}
+            for _, slot in sorted(slots.items())
+        ]
+        self._account(usage)
+        return Reply(text="".join(text_parts), tool_calls=calls,
                      usage={"prompt": usage.get("prompt_tokens", 0),
                             "completion": usage.get("completion_tokens", 0)})
 
@@ -2166,6 +2269,16 @@ class CodingHarness:
 
             output, mutated = self._dispatch(action, args)
             self._dirty = self._dirty or mutated
+            if mutated and self.engine.changes:
+                change = self.engine.changes[-1]
+                self._event(
+                    "edit", change.line(), path=change.path, action=change.action,
+                    added=change.added, removed=change.removed,
+                    diff=self._change_diff(change),
+                    content=self._file_text(change.path),
+                )
+            if action in ("run_command", "run_tests") and output:
+                self._event("output", output[-6000:], command=target)
             self._append_exchange(messages, reply, action, output)
 
             if mutated and self.cfg.stop_on_green:
@@ -2265,6 +2378,22 @@ class CodingHarness:
             return stuck + 1
         return 0
 
+    def _change_diff(self, change: "Change") -> str:
+        """The unified diff of a change that landed on disk, created files included."""
+        if change.action == "updated":
+            return self.engine.diff(change.path)
+        if change.action == "created":
+            text = self._file_text(change.path)
+            return "".join(f"+{line}\n" for line in text.splitlines())
+        return ""
+
+    def _file_text(self, rel: str, limit: int = 40000) -> str:
+        try:
+            return (self.root / norm_rel(rel)).read_text(
+                encoding="utf-8", errors="replace")[:limit]
+        except (OSError, ValueError):
+            return ""
+
     def _run_tests(self, label: str = "") -> TestReport:
         self._test_runs += 1
         report = self.toolchain.run_tests(cancel=self._cancel)
@@ -2272,7 +2401,7 @@ class CodingHarness:
         state = "PASS" if report.ok else ("no tests" if not report.ran else "FAIL")
         self._event("tests", f"{label or 'run'} -> {state}"
                              + (f" ({len(report.failures)} failures)" if report.ran and not report.ok else ""),
-                    exit_code=report.exit_code)
+                    exit_code=report.exit_code, output=report.tail(30))
         return report
 
     # -- model plumbing ----------------------------------------------------

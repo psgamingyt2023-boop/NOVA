@@ -45,6 +45,7 @@ from app.coding.project_builder import create_project, is_project_build_request
 from app.coding.worker import CodeProjectWorker
 from app.coding.environment_worker import ProjectDependencyWorker
 from app.coding.harness_worker import CodeHarnessWorker
+from app.ui.code_stream import CodeStreamView
 
 
 class MainWindow(QWidget):
@@ -1030,6 +1031,9 @@ class MainWindow(QWidget):
         harness_row.addWidget(self.harness_stop_button)
         harness_row.addWidget(self.harness_progress, 1)
         layout.addLayout(harness_row)
+        layout.addWidget(QLabel("LIVE CODE · the model's output as it arrives, the diff that lands, the commands that ran"))
+        self.code_stream = CodeStreamView()
+        layout.addWidget(self.code_stream, 2)
         return page
 
     def start_code_project(self):
@@ -1218,6 +1222,9 @@ class MainWindow(QWidget):
         worker = CodeHarnessWorker(repo, task, self, approve=self._spoken_approver())
         self.harness_worker = worker
         worker.event.connect(self.on_harness_event)
+        worker.delta.connect(self.on_harness_delta)
+        worker.code_delta.connect(self.code_stream.append_code)
+        worker.stream_file.connect(self.code_stream.stream_file)
         worker.completed.connect(self.on_harness_completed)
         worker.failed.connect(self.on_harness_failed)
         worker.finished.connect(lambda worker=worker: self._clear_harness_worker(worker))
@@ -1225,6 +1232,7 @@ class MainWindow(QWidget):
         self.harness_stop_button.setEnabled(True)
         self.harness_progress.setValue(0)
         self.code_project_status.setText("NOVA is mapping the project...")
+        self.code_stream.reset(task)
         self._record_code_activity("Coding harness started · " + task[:120])
         self._set_orb_state("working")
         worker.start()
@@ -1237,14 +1245,30 @@ class MainWindow(QWidget):
     def stop_harness_run(self):
         if self.harness_worker and self.harness_worker.isRunning():
             self.harness_worker.cancel()
+            self.code_stream.stop()
             self.harness_stop_button.setEnabled(False)
             self.code_project_status.setText("Stopping now...")
             self._record_code_activity("Stop requested · the harness stops within a second")
+
+    def on_harness_delta(self, piece):
+        """Assistant text, streamed: it only moves when the model sends more."""
+        self.code_stream.append_reply(str(piece or ""))
 
     def on_harness_event(self, event):
         stage = str(event.get("stage", ""))
         detail = str(event.get("detail", "") or "")
         target = str(event.get("target", "") or "")
+        if stage == "edit":
+            self.code_stream.land_edit(
+                str(event.get("path", "") or ""),
+                str(event.get("action", "") or ""),
+                str(event.get("diff", "") or ""),
+                str(event.get("content", "") or ""),
+                int(event.get("added") or 0),
+                int(event.get("removed") or 0),
+            )
+        if stage in ("output", "tests") and event.get("output"):
+            self.code_stream.add_output(str(event["output"]))
         label = {
             "map": "Mapping", "plan": "Planning", "think": "Thinking", "act": "Doing",
             "tests": "Testing", "install": "Installing", "checkpoint": "Checkpoint",
@@ -1275,6 +1299,7 @@ class MainWindow(QWidget):
         }.get(status, status)
         self.code_project_status.setText(headline)
         self.harness_progress.setValue(100 if status == "ok" else self.harness_progress.value())
+        self.code_stream.finish(headline)
         self._record_code_activity("Harness finished · " + status)
         self._set_orb_state("idle" if status == "ok" else "error")
         if status == "ok" and self.speak_replies.isChecked():
@@ -1282,6 +1307,7 @@ class MainWindow(QWidget):
 
     def on_harness_failed(self, message):
         self.code_project_status.setText("The coding harness could not finish.")
+        self.code_stream.finish("Failed · " + str(message)[:160])
         self._record_code_activity("Harness error · " + str(message)[:200])
         self._set_orb_state("error")
         QMessageBox.warning(self, "NOVA coding harness", str(message))
