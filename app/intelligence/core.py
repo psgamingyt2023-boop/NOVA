@@ -88,6 +88,17 @@ class NOVAEngine:
         specialist = select_specialist(prompt)
         self.last_intent = specialist.name
         request = CORE_DIRECTIVE + "\n\n" + specialist_prompt(prompt)
+        # Multi-model ensemble: only when it is switched on and the turn is hard.
+        # It proposes an answer; verification stays with the tests, never a vote.
+        try:
+            from app.intelligence.ensemble import answer_if_enabled
+            proposal = answer_if_enabled(request, history=history or [])
+        except Exception:                                      # noqa: BLE001
+            proposal = None
+        if proposal is not None and proposal.answer.strip():
+            self.last_ensemble_note = proposal.note
+            return "ensemble:" + str(proposal.chosen or proposal.provider), \
+                self._validate_response(proposal.answer)
         if specialist.name == "coding" and self._inference is ask_ai:
             provider, answer = ask_coding_ensemble(
                 request, history=history or [], inference=self._inference

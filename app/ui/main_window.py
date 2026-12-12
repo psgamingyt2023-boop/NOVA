@@ -71,6 +71,9 @@ class MainWindow(QWidget):
         # The record of everything NOVA does on its own, and the dial that keeps it
         # quiet. Both live in the app data folder so the user can open them.
         self.audit = AuditLog(default_audit_dir())
+        # The engine reads the ensemble mode from the environment; seed it from settings.
+        os.environ["NOVA_ENSEMBLE_MODE"] = str(
+            self.settings.value("intelligence/ensemble", "hard") or "hard")
         self.answer_bridge = VoiceAnswerBridge(self)
         self.proactive = ProactiveEngine(
             ProactiveSettings(
@@ -315,6 +318,29 @@ class MainWindow(QWidget):
             self.settings.value("privacy/cloud_ai_consent", False, bool)
         )
         layout.addWidget(self.cloud_permission_button)
+
+        ensemble_row = QHBoxLayout()
+        ensemble_row.addWidget(QLabel("Multi-model ensemble"))
+        self.ensemble_mode = QComboBox()
+        self.ensemble_mode.addItem("Off · one model for everything", "off")
+        self.ensemble_mode.addItem("Hard turns only · the default", "hard")
+        self.ensemble_mode.addItem("Always · every turn fans out", "always")
+        saved_ensemble = str(self.settings.value("intelligence/ensemble", "hard") or "hard")
+        ensemble_index = self.ensemble_mode.findData(saved_ensemble)
+        self.ensemble_mode.setCurrentIndex(ensemble_index if ensemble_index >= 0 else 1)
+        self.ensemble_mode.currentIndexChanged.connect(self._on_ensemble_mode_changed)
+        ensemble_row.addWidget(self.ensemble_mode, 1)
+        ensemble_row.addStretch()
+        layout.addLayout(ensemble_row)
+        ensemble_note = QLabel(
+            "On a hard turn two or three free models answer in parallel and a reviewer "
+            "picks one and says why. A hard turn costs up to four calls, so free tiers "
+            "reach their per-minute cap sooner. Tests still decide whether the work is "
+            "done; the ensemble can only propose."
+        )
+        ensemble_note.setObjectName("muted")
+        ensemble_note.setWordWrap(True)
+        layout.addWidget(ensemble_note)
 
         self.provider_help_note = QLabel(
             "Free tiers need one free account and its key, and no card: Groq is the "
@@ -812,8 +838,34 @@ class MainWindow(QWidget):
         self.chat_input.setText(prompt)
         self.send_chat()
 
+    def _on_ensemble_mode_changed(self, index):
+        choice = str(self.ensemble_mode.currentData() or "hard")
+        self.settings.setValue("intelligence/ensemble", choice)
+        os.environ["NOVA_ENSEMBLE_MODE"] = choice
+        self.status.setText(f"Ensemble mode: {choice}")
+
+    def _note_ensemble(self, provider):
+        """Say which models answered and which one was chosen, and record it."""
+        if not str(provider or "").startswith("ensemble:"):
+            return
+        try:
+            from app.intelligence import ensemble as ensemble_module
+            note = ensemble_module.last_note()
+        except Exception:                                       # noqa: BLE001
+            note = ""
+        if not note:
+            return
+        self.status.setText(note[:200])
+        self._record_code_activity("Ensemble · " + note[:220])
+        try:
+            self.audit.record("ensemble:choice", target=str(provider), decision="allow",
+                              route="auto", detail=note)
+        except Exception:                                       # noqa: BLE001
+            pass
+
     def on_ai_completed(self, provider, answer):
         answer = answer or "(No text response)"
+        self._note_ensemble(provider)
         self._append_chat("NOVA", answer)
         self.chat_history.append({"role": "assistant", "content": answer})
         self.chat_history = self.chat_history[-12:]
