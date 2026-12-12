@@ -545,7 +545,12 @@ class Validator:
     def __init__(self, cfg: Config) -> None:
         self.cfg = cfg
         self.node = shutil.which("node")
-        self.clang = shutil.which("clang++") or shutil.which("g++") or shutil.which("clang")
+        # Prefer the compiler a project like this actually builds with. clang++ first
+        # would pick up MSVC's STL headers on Windows, which static-assert that the
+        # compiler is Clang 22+, and then refuse every edit for a reason that has
+        # nothing to do with the edit.
+        self.clang = (shutil.which("g++") or shutil.which("clang++")
+                      or shutil.which("clang") or shutil.which("cl"))
         self.notes: List[str] = []
 
     def check(self, path: str, source: str) -> Optional[str]:
@@ -635,17 +640,17 @@ class Validator:
                                   capture_output=True, text=True, timeout=90)
             if proc.returncode != 0:
                 errs = [l for l in proc.stderr.splitlines() if "error:" in l]
-                # A compiler that cannot find its own standard headers is telling us
-                # nothing about the edit. Measured on Windows: clang is on PATH but
-                # without the MSVC/MinGW include paths, so every edit was rejected
-                # with "'iostream' file not found". That is a broken checker, not bad
-                # code, so the edit is allowed and the tests still have the last word.
-                toolchain_noise = re.compile(
-                    r"file not found|no such file|cannot open source file|"
-                    r"unable to find|include path|not found", re.IGNORECASE)
-                if errs and all(toolchain_noise.search(line) for line in errs):
+                # Only an error that points at the file being checked is a statement
+                # about this edit. Measured on Windows: the checker picked up MSVC's
+                # STL headers, which static-assert "expected Clang 22 or newer", and
+                # every C++ edit was refused over a header the edit never touched.
+                # The tests still decide whether the change was right.
+                name = Path(tmp).name
+                in_this_file = [line for line in errs
+                                if name in line or "syntax error" in line.lower()]
+                if not in_this_file:
                     return None
-                return "C/C++ syntax: " + " ".join(errs[:3])[:400]
+                return "C/C++ syntax: " + " ".join(in_this_file[:3])[:400]
             return None
         except Exception:                                   # noqa: BLE001
             return None
