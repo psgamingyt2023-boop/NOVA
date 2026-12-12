@@ -281,10 +281,10 @@ class MainWindow(QWidget):
         self.chat_view.setOpenExternalLinks(False)
         layout.addWidget(self.chat_view, 1)
         provider = provider_status()
-        if provider["gemini_configured"]:
-            provider_message = "FREE CLOUD BRAIN READY · GEMINI"
-        elif provider["groq_configured"]:
+        if provider["groq_configured"]:
             provider_message = "FREE CLOUD BRAIN READY · GROQ"
+        elif provider["gemini_configured"]:
+            provider_message = "FREE CLOUD BRAIN READY · GEMINI"
         elif provider["openrouter_configured"]:
             provider_message = "FREE CLOUD BRAIN READY · OPENROUTER"
         elif provider["local_llama_enabled"] and provider["local_llama_available"]:
@@ -294,7 +294,11 @@ class MainWindow(QWidget):
         self.provider_label = QLabel(provider_message)
         self.provider_label.setObjectName("muted")
         layout.addWidget(self.provider_label)
-        self.gemini_setup_button = QPushButton("Connect free-tier Gemini AI")
+        self.groq_setup_button = QPushButton("Connect free Groq API key (default)")
+        self.groq_setup_button.clicked.connect(self.configure_groq_key)
+        self.groq_setup_button.setVisible(not provider["groq_configured"])
+        layout.addWidget(self.groq_setup_button)
+        self.gemini_setup_button = QPushButton("Connect free-tier Gemini AI (alternate)")
         self.gemini_setup_button.clicked.connect(self.configure_gemini_key)
         self.gemini_setup_button.setVisible(not provider["gemini_configured"])
         layout.addWidget(self.gemini_setup_button)
@@ -306,8 +310,9 @@ class MainWindow(QWidget):
         layout.addWidget(self.cloud_permission_button)
 
         self.provider_help_note = QLabel(
-            "Free tiers need one free account and its key, and no card: Google AI "
-            "Studio is the default, Groq and OpenRouter are one .env line each. The "
+            "Free tiers need one free account and its key, and no card: Groq is the "
+            "default brain, Google AI Studio and OpenRouter are alternates and one .env "
+            "line each. The "
             "zero-account option is a llama.cpp server on this PC; it is free and "
             "offline but slower and weaker, and stays off until NOVA_ENABLE_LOCAL_LLAMA "
             "is true. Details: docs/FREE_PROVIDERS.md."
@@ -409,6 +414,8 @@ class MainWindow(QWidget):
                 lambda checked=False, page=page: self.tabs.setCurrentWidget(page)
             )
         menu.addSeparator()
+        groq = menu.addAction("Connect Groq API key")
+        groq.triggered.connect(self.configure_groq_key)
         gemini = menu.addAction("Connect Gemini AI")
         gemini.triggered.connect(self.configure_gemini_key)
         consent = menu.addAction("Disable cloud AI permission")
@@ -475,6 +482,39 @@ class MainWindow(QWidget):
         else:
             QMessageBox.warning(self, "NOVA Google sign-in", message)
 
+    def configure_groq_key(self):
+        """Store a user-supplied Groq key in the OS credential vault."""
+        QDesktopServices.openUrl(QUrl("https://console.groq.com/keys"))
+        key, accepted = QInputDialog.getText(
+            self,
+            "Connect Groq",
+            "Create a free API key at console.groq.com/keys, then paste it here. "
+            "NOVA stores it in the Windows credential vault, not in its settings or files. "
+            "Free limits and model availability are controlled by Groq.",
+            QLineEdit.EchoMode.Password,
+        )
+        if not accepted:
+            return
+        if not key.strip():
+            QMessageBox.information(self, "No key entered", "No changes were made.")
+            return
+        try:
+            set_secret("GROQ_API_KEY", key)
+        except RuntimeError as error:
+            QMessageBox.warning(self, "Secure storage unavailable", str(error))
+            return
+        self.settings.setValue("privacy/cloud_ai_consent", True)
+        self.cloud_permission_button.setVisible(True)
+        self.provider_label.setText("Groq cloud brain connected · automatic replies")
+        self.groq_setup_button.setVisible(False)
+        self.status.setText("Groq credential saved securely · automatic routing enabled.")
+        QMessageBox.information(
+            self,
+            "NOVA cloud brain connected",
+            "Sir, NOVA will now route chat and coding requests to Groq automatically. "
+            "No Google sign-in is needed. API usage follows your Groq free-plan limits.",
+        )
+
     def configure_gemini_key(self):
         """Store a user-supplied Gemini key in the OS credential vault."""
         QDesktopServices.openUrl(QUrl("https://aistudio.google.com/app/apikey"))
@@ -517,7 +557,8 @@ class MainWindow(QWidget):
     def _ensure_cloud_consent(self):
         """Ask once before chat context is sent to a configured external AI provider."""
         status = provider_status()
-        if not (status["cloud_configured"] or status["claude_configured"] or status["gemini_configured"]):
+        if not (status["cloud_configured"] or status["claude_configured"]
+                or status["groq_configured"] or status["gemini_configured"]):
             self._append_chat(
                 "NOVA",
                 "Sir, cloud AI is not connected yet. The desktop no longer needs a separate "

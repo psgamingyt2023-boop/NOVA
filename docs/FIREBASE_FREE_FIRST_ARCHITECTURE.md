@@ -7,12 +7,12 @@ Status: implementation decision record. This is not a claim that Firebase or a m
 - Firebase Authentication: Google sign-in and identity only. Use the desktop OAuth flow with PKCE; validate state, use a loopback callback, and never embed a client secret.
 - Cloud Firestore: optional sync for user-approved settings and memory metadata. Keep local SQLite as the offline source of truth. Do not sync file contents, transcripts, or microphone audio by default.
 - Firebase App Check / Rules: enforce authenticated, least-privilege access for configured Firebase resources. Firestore rules must deny access by default and scope every document to the authenticated UID.
-- Reasoning engine: Gemini API (AI Studio free quota where available) is a separate inference service, not Firebase Authentication. NOVA currently defaults to Gemini 3.8 Flash with configurable Flash fallbacks; model availability, quotas, geographic eligibility and rate limits can change.
+- Reasoning engine: an external free inference provider is a separate service, not Firebase Authentication. NOVA defaults to Groq's free plan (`openai/gpt-oss-120b`) and keeps Gemini 3.8 Flash and OpenRouter as configurable alternates; model availability, quotas, geographic eligibility and rate limits can change.
 - Desktop execution: remains local, typed, allowlisted and independently permissioned. Firebase or a model never receives direct authority to run arbitrary shell commands.
 
 ## Free-first provider strategy
 
-1. Prefer a configured Gemini Flash model for general reasoning.
+1. Prefer a configured free provider (Groq first, then Gemini, then OpenRouter) for general reasoning.
 2. Use a stronger configured provider only when the user has separately configured it and its terms/cost are understood.
 3. Optionally use Ollama only if the user explicitly installs a local model and the laptop has sufficient memory/thermal headroom. Do not auto-download a multi-GB model.
 4. If no provider is configured or a free quota is exhausted, show a clear offline/quota message and preserve local tools. Never silently incur charges or claim unlimited inference.

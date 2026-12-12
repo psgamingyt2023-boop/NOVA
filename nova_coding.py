@@ -37,9 +37,11 @@ USAGE - from the command line
 
 CONFIG
 ------
-Everything tunable lives in the Config dataclass directly below. The model is a
-cloud model by default; the key comes from the environment (OPENAI_API_KEY, or
-ANTHROPIC_API_KEY). No Ollama, no local runtime, nothing to install.
+Everything tunable lives in the Config dataclass directly below. The default is
+Groq's free plan (openai/gpt-oss-120b over its OpenAI-compatible endpoint) and the
+key comes from GROQ_API_KEY. Any OpenAI-compatible endpoint works instead:
+--base-url plus --api-key-env, for example Gemini's compat endpoint, OpenRouter,
+or a paid OpenAI key. No Ollama, no local runtime, nothing to install.
 
 DESIGN RULES THIS FILE HOLDS ITSELF TO
 --------------------------------------
@@ -104,10 +106,10 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 @dataclass
 class Config:
     # ---- model -----------------------------------------------------------
-    provider: str = "openai"                 # openai | anthropic | scripted
-    model: str = "gpt-6.2-sol"               # strong default; cheap alternative: gpt-6-luna
-    api_key_env: str = "OPENAI_API_KEY"
-    base_url: str = "https://api.openai.com/v1"
+    provider: str = "openai"                 # openai-compatible | anthropic | scripted
+    model: str = "openai/gpt-oss-120b"       # Groq free plan; strongest free coding model there
+    api_key_env: str = "GROQ_API_KEY"
+    base_url: str = "https://api.groq.com/openai/v1"
     api_style: str = "chat"                  # chat | responses  (OpenAI tool calling)
     escalate_model: str = ""                 # optional stronger model used after stagnation
     escalate_after: int = 3                  # identical failures before escalating
@@ -3188,10 +3190,12 @@ def selftest(verbose: bool = True) -> int:
               any("FAIL" in d for d in states) and any("PASS" in d for d in states), str(states))
 
         # ---- 14. provider wire formats: request shape and response parse --
-        saved = {k: os.environ.get(k) for k in ("OPENAI_API_KEY", "ANTHROPIC_API_KEY")}
+        saved = {k: os.environ.get(k) for k in
+                 ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GROQ_API_KEY")}
         try:
             os.environ["OPENAI_API_KEY"] = "test-key"
             os.environ["ANTHROPIC_API_KEY"] = "test-key"
+            os.environ["GROQ_API_KEY"] = "test-key"
 
             chat = ModelClient(Config(provider="openai"))
             chat._post = lambda url, payload, headers: {
@@ -3297,6 +3301,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--repo", default=".", help="Project root (default: current directory).")
     parser.add_argument("--model", default=None, help="Override the model name.")
     parser.add_argument("--provider", default=None, choices=["openai", "anthropic", "scripted"])
+    parser.add_argument("--base-url", default=None,
+                        help="OpenAI-compatible base URL (default: Groq's free endpoint).")
+    parser.add_argument("--api-key-env", default=None,
+                        help="Environment variable holding the key (default: GROQ_API_KEY).")
     parser.add_argument("--max-steps", type=int, default=None)
     parser.add_argument("--plan-only", action="store_true", help="Print the plan, change nothing.")
     parser.add_argument("--yes", action="store_true", help="Skip approval prompts.")
@@ -3313,6 +3321,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     overrides: Dict[str, Any] = {}
     if args.model:
         overrides["model"] = args.model
+    if args.base_url:
+        overrides["base_url"] = args.base_url
+    if args.api_key_env:
+        overrides["api_key_env"] = args.api_key_env
     if args.provider:
         overrides["provider"] = args.provider
         if args.provider == "anthropic":

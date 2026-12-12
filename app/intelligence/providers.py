@@ -1,9 +1,10 @@
 """Inference adapters for NOVA.
 
-NOVA's default brain is a free cloud tier (Google AI Studio, gemini-3.8-flash),
-with Groq and OpenRouter free tiers as one-env-var alternates. Paid providers
-stay off unless NOVA_ALLOW_PAID_PROVIDERS is set. A local llama.cpp server is
-available as a zero-account fallback and is off by default.
+NOVA's default brain is Groq's free plan (openai/gpt-oss-120b over the
+OpenAI-compatible endpoint https://api.groq.com/openai/v1). Google AI Studio
+(gemini-3.8-flash) and OpenRouter free models are one-env-var alternates. Paid
+providers stay off unless NOVA_ALLOW_PAID_PROVIDERS is set. A local llama.cpp
+server is available as a zero-account fallback and is off by default.
 """
 import json
 import os
@@ -183,7 +184,7 @@ def choose_provider(prompt):
             return "openai"
         if get_secret("ANTHROPIC_API_KEY"):
             return "claude"
-    return "gemini"
+    return "groq"
 
 
 def _post_json(url, headers, payload, timeout=35):
@@ -558,7 +559,13 @@ def ask_ai(prompt, history=None):
             provider for provider in ("openai", "claude")
             if provider not in ordered and status.get(f"{provider}_configured")
         )
-    ordered.append("gemini")
+    # The free cloud chain: Groq is the shipped default, Gemini and OpenRouter
+    # are alternates. Only configured providers are called.
+    for provider in ("groq", "gemini", "openrouter"):
+        if provider not in ordered:
+            ordered.append(provider)
+
+    askers = {"groq": ask_groq, "gemini": ask_gemini, "openrouter": ask_openrouter}
     for provider in ordered:
         if not status.get(f"{provider}_configured", False):
             continue
@@ -572,25 +579,21 @@ def ask_ai(prompt, history=None):
                     except ProviderRequestError as error:
                         failures.append(f"claude ({model}): " + str(error))
                 continue
-            for model in gemini_model_candidates(prompt):
+            if provider == "groq":
+                models = groq_model_candidates()
+            elif provider == "openrouter":
+                models = openrouter_model_candidates()
+                if not models:
+                    continue
+            else:
+                models = gemini_model_candidates(prompt)
+            for model in models:
                 try:
-                    return "gemini", ask_gemini(prompt, history, model=model)
-                except ProviderRequestError as error:
-                    failures.append(f"gemini ({model}): " + str(error))
+                    return provider, askers[provider](prompt, history, model=model)
+                except (ProviderNotConfigured, ProviderRequestError) as error:
+                    failures.append(f"{provider} ({model}): " + str(error))
         except ProviderRequestError as error:
             failures.append(provider + ": " + str(error))
-
-    for provider, asker, models in (
-        ("groq", ask_groq, groq_model_candidates()),
-        ("openrouter", ask_openrouter, openrouter_model_candidates()),
-    ):
-        if not status.get(f"{provider}_configured") or not models:
-            continue
-        for model in models:
-            try:
-                return provider, asker(prompt, history, model=model)
-            except (ProviderNotConfigured, ProviderRequestError) as error:
-                failures.append(f"{provider} ({model}): " + str(error))
 
     if status.get("local_llama_enabled"):
         try:
@@ -604,8 +607,8 @@ def ask_ai(prompt, history=None):
         )
 
     raise ProviderNotConfigured(
-        "NOVA has no AI engine configured. Add one free key to .env: GEMINI_API_KEY "
-        "(default, from aistudio.google.com/apikey), GROQ_API_KEY or "
+        "NOVA has no AI engine configured. Add one free key to .env: GROQ_API_KEY "
+        "(default, from console.groq.com/keys), GEMINI_API_KEY or "
         "OPENROUTER_API_KEY. Every free tier needs a free account but no card. If you "
         "would rather use no account at all, run a local llama.cpp server and set "
         "NOVA_ENABLE_LOCAL_LLAMA=true; it is free and offline but slower and weaker."
