@@ -176,7 +176,16 @@ def test_command_policy_blocks_dangerous_and_offline_commands():
 
 
 def test_selftest_suite_passes():
-    assert nc.selftest(verbose=False) == 0
+    # verbose=True so a failure on another platform names the checks that failed
+    # instead of only "assert 1 == 0". The exit code is what is being tested.
+    import contextlib
+    import io
+
+    output = io.StringIO()
+    with contextlib.redirect_stdout(output):
+        code = nc.selftest(verbose=True)
+    failures = [line for line in output.getvalue().splitlines() if line.startswith("FAIL")]
+    assert code == 0, "the harness selftest failed: " + " | ".join(failures[:6])
 
 
 # -- stop, safety floor, dependencies, background ---------------------------

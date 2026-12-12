@@ -348,7 +348,11 @@ class FakeCoder:
         return type("Result", (), {"status": self._status, "changes": self._changes})()
 
 
-def test_the_coding_agent_opens_the_editor_and_follows_each_change(tmp_path, audit):
+def test_the_coding_agent_opens_the_editor_and_follows_each_change(tmp_path, audit, monkeypatch):
+    # The choreography is what is under test, not whether the CI runner happens to
+    # have VS Code installed, so the editor is declared present.
+    monkeypatch.setattr(coding_agent.apps, "is_installed", lambda profile: True)
+    monkeypatch.setattr(coding_agent.apps, "launch", lambda *a, **k: 4242)
     repo = tmp_path / "proj"
     repo.mkdir()
     opened = []
