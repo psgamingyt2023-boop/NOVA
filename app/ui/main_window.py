@@ -5,13 +5,13 @@ import time
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QUrl, QStandardPaths, QSettings, Signal, QTimer, QDateTime
-from PySide6.QtGui import QDesktopServices, QFont, QPixmap, QIcon, QPainter
+from PySide6.QtGui import QDesktopServices, QFont, QPixmap, QIcon, QPainter, QTextCursor
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
     QApplication, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton,
     QFrame, QTabWidget, QFileDialog, QListWidget, QListWidgetItem,
     QProgressBar, QCheckBox, QTextBrowser, QMessageBox, QPlainTextEdit, QComboBox, QDialog, QSpinBox, QInputDialog, QMenu,
-    QScrollArea,
+    QScrollArea, QToolButton,
 )
 
 from app.file_intelligence.indexer import search_index, list_files_by_extension
@@ -31,7 +31,9 @@ from app.core.language import detect_language_command, language_instruction, loc
 from app.core.credentials import delete_secret, get_secret, set_secret
 from app.core.build_config import get_firebase_config
 from app.core.firebase_auth_worker import FirebaseAuthWorker
-from app.intelligence.worker import AIRequestWorker
+from app.intelligence.worker import AIRequestWorker, FastChatWorker
+from app.brain.tool_router import looks_actionable
+from app.intelligence.ensemble import is_hard
 from app.platform.windows_actions import open_allowed_target, parse_local_command
 from app.platform.diagnostics import get_system_report
 from app.platform.desktop_automation import (parse_automation_command, open_website, type_into_active_window, send_hotkey, click_screen, capture_screen, list_visible_windows, activate_window)
@@ -94,6 +96,9 @@ class MainWindow(QWidget):
         self.firebase_auth_worker = None
         self._firebase_restoring = False
         self.ai_worker = None
+        self.fast_worker = None
+        self._streaming = False
+        self._stream_text = ""
         self.voice_worker = None
         self.speech_worker = None
         self.voice_warmup_worker = None
@@ -195,17 +200,24 @@ class MainWindow(QWidget):
         outer.addLayout(header)
 
         self.tabs = QTabWidget()
-        self.tabs.addTab(self._build_home_tab(), "Overview")
+        self.home_tab = self._build_home_tab()
+        self.tabs.addTab(self.home_tab, "Overview")
         self.chat_tab = self._build_chat_tab()
         self.tabs.addTab(self.chat_tab, "Assistant")
-        self.tabs.addTab(self._build_cloud_tasks_tab(), "Cloud Tasks")
-        self.tabs.addTab(self._build_files_tab(), "File intelligence")
-        self.tabs.addTab(self._build_tools_tab(), "PC tools")
-        self.tabs.addTab(self._build_automation_tab(), "Automation")
-        self.tabs.addTab(self._build_memory_tab(), "Memory")
-        self.tabs.addTab(self._build_voice_tab(), "Voice")
         self.code_tab = self._build_code_tab()
         self.tabs.addTab(self.code_tab, "Code Studio")
+        self.files_tab = self._build_files_tab()
+        self.tabs.addTab(self.files_tab, "Files")
+        self.tools_tab = self._build_tools_tab()
+        self.tabs.addTab(self.tools_tab, "PC tools")
+        self.automation_tab = self._build_automation_tab()
+        self.tabs.addTab(self.automation_tab, "Automation")
+        self.cloud_tab = self._build_cloud_tasks_tab()
+        self.tabs.addTab(self.cloud_tab, "Cloud tasks")
+        self.memory_tab = self._build_memory_tab()
+        self.tabs.addTab(self.memory_tab, "Memory")
+        self.settings_tab = self._build_settings_tab()
+        self.tabs.addTab(self.settings_tab, "Settings")
         self.tabs.tabBar().hide()
         self.tabs.currentChanged.connect(self._on_primary_page_changed)
         self.tabs.setCurrentWidget(self.chat_tab)
@@ -224,20 +236,8 @@ class MainWindow(QWidget):
         welcome = QLabel("Good to see you, Sir.")
         welcome.setFont(QFont("Segoe UI", 26, QFont.Weight.Medium))
         welcome.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        note = QLabel("NOVA is ready for your instructions.")
-        note.setObjectName("muted")
-        note.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        detail = QLabel(
-            "NOVA Core · private local file search · safe Windows tools · optional offline voice"
-        )
-        detail.setObjectName("muted")
-        detail.setWordWrap(True)
-        detail.setAlignment(Qt.AlignmentFlag.AlignCenter)
         content.addStretch()
         content.addWidget(welcome)
-        content.addWidget(note)
-        content.addSpacing(12)
-        content.addWidget(detail)
         content.addStretch()
         layout.addWidget(panel, 1)
         self.google_signin_button = QPushButton("Continue with Google")
@@ -254,14 +254,6 @@ class MainWindow(QWidget):
     def _build_chat_tab(self):
         page = QWidget()
         layout = QVBoxLayout(page)
-        heading = QLabel("Talk to NOVA")
-        heading.setFont(QFont("Segoe UI", 19, QFont.Weight.DemiBold))
-        note = QLabel(
-            "Voice-first assistance · multi-model reasoning · project creation · supervised PC actions"
-        )
-        note.setObjectName("muted")
-        note.setWordWrap(True)
-        layout.addWidget(heading)
         hero = NOVAHeroPanel()
         hero.setStyleSheet("background: transparent; border: 1px solid #234574; border-radius: 20px;")
         hero_layout = QHBoxLayout(hero)
@@ -291,7 +283,6 @@ class MainWindow(QWidget):
         self.orb_status_label.setObjectName("muted")
         self.orb_status_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(self.orb_status_label)
-        layout.addWidget(note)
         self.chat_view = QTextBrowser()
         self.chat_view.setOpenExternalLinks(False)
         layout.addWidget(self.chat_view, 1)
@@ -324,40 +315,6 @@ class MainWindow(QWidget):
         )
         layout.addWidget(self.cloud_permission_button)
 
-        ensemble_row = QHBoxLayout()
-        ensemble_row.addWidget(QLabel("Multi-model ensemble"))
-        self.ensemble_mode = QComboBox()
-        self.ensemble_mode.addItem("Off · one model for everything", "off")
-        self.ensemble_mode.addItem("Hard turns only · the default", "hard")
-        self.ensemble_mode.addItem("Always · every turn fans out", "always")
-        saved_ensemble = str(self.settings.value("intelligence/ensemble", "hard") or "hard")
-        ensemble_index = self.ensemble_mode.findData(saved_ensemble)
-        self.ensemble_mode.setCurrentIndex(ensemble_index if ensemble_index >= 0 else 1)
-        self.ensemble_mode.currentIndexChanged.connect(self._on_ensemble_mode_changed)
-        ensemble_row.addWidget(self.ensemble_mode, 1)
-        ensemble_row.addStretch()
-        layout.addLayout(ensemble_row)
-        ensemble_note = QLabel(
-            "On a hard turn two or three free models answer in parallel and a reviewer "
-            "picks one and says why. A hard turn costs up to four calls, so free tiers "
-            "reach their per-minute cap sooner. Tests still decide whether the work is "
-            "done; the ensemble can only propose."
-        )
-        ensemble_note.setObjectName("muted")
-        ensemble_note.setWordWrap(True)
-        layout.addWidget(ensemble_note)
-
-        self.provider_help_note = QLabel(
-            "Free tiers need one free account and its key, and no card: Groq is the "
-            "default brain, Google AI Studio and OpenRouter are alternates and one .env "
-            "line each. The "
-            "zero-account option is a llama.cpp server on this PC; it is free and "
-            "offline but slower and weaker, and stays off until NOVA_ENABLE_LOCAL_LLAMA "
-            "is true. Details: docs/FREE_PROVIDERS.md."
-        )
-        self.provider_help_note.setObjectName("muted")
-        self.provider_help_note.setWordWrap(True)
-        layout.addWidget(self.provider_help_note)
         row = QHBoxLayout()
         self.chat_input = QLineEdit()
         self.chat_input.setPlaceholderText("Message NOVA or try 'open notepad'...")
@@ -437,28 +394,19 @@ class MainWindow(QWidget):
         menu = QMenu(self)
         sections = [
             ("Assistant", self.chat_tab),
-            ("Overview", self.tabs.widget(0)),
-            ("Cloud Tasks", self.tabs.widget(2)),
-            ("File Search", self.tabs.widget(3)),
-            ("PC Tools", self.tabs.widget(4)),
-            ("Automation", self.tabs.widget(5)),
-            ("Memory", self.tabs.widget(6)),
-            ("Voice & Microphone", self.tabs.widget(7)),
             ("Code Studio", self.code_tab),
+            ("Files", self.files_tab),
+            ("PC tools", self.tools_tab),
+            ("Automation", self.automation_tab),
+            ("Cloud tasks", self.cloud_tab),
+            ("Memory", self.memory_tab),
+            ("Settings", self.settings_tab),
         ]
         for label, page in sections:
             action = menu.addAction(label)
             action.triggered.connect(
                 lambda checked=False, page=page: self.tabs.setCurrentWidget(page)
             )
-        menu.addSeparator()
-        groq = menu.addAction("Connect Groq API key")
-        groq.triggered.connect(self.configure_groq_key)
-        gemini = menu.addAction("Connect Gemini AI")
-        gemini.triggered.connect(self.configure_gemini_key)
-        consent = menu.addAction("Disable cloud AI permission")
-        consent.setEnabled(self.settings.value("privacy/cloud_ai_consent", False, bool))
-        consent.triggered.connect(self.revoke_cloud_consent)
         menu.exec(self.menu_button.mapToGlobal(self.menu_button.rect().bottomLeft()))
 
     def configure_and_sign_in(self):
@@ -779,11 +727,23 @@ class MainWindow(QWidget):
         self._set_orb_state("thinking")
         memory_context = self.memory_store.format_context(prompt)
         request_prompt = language_instruction(self.language_mode) + "\n\n" + prompt + ("\n\n" + memory_context if memory_context else "")
-        self.ai_worker = AIRequestWorker(request_prompt, self.chat_history[:-1], self)
-        self.ai_worker.completed.connect(self.on_ai_completed)
-        self.ai_worker.failed.connect(self.on_ai_failed)
-        self.ai_worker.finished.connect(self.on_ai_finished)
-        self.ai_worker.start()
+        # Two paths, chosen before any network call. A plain question takes one
+        # streamed request and starts printing words in a few hundred
+        # milliseconds. A hard or action-shaped turn is worth the brain's tool
+        # rounds and the ensemble; ordinary chat never pays for them.
+        if is_hard(prompt) or looks_actionable(prompt):
+            self.ai_worker = AIRequestWorker(request_prompt, self.chat_history[:-1], self)
+            self.ai_worker.completed.connect(self.on_ai_completed)
+            self.ai_worker.failed.connect(self.on_ai_failed)
+            self.ai_worker.finished.connect(self.on_ai_finished)
+            self.ai_worker.start()
+        else:
+            self.fast_worker = FastChatWorker(request_prompt, self.chat_history[:-1], self)
+            self.fast_worker.delta.connect(self.on_chat_delta)
+            self.fast_worker.completed.connect(self.on_fast_completed)
+            self.fast_worker.failed.connect(self.on_fast_failed)
+            self.fast_worker.finished.connect(self.on_fast_finished)
+            self.fast_worker.start()
 
     def open_browser_ai_council(self):
         """Open signed-in AI websites without collecting credentials or automating logins."""
@@ -895,6 +855,57 @@ class MainWindow(QWidget):
         self.chat_input.setFocus()
         self.ai_worker = None
 
+    def on_chat_delta(self, piece):
+        """Print the answer as it arrives instead of after the whole turn."""
+        if not piece:
+            return
+        if not self._streaming:
+            self._streaming = True
+            self._stream_text = ""
+            self.chat_view.append(
+                '<p><span style="color:#70BFFF"><b>NOVA</b></span></p>'
+            )
+        self._stream_text += piece
+        cursor = self.chat_view.textCursor()
+        cursor.movePosition(QTextCursor.MoveOperation.End)
+        cursor.insertText(piece)
+        self.chat_view.setTextCursor(cursor)
+        self.chat_view.ensureCursorVisible()
+        self.status.setText("NOVA is answering…")
+
+    def on_fast_completed(self, provider, answer):
+        answer = (answer or "").strip()
+        if not answer:
+            answer = "(No text response)"
+        if not self._streaming:
+            self._append_chat("NOVA", answer)
+        self._streaming = False
+        self._stream_text = ""
+        self.chat_history.append({"role": "assistant", "content": answer})
+        self.chat_history = self.chat_history[-12:]
+        self._save_chat()
+        self.status.setText("Ready · answered by " + str(provider or "NOVA"))
+        self.orb_status_label.setText("READY · RESPONSE COMPLETE")
+        self._set_orb_state("idle")
+        if self.speak_replies.isChecked():
+            self.speak(answer)
+
+    def on_fast_failed(self, message):
+        self._streaming = False
+        self._stream_text = ""
+        self._append_chat("NOVA", "I couldn't answer that one: " + str(message))
+        self.status.setText("AI request failed")
+        self.orb_status_label.setText("ERROR · RETRY AVAILABLE")
+        self._set_orb_state("error")
+
+    def on_fast_finished(self):
+        self._streaming = False
+        self.send_button.setEnabled(True)
+        self.stop_ai_button.setEnabled(False)
+        self.chat_input.setEnabled(True)
+        self.chat_input.setFocus()
+        self.fast_worker = None
+
     def stop_current_work(self):
         stopped = False
         if self.speech_worker and self.speech_worker.isRunning():
@@ -911,6 +922,9 @@ class MainWindow(QWidget):
             stopped = True
         if self.dependency_worker and self.dependency_worker.isRunning():
             self.dependency_worker.cancel()
+            stopped = True
+        if self.fast_worker and self.fast_worker.isRunning():
+            self.fast_worker.cancel()
             stopped = True
         if self.ai_worker and self.ai_worker.isRunning():
             self.ai_worker.cancel()
@@ -2354,97 +2368,84 @@ class MainWindow(QWidget):
 
         return approve
 
-    def _build_voice_tab(self):
-        page = QWidget()
-        layout = QVBoxLayout(page)
-        title = QLabel("NOVA Voice")
-        title.setFont(QFont("Segoe UI", 19, QFont.Weight.DemiBold))
-        note = QLabel(
-            "The wake phrase is detected locally on this PC. Once you enable it, NOVA "
-            "keeps listening while the app is running. Microphone audio is never uploaded; "
-            "only recognised command text is sent to your connected AI provider."
-        )
-        note.setObjectName("muted")
-        note.setWordWrap(True)
-        layout.addWidget(title)
-        layout.addWidget(note)
+    def _section(self, title):
+        label = QLabel(title)
+        label.setStyleSheet("color: #8CB9E8; font-weight: 600; padding-top: 6px;")
+        return label
 
-        self.voice_enabled = QCheckBox("Enable local always-on 'Hey NOVA' wake listening")
+    def _build_settings_tab(self):
+        """One page for the things a person actually changes.
+
+        Provider and key, language, voice, wake word, approvals, memory, audit
+        log. Everything else - the ensemble, the cloud permission, the offline
+        model, the microphone diagnostics - lives under Advanced, collapsed.
+        """
+        page = QWidget()
+        outer = QVBoxLayout(page)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        body = QWidget()
+        layout = QVBoxLayout(body)
+        layout.setSpacing(10)
+
+        layout.addWidget(self._section("Brain"))
+        status = provider_status()
+        if status.get("groq_configured"):
+            provider_message = "Groq · connected · free tier"
+        elif status.get("gemini_configured"):
+            provider_message = "Gemini · connected · free tier"
+        elif status.get("openrouter_configured"):
+            provider_message = "OpenRouter · connected · free tier"
+        elif status.get("local_llama_enabled") and status.get("local_llama_available"):
+            provider_message = "Local llama.cpp · offline"
+        else:
+            provider_message = "No AI key yet · add a free one, no card needed"
+        self.settings_provider_label = QLabel(provider_message)
+        self.settings_provider_label.setObjectName("muted")
+        layout.addWidget(self.settings_provider_label)
+        key_row = QHBoxLayout()
+        groq_button = QPushButton("Groq key")
+        groq_button.clicked.connect(self.configure_groq_key)
+        gemini_button = QPushButton("Gemini key")
+        gemini_button.clicked.connect(self.configure_gemini_key)
+        key_row.addWidget(groq_button)
+        key_row.addWidget(gemini_button)
+        key_row.addStretch()
+        layout.addLayout(key_row)
+
+        language_row = QHBoxLayout()
+        language_row.addWidget(QLabel("Language"))
+        self.language_choice = QComboBox()
+        self.language_choice.addItem("Hinglish", "hinglish")
+        self.language_choice.addItem("English", "english")
+        saved_language = self.settings.value("conversation/language", "hinglish", str) or "hinglish"
+        language_index = self.language_choice.findData(saved_language)
+        self.language_choice.setCurrentIndex(language_index if language_index >= 0 else 0)
+        self.language_choice.currentIndexChanged.connect(self._on_language_changed)
+        language_row.addWidget(self.language_choice, 1)
+        layout.addLayout(language_row)
+
+        layout.addWidget(self._section("Voice"))
+        self.voice_enabled = QCheckBox("Listen for the wake word")
         self.voice_enabled.setChecked(False)
-        self.voice_enabled.setToolTip(
-            "Uses the selected microphone and the bundled offline speech recogniser. "
-            "Uncheck this control to stop listening."
-        )
         self.voice_enabled.toggled.connect(self.toggle_voice)
         layout.addWidget(self.voice_enabled)
 
-        self.spoken_approval_enabled = QCheckBox(
-            "Ask me out loud before any destructive action, and take my spoken yes or no"
+        wake_row = QHBoxLayout()
+        wake_row.addWidget(QLabel("Wake word"))
+        self.wake_phrase_input = QLineEdit(
+            self.settings.value("voice/wake_phrase", "hey nova", str) or "hey nova"
         )
-        self.spoken_approval_enabled.setChecked(
-            self.settings.value("voice/spoken_approval", False, bool)
+        self.wake_phrase_input.setPlaceholderText("hey nova")
+        self.wake_phrase_input.setToolTip(
+            "Say this to start a conversation. Two words work best offline."
         )
-        self.spoken_approval_enabled.setToolTip(
-            "NOVA says exactly what it wants to do and to which target, then listens. "
-            "A clear yes allows it; a no, silence or anything unclear means it does not "
-            "happen. A spoken yes can never override a blocked action."
-        )
-        self.spoken_approval_enabled.toggled.connect(
-            lambda checked: self.settings.setValue("voice/spoken_approval", bool(checked))
-        )
-        layout.addWidget(self.spoken_approval_enabled)
+        self.wake_phrase_input.editingFinished.connect(self.save_wake_phrase)
+        wake_row.addWidget(self.wake_phrase_input, 1)
+        layout.addLayout(wake_row)
 
-        proactive_row = QHBoxLayout()
-        proactive_row.addWidget(QLabel("Proactive conversation"))
-        self.proactive_mode = QComboBox()
-        self.proactive_mode.addItem("Off · never speaks first", "off")
-        self.proactive_mode.addItem("Rarely · only after a long stretch (default)", "rarely")
-        self.proactive_mode.addItem("Normal · when there is a reason", "normal")
-        saved_mode = self.proactive.mode()
-        index = self.proactive_mode.findData(saved_mode)
-        self.proactive_mode.setCurrentIndex(index if index >= 0 else 1)
-        self.proactive_mode.currentIndexChanged.connect(self._on_proactive_mode_changed)
-        proactive_row.addWidget(self.proactive_mode, 1)
-        self.proactive_silence_button = QPushButton("Silence for an hour")
-        self.proactive_silence_button.clicked.connect(self._snooze_proactive)
-        proactive_row.addWidget(self.proactive_silence_button)
-        self.audit_log_button = QPushButton("Open audit log")
-        self.audit_log_button.clicked.connect(self.open_audit_log)
-        proactive_row.addWidget(self.audit_log_button)
-        layout.addLayout(proactive_row)
-
-        model_row = QHBoxLayout()
-        self.voice_model_label = QLabel(
-            self.voice_model_path if self.voice_model_path else "No offline speech model selected"
-        )
-        self.voice_model_label.setObjectName("muted")
-        self.voice_model_label.setWordWrap(True)
-        choose_model = QPushButton("Choose Vosk model folder")
-        choose_model.clicked.connect(self.choose_voice_model)
-        model_row.addWidget(self.voice_model_label, 1)
-        model_row.addWidget(choose_model)
-        layout.addLayout(model_row)
-
-        download_row = QHBoxLayout()
-        self.voice_model_download_button = QPushButton("Install offline speech model · approx. 40 MB")
-        self.voice_model_download_button.setToolTip(
-            "Downloads the small English Vosk model directly into NOVA's local app-data folder. "
-            "No manual browser download or extraction is needed."
-        )
-        self.voice_model_download_button.clicked.connect(self.download_voice_model)
-        self.voice_model_cancel_button = QPushButton("Cancel download")
-        self.voice_model_cancel_button.setEnabled(False)
-        self.voice_model_cancel_button.clicked.connect(self.cancel_voice_model_download)
-        download_row.addWidget(self.voice_model_download_button)
-        download_row.addWidget(self.voice_model_cancel_button)
-        layout.addLayout(download_row)
-        self.voice_model_progress = QProgressBar()
-        self.voice_model_progress.setRange(0, 100)
-        self.voice_model_progress.setValue(0)
-        self.voice_model_progress.setVisible(False)
-        layout.addWidget(self.voice_model_progress)
-
-        self.speak_replies = QCheckBox("Speak NOVA's replies aloud")
+        self.speak_replies = QCheckBox("Speak replies aloud")
         self.speak_replies.setChecked(self.settings.value("voice/speak_replies", True, bool))
         self.speak_replies.toggled.connect(
             lambda enabled: self.settings.setValue("voice/speak_replies", enabled)
@@ -2452,13 +2453,11 @@ class MainWindow(QWidget):
         layout.addWidget(self.speak_replies)
 
         voice_row = QHBoxLayout()
-        voice_row.addWidget(QLabel("Speech voice"))
+        voice_row.addWidget(QLabel("Voice"))
         self.voice_preference = QComboBox()
-        self.voice_preference.addItem("Piper · male voice · offline", "piper")
-        self.voice_preference.addItem("Windows · installed male voice fallback", "masculine")
+        self.voice_preference.addItem("Piper · male · offline", "piper")
+        self.voice_preference.addItem("Windows male voice", "masculine")
         saved_voice = self.settings.value("voice/output_preference", "piper", str)
-        # Migrate legacy SAPI preferences once so the new bundled male voice is
-        # actually selected on existing installs, not just on fresh profiles.
         if not self.settings.value("voice/piper_default_migrated", False, bool):
             saved_voice = "piper"
             self.settings.setValue("voice/output_preference", saved_voice)
@@ -2475,60 +2474,185 @@ class MainWindow(QWidget):
             )
         )
         voice_row.addWidget(self.voice_preference, 1)
+        test_voice = QPushButton("Test")
+        test_voice.clicked.connect(
+            lambda: self.speak("Certainly, Sir. NOVA voice output is working.")
+        )
+        voice_row.addWidget(test_voice)
         layout.addLayout(voice_row)
-        voice_hint = QLabel(
-            "Piper is the bundled offline male voice. NOVA preloads it in the background "
-            "so spoken replies do not wait for an internet service. Windows male SAPI is "
-            "available only as a fallback."
-        )
-        voice_hint.setObjectName("muted")
-        voice_hint.setWordWrap(True)
-        layout.addWidget(voice_hint)
-
-        voice_setup_button = QPushButton("Install / manage Windows speech voices")
-        voice_setup_button.setToolTip(
-            "Opens official Windows voice settings. Use Add legacy voices for SAPI voices NOVA can use."
-        )
-        voice_setup_button.clicked.connect(self.open_windows_voice_settings)
-        layout.addWidget(voice_setup_button)
-
-        self.voice_status = QLabel("Offline male voice · microphone off until enabled")
+        self.voice_status = QLabel("Offline voice · off until you enable it")
         self.voice_status.setObjectName("muted")
         layout.addWidget(self.voice_status)
 
-        mic_note = QLabel(
-            "Microphone diagnostics are available locally. A short recording is made "
-            "only when you press the test button; it is measured in memory, never saved "
-            "or uploaded, and then discarded."
+        layout.addWidget(self._section("Approvals"))
+        self.spoken_approval_enabled = QCheckBox(
+            "Ask me out loud before a destructive action, and take my spoken yes or no"
         )
-        mic_note.setObjectName("muted")
-        mic_note.setWordWrap(True)
-        layout.addWidget(mic_note)
+        self.spoken_approval_enabled.setChecked(
+            self.settings.value("voice/spoken_approval", False, bool)
+        )
+        self.spoken_approval_enabled.toggled.connect(
+            lambda checked: self.settings.setValue("voice/spoken_approval", bool(checked))
+        )
+        layout.addWidget(self.spoken_approval_enabled)
+
+        layout.addWidget(self._section("Memory"))
+        memory_row = QHBoxLayout()
+        open_memory = QPushButton("What NOVA remembers")
+        open_memory.clicked.connect(
+            lambda: self.tabs.setCurrentWidget(self.memory_tab)
+        )
+        forget = QPushButton("Forget everything")
+        forget.clicked.connect(self.clear_all_memories)
+        memory_row.addWidget(open_memory)
+        memory_row.addWidget(forget)
+        memory_row.addStretch()
+        layout.addLayout(memory_row)
+
+        layout.addWidget(self._section("Audit log"))
+        audit_row = QHBoxLayout()
+        self.audit_log_button = QPushButton("Open audit log")
+        self.audit_log_button.clicked.connect(self.open_audit_log)
+        audit_row.addWidget(self.audit_log_button)
+        audit_row.addStretch()
+        layout.addLayout(audit_row)
+
+        self.advanced_toggle = QToolButton()
+        self.advanced_toggle.setText("Advanced")
+        self.advanced_toggle.setCheckable(True)
+        self.advanced_toggle.setChecked(False)
+        self.advanced_toggle.setStyleSheet(
+            "QToolButton { border: none; color: #8CB9E8; font-weight: 600; padding: 8px 0 0 0; }"
+        )
+        layout.addWidget(self.advanced_toggle)
+
+        self.advanced_panel = QWidget()
+        advanced = QVBoxLayout(self.advanced_panel)
+        advanced.setSpacing(10)
+
+        ensemble_row = QHBoxLayout()
+        ensemble_row.addWidget(QLabel("Ensemble"))
+        self.ensemble_mode = QComboBox()
+        self.ensemble_mode.addItem("Off · one model always", "off")
+        self.ensemble_mode.addItem("Hard questions only · default", "hard")
+        self.ensemble_mode.addItem("Every turn · slow, burns quota", "always")
+        saved_ensemble = str(self.settings.value("intelligence/ensemble", "hard") or "hard")
+        ensemble_index = self.ensemble_mode.findData(saved_ensemble)
+        self.ensemble_mode.setCurrentIndex(ensemble_index if ensemble_index >= 0 else 1)
+        self.ensemble_mode.currentIndexChanged.connect(self._on_ensemble_mode_changed)
+        ensemble_row.addWidget(self.ensemble_mode, 1)
+        advanced.addLayout(ensemble_row)
+
+        self.cloud_permission_button = QPushButton("Withdraw cloud AI permission")
+        self.cloud_permission_button.clicked.connect(self.revoke_cloud_consent)
+        self.cloud_permission_button.setVisible(
+            self.settings.value("privacy/cloud_ai_consent", False, bool)
+        )
+        advanced.addWidget(self.cloud_permission_button)
+
+        model_row = QHBoxLayout()
+        self.voice_model_label = QLabel(
+            self.voice_model_path if self.voice_model_path else "Offline speech model not installed"
+        )
+        self.voice_model_label.setObjectName("muted")
+        self.voice_model_label.setWordWrap(True)
+        choose_model = QPushButton("Choose model folder")
+        choose_model.clicked.connect(self.choose_voice_model)
+        model_row.addWidget(self.voice_model_label, 1)
+        model_row.addWidget(choose_model)
+        advanced.addLayout(model_row)
+
+        download_row = QHBoxLayout()
+        self.voice_model_download_button = QPushButton("Install speech model · 40 MB")
+        self.voice_model_download_button.setToolTip(
+            "Downloads the small English Vosk model into NOVA's local app-data folder."
+        )
+        self.voice_model_download_button.clicked.connect(self.download_voice_model)
+        self.voice_model_cancel_button = QPushButton("Cancel")
+        self.voice_model_cancel_button.setEnabled(False)
+        self.voice_model_cancel_button.clicked.connect(self.cancel_voice_model_download)
+        download_row.addWidget(self.voice_model_download_button)
+        download_row.addWidget(self.voice_model_cancel_button)
+        advanced.addLayout(download_row)
+        self.voice_model_progress = QProgressBar()
+        self.voice_model_progress.setRange(0, 100)
+        self.voice_model_progress.setValue(0)
+        self.voice_model_progress.setVisible(False)
+        advanced.addWidget(self.voice_model_progress)
+
         mic_row = QHBoxLayout()
         self.mic_device = QComboBox()
         self.mic_device.addItem("Windows default microphone", None)
-        self.mic_refresh_button = QPushButton("Refresh microphones")
-        self.mic_test_button = QPushButton("Test microphone · 1.25 sec")
+        self.mic_refresh_button = QPushButton("Refresh")
+        self.mic_test_button = QPushButton("Test mic")
         self.mic_refresh_button.clicked.connect(self.refresh_microphone_devices)
         self.mic_test_button.clicked.connect(self.test_microphone)
         mic_row.addWidget(self.mic_device, 1)
         mic_row.addWidget(self.mic_refresh_button)
         mic_row.addWidget(self.mic_test_button)
-        layout.addLayout(mic_row)
-        self.mic_status = QLabel("Microphone diagnostics have not run.")
+        advanced.addLayout(mic_row)
+        self.mic_status = QLabel("")
         self.mic_status.setObjectName("muted")
         self.mic_status.setWordWrap(True)
-        layout.addWidget(self.mic_status)
+        advanced.addWidget(self.mic_status)
+
+        proactive_row = QHBoxLayout()
+        proactive_row.addWidget(QLabel("Proactive"))
+        self.proactive_mode = QComboBox()
+        self.proactive_mode.addItem("Off", "off")
+        self.proactive_mode.addItem("Rarely", "rarely")
+        self.proactive_mode.addItem("Normal", "normal")
+        saved_mode = self.proactive.mode()
+        index = self.proactive_mode.findData(saved_mode)
+        self.proactive_mode.setCurrentIndex(index if index >= 0 else 1)
+        self.proactive_mode.currentIndexChanged.connect(self._on_proactive_mode_changed)
+        proactive_row.addWidget(self.proactive_mode, 1)
+        self.proactive_silence_button = QPushButton("Quiet 1 hour")
+        self.proactive_silence_button.clicked.connect(self._snooze_proactive)
+        proactive_row.addWidget(self.proactive_silence_button)
+        advanced.addLayout(proactive_row)
+
+        voice_setup_button = QPushButton("Windows speech settings")
+        voice_setup_button.clicked.connect(self.open_windows_voice_settings)
+        advanced.addWidget(voice_setup_button)
+
+        self.advanced_panel.setVisible(False)
+        self.advanced_toggle.toggled.connect(self.advanced_panel.setVisible)
+        layout.addWidget(self.advanced_panel)
+        layout.addStretch()
+
+        scroll.setWidget(body)
+        outer.addWidget(scroll)
         self.mic_worker = None
         self.mic_device.currentIndexChanged.connect(self.save_microphone_selection)
         self.refresh_microphone_devices()
-        test_voice = QPushButton("Test spoken response")
-        test_voice.clicked.connect(
-            lambda: self.speak("Certainly, Sir. NOVA voice output is working.")
-        )
-        layout.addWidget(test_voice)
-        layout.addStretch()
         return page
+
+    def _on_language_changed(self, _index=None):
+        choice = str(self.language_choice.currentData() or "hinglish")
+        self.language_mode = choice
+        self.settings.setValue("conversation/language", choice)
+        self.status.setText("Language set to " + choice)
+
+    def save_wake_phrase(self):
+        phrase = " ".join(self.wake_phrase_input.text().split()).lower() or "hey nova"
+        self.wake_phrase_input.setText(phrase)
+        self.settings.setValue("voice/wake_phrase", phrase)
+        if self.voice_worker and self.voice_worker.isRunning():
+            self.voice_worker.set_wake_phrase(phrase)
+        self.status.setText('Wake word set to "' + phrase + '"')
+
+    def clear_all_memories(self):
+        answer = QMessageBox.question(
+            self, "Forget everything",
+            "Sir, permanently delete every locally saved NOVA memory?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        )
+        if answer == QMessageBox.StandardButton.Yes:
+            self.memory_store.clear()
+            self.refresh_memories()
+            self.status.setText("All local memories cleared.")
 
     def refresh_microphone_devices(self):
         try:
@@ -2730,7 +2854,8 @@ class MainWindow(QWidget):
             return
         self.save_microphone_selection()
         self.voice_worker = VoiceListener(
-            self.voice_model_path, self.mic_device.currentData(), self
+            self.voice_model_path, self.mic_device.currentData(), self,
+            wake_phrase=self.settings.value("voice/wake_phrase", "hey nova", str) or "hey nova",
         )
         self.voice_worker.finished.connect(self.on_voice_finished)
         self.voice_worker.status_changed.connect(self.voice_status.setText)
@@ -2750,8 +2875,11 @@ class MainWindow(QWidget):
         self.voice_wake.emit()
         if not command_in_same_phrase:
             # Wake acknowledgement is a local, deterministic response. It must
-            # not wait for Gemini/Claude or be disabled by chat auto-speech.
-            self.speak("Yes, Sir?")
+            # not wait for a provider or be disabled by chat auto-speech, and it
+            # must be short: the listener re-opens the conversation window the
+            # moment this finishes, so every extra word is time he spends
+            # repeating himself.
+            self.speak("Haan?" if self.language_mode != "english" else "Yes?")
 
     def on_voice_command(self, text):
         self.answer_bridge.offer(text)          # an answer to NOVA's own question

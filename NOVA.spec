@@ -8,6 +8,7 @@ datas = [
     *[(f"app/assets/nova-{size}.png", "app/assets")
       for size in (16, 24, 32, 48, 64, 128, 256, 512)],
     ("THIRD_PARTY_NOTICES.md", "."),
+    ("docs/persona.md", "docs"),
 ]
 voice_asset_dir = Path("app/assets/voices")
 if voice_asset_dir.is_dir():

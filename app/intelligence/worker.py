@@ -5,6 +5,7 @@ from app.brain import BrainRequest, NOVABrain
 from app.brain.desktop_tools import build_desktop_registry
 from app.brain.provider_adapter import NOVAEngineRouter
 from app.brain.tool_router import ToolCallingRouter
+from app.intelligence.providers import stream_chat
 
 
 class AIRequestWorker(QThread):
@@ -60,5 +61,46 @@ class AIRequestWorker(QThread):
                 return
             self.completed.emit(router.last_provider, result.text)
         except Exception as error:
+            if not self._cancelled.is_set():
+                self.failed.emit(str(error))
+
+
+class FastChatWorker(QThread):
+    """One streamed provider call for an ordinary conversational turn.
+
+    This is the path a plain question takes. It skips the brain's tool rounds,
+    the specialist prompt and the ensemble, because none of them can help a
+    question that needs no tools, and each one costs a round trip before the
+    first word appears on screen.
+    """
+
+    delta = Signal(str)
+    completed = Signal(str, str)
+    failed = Signal(str)
+
+    def __init__(self, prompt, history=None, parent=None):
+        super().__init__(parent)
+        self.prompt = prompt
+        self.history = list(history or [])
+        self._cancelled = Event()
+
+    def cancel(self):
+        self._cancelled.set()
+
+    def _emit_delta(self, piece):
+        if piece and not self._cancelled.is_set():
+            self.delta.emit(piece)
+
+    def run(self):
+        try:
+            if self._cancelled.is_set():
+                return
+            provider, text = stream_chat(
+                self.prompt, history=self.history, on_delta=self._emit_delta
+            )
+            if self._cancelled.is_set():
+                return
+            self.completed.emit(provider, text)
+        except Exception as error:                              # noqa: BLE001
             if not self._cancelled.is_set():
                 self.failed.emit(str(error))
