@@ -18,12 +18,15 @@ class CodeHarnessWorker(QThread):
     completed = Signal(object)    # CodingResult
     failed = Signal(str)
 
-    def __init__(self, repo, task, parent=None):
+    def __init__(self, repo, task, parent=None, approve=None):
         super().__init__(parent)
         self.repo = str(repo)
         self.task = str(task)
         self.coder = None
         self._cancelled = False
+        # approve(action, detail) -> bool. When spoken approval is on this is the
+        # out-loud question; when it is None nothing destructive runs at all.
+        self.approve = approve
 
     def cancel(self):
         """Stop now: the harness kills a running command within a second."""
@@ -38,7 +41,10 @@ class CodeHarnessWorker(QThread):
             self.coder = NOVACoder(
                 repo=self.repo,
                 on_event=self.event.emit,
-                require_approval="never",     # edits are checkpointed and reversible
+                approve=self.approve,
+                # With an approver wired, destructive steps ask; without one they
+                # are refused rather than run. Edits stay reversible either way.
+                require_approval="writes" if self.approve else "never",
                 work_roots=(self.repo,),
                 checkpoint=True,
             )

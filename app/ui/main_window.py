@@ -1,6 +1,7 @@
 import html
 import json
 import os
+import time
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QUrl, QStandardPaths, QSettings, Signal, QTimer, QDateTime
@@ -20,6 +21,11 @@ from app.intelligence.cloud_deliveries import CloudDeliveryWorker
 from app.intelligence.cloud_tasks import CloudTaskWorker
 from app.intelligence.core import NOVAEngine
 from app.core.memory_store import MemoryStore, suggest_memory, infer_category
+from app.core.audit_log import AuditLog, default_audit_dir
+from app.core.proactive import ProactiveEngine, ProactiveSettings
+from app.platform.activity_context import read_context
+from app.voice.approval_bridge import VoiceAnswerBridge
+from app.voice.spoken_approval import SpokenApproval
 from app.core.language import detect_language_command, language_instruction, localize_local_reply
 from app.core.credentials import delete_secret, get_secret, set_secret
 from app.core.build_config import get_firebase_config
@@ -54,6 +60,24 @@ class MainWindow(QWidget):
         self.language_mode = self.settings.value("conversation/language", "hinglish", str) or "hinglish"
         app_data = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppLocalDataLocation)
         self.memory_store = MemoryStore(Path(app_data) / "memory.sqlite3")
+        # The record of everything NOVA does on its own, and the dial that keeps it
+        # quiet. Both live in the app data folder so the user can open them.
+        self.audit = AuditLog(default_audit_dir())
+        self.answer_bridge = VoiceAnswerBridge(self)
+        self.proactive = ProactiveEngine(
+            ProactiveSettings(
+                mode=self.settings.value("assistant/proactive_mode", "rarely", str) or "rarely",
+                quiet_start_hour=int(self.settings.value("assistant/quiet_start", 22)),
+                quiet_end_hour=int(self.settings.value("assistant/quiet_end", 8)),
+            ),
+            state_path=Path(app_data) / "proactive.json",
+            audit=self.audit,
+        )
+        self.session_started = time.time()
+        self._proactive_timer = QTimer(self)
+        self._proactive_timer.setInterval(60000)
+        self._proactive_timer.timeout.connect(self._proactive_tick)
+        self._proactive_timer.start()
         self.selected_folder = self.settings.value("files/folder", "", str) or None
         self.worker = None
         self.firebase_auth_worker = None
@@ -1191,7 +1215,7 @@ class MainWindow(QWidget):
             QMessageBox.information(self, "Describe the task",
                                     "Sir, tell NOVA what to change in that project.")
             return
-        worker = CodeHarnessWorker(repo, task, self)
+        worker = CodeHarnessWorker(repo, task, self, approve=self._spoken_approver())
         self.harness_worker = worker
         worker.event.connect(self.on_harness_event)
         worker.completed.connect(self.on_harness_completed)
@@ -1906,6 +1930,69 @@ class MainWindow(QWidget):
             self.refresh_memories()
 
 
+    # -- proactive conversation, spoken approval and the audit log ----------
+    def _on_proactive_mode_changed(self):
+        mode = str(self.proactive_mode.currentData() or "rarely")
+        self.proactive.set_mode(mode)
+        self.settings.setValue("assistant/proactive_mode", mode)
+        self.status.setText("Proactive conversation: " + mode)
+
+    def _snooze_proactive(self):
+        until = self.proactive.snooze(60)
+        self.status.setText("NOVA will stay quiet until "
+                            + time.strftime("%H:%M", time.localtime(until)) + ".")
+        self._record_code_activity("Proactive conversation snoozed for an hour")
+
+    def open_audit_log(self):
+        path = self.audit.path
+        if not path.exists():
+            self.audit.record("audit_opened", str(path), detail="no actions recorded yet")
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
+        self.status.setText("Audit log opened: " + str(path))
+
+    def _proactive_tick(self):
+        if self.proactive.mode() == "off":
+            return
+        if self.ai_worker and self.ai_worker.isRunning():
+            return
+        try:
+            context = read_context(session_minutes=(time.time() - self.session_started) / 60.0)
+        except Exception:
+            return
+        hint = ""
+        try:
+            matches = self.memory_store.relevant(str(context.title or "")[:80], limit=1)
+            if matches:
+                hint = str(getattr(matches[0], "content", "") or "")
+        except Exception:
+            hint = ""
+        line = self.proactive.consider(context, memory_hint=hint)
+        if not line:
+            return
+        self._append_chat("NOVA", line["text"])
+        self.chat_history.append({"role": "assistant", "content": line["text"]})
+        self._save_chat()
+        if self.speak_replies.isChecked():
+            self.speak(line["text"])
+        self.status.setText("NOVA spoke first · proactive")
+
+    def _spoken_approver(self):
+        """The out-loud yes or no question, or None when the user has it switched off."""
+        if not self.spoken_approval_enabled.isChecked():
+            return None
+        if not (self.voice_worker and self.voice_worker.isRunning()):
+            return None
+
+        def approve(action, detail):
+            self.answer_bridge.arm()
+            try:
+                return SpokenApproval(self.speak, self.answer_bridge.listen,
+                                      audit=self.audit).confirm(action, detail)
+            finally:
+                self.answer_bridge.disarm()
+
+        return approve
+
     def _build_voice_tab(self):
         page = QWidget()
         layout = QVBoxLayout(page)
@@ -1929,6 +2016,41 @@ class MainWindow(QWidget):
         )
         self.voice_enabled.toggled.connect(self.toggle_voice)
         layout.addWidget(self.voice_enabled)
+
+        self.spoken_approval_enabled = QCheckBox(
+            "Ask me out loud before any destructive action, and take my spoken yes or no"
+        )
+        self.spoken_approval_enabled.setChecked(
+            self.settings.value("voice/spoken_approval", False, bool)
+        )
+        self.spoken_approval_enabled.setToolTip(
+            "NOVA says exactly what it wants to do and to which target, then listens. "
+            "A clear yes allows it; a no, silence or anything unclear means it does not "
+            "happen. A spoken yes can never override a blocked action."
+        )
+        self.spoken_approval_enabled.toggled.connect(
+            lambda checked: self.settings.setValue("voice/spoken_approval", bool(checked))
+        )
+        layout.addWidget(self.spoken_approval_enabled)
+
+        proactive_row = QHBoxLayout()
+        proactive_row.addWidget(QLabel("Proactive conversation"))
+        self.proactive_mode = QComboBox()
+        self.proactive_mode.addItem("Off · never speaks first", "off")
+        self.proactive_mode.addItem("Rarely · only after a long stretch (default)", "rarely")
+        self.proactive_mode.addItem("Normal · when there is a reason", "normal")
+        saved_mode = self.proactive.mode()
+        index = self.proactive_mode.findData(saved_mode)
+        self.proactive_mode.setCurrentIndex(index if index >= 0 else 1)
+        self.proactive_mode.currentIndexChanged.connect(self._on_proactive_mode_changed)
+        proactive_row.addWidget(self.proactive_mode, 1)
+        self.proactive_silence_button = QPushButton("Silence for an hour")
+        self.proactive_silence_button.clicked.connect(self._snooze_proactive)
+        proactive_row.addWidget(self.proactive_silence_button)
+        self.audit_log_button = QPushButton("Open audit log")
+        self.audit_log_button.clicked.connect(self.open_audit_log)
+        proactive_row.addWidget(self.audit_log_button)
+        layout.addLayout(proactive_row)
 
         model_row = QHBoxLayout()
         self.voice_model_label = QLabel(
@@ -2271,6 +2393,7 @@ class MainWindow(QWidget):
             self.speak("Yes, Sir?")
 
     def on_voice_command(self, text):
+        self.answer_bridge.offer(text)          # an answer to NOVA's own question
         normalized = " ".join(str(text).lower().split())
         if normalized in ("nova stop", "stop nova", "stop"):
             self.stop_current_work()
