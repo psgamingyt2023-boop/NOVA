@@ -3239,6 +3239,7 @@ def selftest(verbose: bool = True) -> int:
         ])
         coder_js = _coder(js, js_script, test_timeout=180)
         res_js = coder_js.run("Make the JavaScript cart test pass")
+        _ = coder_js
         js_missing = not (_have("npm") and _have("node")) or _toolchain_missing(res_js)
         check("js: npm test discovered and the fix verified"
               + (" (skipped: npm/node not installed)" if js_missing else ""),
@@ -3275,12 +3276,16 @@ def selftest(verbose: bool = True) -> int:
                 "find": "return (a + b) / 2;",
                 "replace": "return (a + b) / 2.0;"}},
         ])
-        res_cpp = _coder(cpp, cpp_script, test_timeout=180).run("Fix the average function")
+        coder_cpp = _coder(cpp, cpp_script, test_timeout=180)
+        res_cpp = coder_cpp.run("Fix the average function")
         cpp_missing = not (_have("make") and _have("g++")) or _toolchain_missing(res_cpp)
         check("cpp: make test discovered and the fix verified"
               + (" (skipped: make/g++ not installed)" if cpp_missing else ""),
               res_cpp.status == "ok" or cpp_missing,
-              f"status={res_cpp.status} error={res_cpp.error}")
+              f"status={res_cpp.status} error={res_cpp.error} "
+              f"refused={getattr(coder_cpp.harness.engine, 'refused', [])[:3]} "
+              f"baseline={str(getattr(res_cpp.tests_before, 'output', ''))[-240:]!r} "
+              f"changed={[c.path for c in res_cpp.changes]}")
 
         # ---- 12. spinning on the same failure stops, and escalates -------
         proj12 = _fixture(workdir / "stuck")
