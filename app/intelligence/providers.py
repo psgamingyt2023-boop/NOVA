@@ -1,7 +1,9 @@
 """Inference adapters for NOVA.
 
-NOVA's default brain is a local-first Ollama model. Optional authenticated cloud
-providers are used only when the local model is unavailable or fails.
+NOVA's default brain is a free cloud tier (Google AI Studio, gemini-3.8-flash),
+with Groq and OpenRouter free tiers as one-env-var alternates. Paid providers
+stay off unless NOVA_ALLOW_PAID_PROVIDERS is set. A local llama.cpp server is
+available as a zero-account fallback and is off by default.
 """
 import json
 import os
@@ -26,7 +28,6 @@ def _is_coding_prompt(prompt):
     return "NOVA SPECIALIST ROLE: CODING" in value or "NOVA CODE STUDIO" in value
 
 
-DEFAULT_OLLAMA_MODEL = "qwen3.5:4b"
 DEFAULT_GEMINI_MODEL = "gemini-3.8-flash"
 # Free-tier OpenAI-compatible alternates. Both are wired here because a free key
 # is one env var away; nothing is called unless that key exists.
@@ -96,23 +97,30 @@ def _get_json(url, timeout=0.6):
         return json.loads(response.read(1_000_000).decode("utf-8"))
 
 
-def ollama_status():
-    """Return local Ollama availability and exact model-tag readiness."""
-    base = os.getenv("NOVA_OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
-    model = os.getenv("NOVA_OLLAMA_MODEL", DEFAULT_OLLAMA_MODEL).strip()
+def local_llama_enabled():
+    """The zero-key local path is opt-in: it is slow and weak on a laptop CPU."""
+    return os.getenv("NOVA_ENABLE_LOCAL_LLAMA", "").strip().casefold() in {
+        "1", "true", "yes", "on"
+    }
+
+
+def local_llama_status():
+    """Probe a llama.cpp server the user runs. No account, no key, no network."""
+    url = os.getenv("NOVA_LOCAL_LLAMA_URL", "http://127.0.0.1:8080/v1").rstrip("/")
+    model = os.getenv("NOVA_LOCAL_LLAMA_MODEL", "local").strip() or "local"
+    if not local_llama_enabled():
+        return {"enabled": False, "available": False, "model": model, "url": url}
     try:
-        result = _get_json(base + "/api/tags")
-        names = {
-            str(item.get("name", "")).strip().casefold()
-            for item in result.get("models", [])
-            if isinstance(item, dict)
-        }
-        # Do not mistake another parameter-size tag in the same model family
-        # (for example, 2B) for the exact 4B model NOVA was configured to use.
-        available = model.casefold() in names
-        return {"available": True, "model_available": available, "model": model}
-    except (HTTPError, URLError, TimeoutError, OSError, ValueError, TypeError):
-        return {"available": False, "model_available": False, "model": model}
+        result = _get_json(url + "/models", timeout=0.8)
+        names = [
+            str(item.get("id", "")).strip()
+            for item in result.get("data", [])
+            if isinstance(item, dict) and str(item.get("id", "")).strip()
+        ]
+        return {"enabled": True, "available": True,
+                "model": names[0] if names else model, "url": url}
+    except (HTTPError, URLError, TimeoutError, OSError, ValueError, TypeError, AttributeError):
+        return {"enabled": True, "available": False, "model": model, "url": url}
 
 
 def _cloud_access_token():
@@ -144,13 +152,14 @@ def provider_status():
         os.getenv("NOVA_CLOUD_URL", "").strip() and cloud_auth_configured
     )
     # The local probe only contacts 127.0.0.1 (or an explicitly configured
-    # local Ollama endpoint); it never sends conversation data or checks a key.
-    local = ollama_status()
+    # llama.cpp server) and only when the user turned it on; it never sends
+    # conversation data and needs no key.
+    local = local_llama_status()
     return {
         "cloud_configured": cloud_configured,
-        "ollama_available": local["available"],
-        "ollama_model_available": local["model_available"],
-        "ollama_model": local["model"],
+        "local_llama_enabled": local["enabled"],
+        "local_llama_available": local["available"],
+        "local_llama_model": local["model"],
         "claude_configured": bool(get_secret("ANTHROPIC_API_KEY")),
         "openai_configured": bool(get_secret("OPENAI_API_KEY")),
         "gemini_configured": bool(get_secret("GEMINI_API_KEY")),
@@ -194,50 +203,21 @@ def _post_json(url, headers, payload, timeout=35):
         raise ProviderRequestError(f"AI provider connection failed: {error}") from error
 
 
-def ask_ollama(prompt, history=None):
-    """Generate a NOVA response on the local Ollama server without an API key."""
-    status = ollama_status()
+def ask_llamacpp(prompt, history=None, model=None):
+    """Talk to a llama.cpp server the user runs. Free, offline, no account."""
+    status = local_llama_status()
+    if not status["enabled"]:
+        raise ProviderNotConfigured(
+            "The local llama.cpp path is off. Set NOVA_ENABLE_LOCAL_LLAMA=true to use it."
+        )
     if not status["available"]:
         raise ProviderNotConfigured(
-            "Ollama is not running. Open the Ollama Windows app, then retry."
+            "No llama.cpp server answered at " + status["url"] + ". Start llama-server "
+            "and retry, or clear NOVA_ENABLE_LOCAL_LLAMA to stay on the free cloud tiers."
         )
-    if not status["model_available"]:
-        raise ProviderNotConfigured(
-            f"The local model {status['model']} is not installed. Use NOVA's "
-            "Download local AI model button once; no API key or sign-in is needed."
-        )
-
-    base = os.getenv("NOVA_OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
-    messages = [{"role": "system", "content": SYSTEM_PERSONALITY}]
-    for item in (history or [])[-8:]:
-        if item.get("role") in ("user", "assistant") and item.get("content"):
-            messages.append({
-                "role": item["role"], "content": str(item["content"])[:6000]
-            })
-    messages.append({"role": "user", "content": str(prompt)[:12000]})
-
-    complex_task = _is_coding_prompt(prompt) or bool(re.search(
-        r"\b(analy[sz]e|reason|architecture|debug|prove|deep dive|complex)\b",
-        str(prompt), flags=re.IGNORECASE,
-    ))
-    payload = {
-        "model": status["model"],
-        "messages": messages,
-        "stream": False,
-        "keep_alive": "5m",
-        "think": "low" if complex_task else False,
-        "options": {
-            "temperature": 0.35 if complex_task else 0.5,
-            "num_ctx": 8192,
-            "num_predict": 4096 if _is_coding_prompt(prompt) else 1400,
-        },
-    }
-    result = _post_json(base + "/api/chat", {}, payload, timeout=180)
-    message = result.get("message", {})
-    answer = str(message.get("content") or "").strip()
-    if not answer:
-        raise ProviderRequestError("The local model returned an empty response.")
-    return answer
+    return ask_openai_compatible(
+        status["url"], "local", model or status["model"], prompt, history
+    )
 
 
 def ask_openai(prompt, history=None):
@@ -559,17 +539,9 @@ def ask_structured_code_ensemble(prompt, history=None, inference=None):
 
 
 def ask_ai(prompt, history=None):
-    """Route to NOVA's local brain first, with optional cloud fallback."""
+    """Route to the configured free provider, with local llama.cpp as a fallback."""
     status = provider_status()
     failures = []
-
-    # The offline brain is the primary provider. This path does not need a
-    # Gemini/OpenAI/Anthropic key, Google login, or any cloud request.
-    if status.get("ollama_available") and status.get("ollama_model_available"):
-        try:
-            return "ollama", ask_ollama(prompt, history)
-        except (ProviderNotConfigured, ProviderRequestError) as error:
-            failures.append("Local Ollama: " + str(error))
 
     cloud_url = os.getenv("NOVA_CLOUD_URL", "").strip()
     cloud_token = os.getenv("NOVA_CLOUD_ACCESS_TOKEN", "").strip()
@@ -620,26 +592,21 @@ def ask_ai(prompt, history=None):
             except (ProviderNotConfigured, ProviderRequestError) as error:
                 failures.append(f"{provider} ({model}): " + str(error))
 
+    if status.get("local_llama_enabled"):
+        try:
+            return "local-llama", ask_llamacpp(prompt, history)
+        except (ProviderNotConfigured, ProviderRequestError) as error:
+            failures.append("Local llama.cpp: " + str(error))
+
     if failures:
         raise ProviderRequestError(
             "All available AI engines were unavailable. " + " | ".join(failures)
         )
 
-    model = status.get("ollama_model") or DEFAULT_OLLAMA_MODEL
-    if not status.get("ollama_available"):
-        setup = (
-            "NOVA's offline brain is not running yet. Install the free Ollama "
-            "Windows app, open it, then return to NOVA and download its local model."
-        )
-    elif not status.get("ollama_model_available"):
-        setup = (
-            f"NOVA's local brain is ready for setup, but {model} is not downloaded. "
-            "Use the Download local AI model button once."
-        )
-    else:
-        setup = "NOVA's local AI engine is not ready. Restart Ollama and retry."
-
     raise ProviderNotConfigured(
-        setup + " The first model download needs internet; after that, local chat "
-        "works without API keys or a Google account."
+        "NOVA has no AI engine configured. Add one free key to .env: GEMINI_API_KEY "
+        "(default, from aistudio.google.com/apikey), GROQ_API_KEY or "
+        "OPENROUTER_API_KEY. Every free tier needs a free account but no card. If you "
+        "would rather use no account at all, run a local llama.cpp server and set "
+        "NOVA_ENABLE_LOCAL_LLAMA=true; it is free and offline but slower and weaker."
     )

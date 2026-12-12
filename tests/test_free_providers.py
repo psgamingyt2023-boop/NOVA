@@ -67,9 +67,6 @@ def test_ask_ai_falls_through_to_groq(monkeypatch):
     monkeypatch.setenv("GROQ_API_KEY", "groq-test")
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     monkeypatch.delenv("NOVA_CLOUD_URL", raising=False)
-    monkeypatch.setattr(providers, "ollama_status",
-                        lambda: {"available": False, "model_available": False,
-                                 "model": "none"})
     monkeypatch.setattr(providers, "ask_groq",
                         lambda prompt, history=None, model=None: "From Groq, Sir.")
     provider, answer = providers.ask_ai("What is the weather like?")
@@ -81,8 +78,5 @@ def test_missing_keys_raise_a_setup_error_not_a_crash(monkeypatch):
     for name in ("GEMINI_API_KEY", "GROQ_API_KEY", "OPENROUTER_API_KEY",
                  "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "NOVA_CLOUD_URL"):
         monkeypatch.delenv(name, raising=False)
-    monkeypatch.setattr(providers, "ollama_status",
-                        lambda: {"available": False, "model_available": False,
-                                 "model": "none"})
     with pytest.raises(providers.ProviderNotConfigured):
         providers.ask_ai("Hello there")
