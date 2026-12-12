@@ -102,3 +102,11 @@ def test_specialist_prompt_keeps_the_style_and_adds_the_note():
     prompt = build_system_prompt(specialist=True)
     assert "specialist work" in prompt
     assert "Never restate the question" in prompt
+
+
+def test_the_prompt_asks_for_one_question_at_a_time():
+    # The spec says it, and the model still asked three questions in one reply
+    # until the rule was repeated in the operating rules, where it lands last.
+    prompt = build_system_prompt()
+    assert "at most one question" in prompt.lower()
+    assert prompt.index("at most one question") > prompt.index("Operating rules")
