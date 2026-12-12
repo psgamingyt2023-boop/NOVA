@@ -5,6 +5,14 @@
 NOVA is a native Windows desktop assistant built with Python and PySide6.
 
 
+## Personal memory
+
+NOVA keeps a structured, local record of people, preferences, what you are
+working on and notable days, and shows you every row of it in the Memory tab.
+Family, health and money details are marked private and never enter an ordinary
+prompt; only relevant facts are retrieved, never the whole store. Deletion is a
+real delete. See [docs/PERSONAL_MEMORY.md](docs/PERSONAL_MEMORY.md).
+
 ## Download and install (Windows)
 
 Builds are produced by GitHub Actions on `windows-latest` with Python 3.12, only

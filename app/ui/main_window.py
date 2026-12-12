@@ -4,6 +4,8 @@ import os
 import time
 from pathlib import Path
 
+from datetime import datetime, timedelta
+
 from PySide6.QtCore import Qt, QUrl, QStandardPaths, QSettings, Signal, QTimer, QDateTime
 from PySide6.QtGui import QDesktopServices, QFont, QPixmap, QIcon, QPainter, QTextCursor
 from PySide6.QtSvg import QSvgRenderer
@@ -35,6 +37,8 @@ from app.intelligence.worker import AIRequestWorker, FastChatWorker
 from app.brain.tool_router import looks_actionable
 from app.intelligence.ensemble import is_hard
 from app.core.resilience import clip_text, friendly_provider_error
+from app.core.personal_memory import PersonalMemory
+from app.core.care import CareEngine, MODES as CARE_MODES
 from app.platform.windows_actions import open_allowed_target, parse_local_command
 from app.platform.diagnostics import get_system_report
 from app.platform.desktop_automation import (parse_automation_command, open_website, type_into_active_window, send_hotkey, click_screen, capture_screen, list_visible_windows, activate_window)
@@ -71,6 +75,13 @@ class MainWindow(QWidget):
         self.language_mode = self.settings.value("conversation/language", "hinglish", str) or "hinglish"
         app_data = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppLocalDataLocation)
         self.memory_store = MemoryStore(Path(app_data) / "memory.sqlite3")
+        # The personal record: people, preferences, threads, days. Structured,
+        # local, editable, and excluded from prompts by category.
+        self.personal_memory = PersonalMemory(Path(app_data) / "personal.sqlite3")
+        self.care = CareEngine(
+            self.personal_memory,
+            mode=self.settings.value("assistant/care_mode", "rarely", str) or "rarely",
+        )
         # The record of everything NOVA does on its own, and the dial that keeps it
         # quiet. Both live in the app data folder so the user can open them.
         self.audit = AuditLog(default_audit_dir())
@@ -736,6 +747,16 @@ class MainWindow(QWidget):
         self.orb_status_label.setText("THINKING · AI REASONING")
         self._set_orb_state("thinking")
         memory_context = self.memory_store.format_context(prompt)
+        if self.settings.value("memory/personal_enabled", True, bool):
+            try:
+                self.personal_memory.capture_from_message(prompt, source="said")
+                # Only normal-sensitivity rows travel; family, health and money
+                # stay on this machine unless a turn explicitly asks for them.
+                personal_context = self.personal_memory.format_context(prompt)
+            except Exception:                                  # noqa: BLE001
+                personal_context = ""
+            if personal_context:
+                memory_context = (memory_context + "\n\n" + personal_context).strip()
         request_prompt = language_instruction(self.language_mode) + "\n\n" + prompt + ("\n\n" + memory_context if memory_context else "")
         # Two paths, chosen before any network call. A plain question takes one
         # streamed request and starts printing words in a few hundred
@@ -2254,16 +2275,12 @@ class MainWindow(QWidget):
     def _build_memory_tab(self):
         page = QWidget()
         layout = QVBoxLayout(page)
-        heading = QLabel("NOVA memory")
-        heading.setFont(QFont("Segoe UI", 19, QFont.Weight.DemiBold))
         note = QLabel(
-            "Memories stay in a local SQLite database on this PC. NOVA asks before saving "
-            "casual conversation details. Relevant memories may be included in an AI request "
-            "only after you confirm that request."
+            "Everything NOVA knows is on this PC and listed below. Delete anything and it "
+            "is gone. Family, health and money details never go into an ordinary prompt."
         )
         note.setObjectName("muted")
         note.setWordWrap(True)
-        layout.addWidget(heading)
         layout.addWidget(note)
         self.memory_suggestions = QCheckBox("Suggest useful memories from conversations (always ask before saving)")
         self.memory_suggestions.setChecked(self.settings.value("memory/suggestions_enabled", True, bool))
@@ -2285,6 +2302,24 @@ class MainWindow(QWidget):
         self.memory_status = QLabel("No memories loaded.")
         self.memory_status.setObjectName("muted")
         layout.addWidget(self.memory_status)
+
+        people_row = QHBoxLayout()
+        people_row.addWidget(QLabel("People, preferences, threads, days"))
+        refresh_people = QPushButton("Refresh")
+        refresh_people.clicked.connect(self.refresh_personal_memories)
+        edit_people = QPushButton("Edit")
+        edit_people.clicked.connect(self.edit_selected_personal_memory)
+        forget_people = QPushButton("Delete")
+        forget_people.clicked.connect(self.delete_selected_personal_memory)
+        people_row.addWidget(refresh_people)
+        people_row.addWidget(edit_people)
+        people_row.addWidget(forget_people)
+        layout.addLayout(people_row)
+        self.personal_list = QListWidget()
+        layout.addWidget(self.personal_list, 1)
+        self.personal_status = QLabel("")
+        self.personal_status.setObjectName("muted")
+        layout.addWidget(self.personal_status)
         self.memory_tab = page
         self.refresh_memories()
         return page
@@ -2298,6 +2333,7 @@ class MainWindow(QWidget):
             item.setData(Qt.ItemDataRole.UserRole, memory["id"])
             self.memory_list.addItem(item)
         self.memory_status.setText(f"{self.memory_list.count()} locally saved memory/memories.")
+        self.refresh_personal_memories()
 
     def delete_selected_memory(self):
         item = self.memory_list.currentItem()
@@ -2316,6 +2352,60 @@ class MainWindow(QWidget):
 
 
     # -- proactive conversation, spoken approval and the audit log ----------
+    def refresh_personal_memories(self):
+        if not hasattr(self, "personal_list"):
+            return
+        self.personal_list.clear()
+        for row in self.personal_memory.all(limit=500):
+            label = f"[{row['kind']}] {row['content']}"
+            if row["subject"]:
+                label += f"  ·  {row['subject']}"
+            if row["sensitivity"] != "normal":
+                label += f"  ·  {row['sensitivity']} (not sent to the model)"
+            item = QListWidgetItem(label)
+            item.setData(Qt.ItemDataRole.UserRole, row["id"])
+            self.personal_list.addItem(item)
+        self.personal_status.setText(
+            f"{self.personal_list.count()} personal record(s). Stored at "
+            + str(getattr(self.personal_memory, "database_path", ""))
+        )
+
+    def edit_selected_personal_memory(self):
+        item = self.personal_list.currentItem()
+        if item is None:
+            return
+        record_id = item.data(Qt.ItemDataRole.UserRole)
+        record = self.personal_memory.get(record_id)
+        if not record:
+            return
+        text, accepted = QInputDialog.getMultiLineText(
+            self, "Correct this record", "What should it say instead?", record["content"]
+        )
+        if not accepted:
+            return
+        cleaned = " ".join(str(text).split())
+        if not cleaned:
+            return
+        self.personal_memory.update(record_id, content=cleaned)
+        self.refresh_personal_memories()
+        self.status.setText("Record corrected.")
+
+    def delete_selected_personal_memory(self):
+        item = self.personal_list.currentItem()
+        if item is None:
+            return
+        record_id = item.data(Qt.ItemDataRole.UserRole)
+        answer = QMessageBox.question(
+            self, "Delete this record?",
+            "Delete this permanently? NOVA will not have it any more.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        )
+        if answer == QMessageBox.StandardButton.Yes:
+            self.personal_memory.forget(record_id)
+            self.refresh_personal_memories()
+            self.status.setText("Record deleted.")
+
     def _on_proactive_mode_changed(self):
         mode = str(self.proactive_mode.currentData() or "rarely")
         self.proactive.set_mode(mode)
@@ -2336,6 +2426,7 @@ class MainWindow(QWidget):
         self.status.setText("Audit log opened: " + str(path))
 
     def _proactive_tick(self):
+        self._care_tick()
         if self.proactive.mode() == "off":
             return
         if self.ai_worker and self.ai_worker.isRunning():
@@ -2360,6 +2451,24 @@ class MainWindow(QWidget):
         if self.speak_replies.isChecked():
             self.speak(line["text"])
         self.status.setText("NOVA spoke first · proactive")
+
+    def _care_tick(self):
+        """At most one short line, and never the same one twice."""
+        if not self.settings.value("memory/personal_enabled", True, bool):
+            return
+        if self.speech_worker and self.speech_worker.isRunning():
+            return
+        started = datetime.now().astimezone() - timedelta(seconds=time.time() - self.session_started)
+        line = self.care.due(session_started=started)
+        if not line:
+            return
+        self.care.mark_shown(line)
+        self._append_chat("NOVA", line)
+        self.chat_history.append({"role": "assistant", "content": line})
+        self._save_chat()
+        if self.speak_replies.isChecked():
+            self.speak(line)
+        self.status.setText("NOVA checked in")
 
     def _spoken_approver(self):
         """The out-loud yes or no question, or None when the user has it switched off."""
@@ -2507,8 +2616,37 @@ class MainWindow(QWidget):
         layout.addWidget(self.spoken_approval_enabled)
 
         layout.addWidget(self._section("Memory"))
+        self.personal_memory_enabled = QCheckBox(
+            "Keep a personal record: people, preferences, what he's working on, notable days"
+        )
+        self.personal_memory_enabled.setChecked(
+            self.settings.value("memory/personal_enabled", True, bool)
+        )
+        self.personal_memory_enabled.setToolTip(
+            "Stored on this PC only. Family, health and money details are marked private "
+            "and never go into an ordinary prompt. Everything is listed under Memory, "
+            "where you can correct or delete any entry."
+        )
+        self.personal_memory_enabled.toggled.connect(
+            lambda checked: self.settings.setValue("memory/personal_enabled", bool(checked))
+        )
+        layout.addWidget(self.personal_memory_enabled)
+
+        care_row = QHBoxLayout()
+        care_row.addWidget(QLabel("Care check-ins"))
+        self.care_mode = QComboBox()
+        self.care_mode.addItem("Off", "off")
+        self.care_mode.addItem("Rarely", "rarely")
+        self.care_mode.addItem("Normal", "normal")
+        saved_care = self.settings.value("assistant/care_mode", "rarely", str) or "rarely"
+        care_index = self.care_mode.findData(saved_care)
+        self.care_mode.setCurrentIndex(care_index if care_index >= 0 else 1)
+        self.care_mode.currentIndexChanged.connect(self._on_care_mode_changed)
+        care_row.addWidget(self.care_mode, 1)
+        layout.addLayout(care_row)
+
         memory_row = QHBoxLayout()
-        open_memory = QPushButton("What NOVA remembers")
+        open_memory = QPushButton("Read what NOVA knows")
         open_memory.clicked.connect(
             lambda: self.tabs.setCurrentWidget(self.memory_tab)
         )
@@ -2638,6 +2776,12 @@ class MainWindow(QWidget):
         self.refresh_microphone_devices()
         return page
 
+    def _on_care_mode_changed(self, _index=None):
+        choice = str(self.care_mode.currentData() or "rarely")
+        self.settings.setValue("assistant/care_mode", choice)
+        self.care.set_mode(choice)
+        self.status.setText("Care check-ins: " + choice)
+
     def _on_language_changed(self, _index=None):
         choice = str(self.language_choice.currentData() or "hinglish")
         self.language_mode = choice
@@ -2661,6 +2805,7 @@ class MainWindow(QWidget):
         )
         if answer == QMessageBox.StandardButton.Yes:
             self.memory_store.clear()
+            self.personal_memory.forget_all()
             self.refresh_memories()
             self.status.setText("All local memories cleared.")
 
