@@ -59,6 +59,9 @@ class ToolSpec:
     risk: Risk
     validate: Callable[[Mapping[str, Any]], Mapping[str, Any]]
     handler: Callable[..., Any]
+    # Optional JSON schema for the tool's arguments. A provider that supports
+    # native tool calling needs it; the orchestrator itself never reads it.
+    parameters: Mapping[str, Any] | None = None
 
 
 @dataclass(frozen=True)
