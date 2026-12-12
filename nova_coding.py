@@ -37,9 +37,11 @@ USAGE - from the command line
 
 CONFIG
 ------
-Everything tunable lives in the Config dataclass directly below. The model is a
-cloud model by default; the key comes from the environment (OPENAI_API_KEY, or
-ANTHROPIC_API_KEY). No Ollama, no local runtime, nothing to install.
+Everything tunable lives in the Config dataclass directly below. The default is
+Groq's free plan (openai/gpt-oss-120b over its OpenAI-compatible endpoint) and the
+key comes from GROQ_API_KEY. Any OpenAI-compatible endpoint works instead:
+--base-url plus --api-key-env, for example Gemini's compat endpoint, OpenRouter,
+or a paid OpenAI key. No Ollama, no local runtime, nothing to install.
 
 DESIGN RULES THIS FILE HOLDS ITSELF TO
 --------------------------------------
@@ -104,10 +106,10 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 @dataclass
 class Config:
     # ---- model -----------------------------------------------------------
-    provider: str = "openai"                 # openai | anthropic | scripted
-    model: str = "gpt-6.2-sol"               # strong default; cheap alternative: gpt-6-luna
-    api_key_env: str = "OPENAI_API_KEY"
-    base_url: str = "https://api.openai.com/v1"
+    provider: str = "openai"                 # openai-compatible | anthropic | scripted
+    model: str = "openai/gpt-oss-120b"       # Groq free plan; strongest free coding model there
+    api_key_env: str = "GROQ_API_KEY"
+    base_url: str = "https://api.groq.com/openai/v1"
     api_style: str = "chat"                  # chat | responses  (OpenAI tool calling)
     escalate_model: str = ""                 # optional stronger model used after stagnation
     escalate_after: int = 3                  # identical failures before escalating
@@ -115,6 +117,12 @@ class Config:
     temperature: float = 0.2
     request_timeout: int = 180
     retries: int = 2
+
+    # ---- live streaming ---------------------------------------------------
+    # Both callbacks receive what the model is producing right now. They are
+    # the only source of the live view: when a model is slow, the view is slow.
+    on_delta: Optional[Callable[[str], None]] = None          # assistant text
+    on_tool_delta: Optional[Callable[[str, int, bool], None]] = None  # (fragment, call index, first fragment of that call)
 
     # ---- loop ------------------------------------------------------------
     max_steps: int = 40                      # hard ceiling on model turns
@@ -1561,6 +1569,10 @@ class ModelClient:
             return self._with_retries(self._anthropic, messages, tools, model, temperature)
         if self.cfg.api_style == "responses":
             return self._with_retries(self._openai_responses, messages, tools, model, temperature)
+        if self.cfg.on_delta or self.cfg.on_tool_delta:
+            # Real streaming: every callback is a piece the provider just sent.
+            return self._with_retries(self._openai_chat_stream, messages, tools, model,
+                                      temperature)
         return self._with_retries(self._openai_chat, messages, tools, model, temperature)
 
     # -- retries -----------------------------------------------------------
@@ -1621,6 +1633,99 @@ class ModelClient:
         usage = data.get("usage") or {}
         self._account(usage)
         return Reply(text=msg.get("content") or "", tool_calls=calls, raw=data,
+                     usage={"prompt": usage.get("prompt_tokens", 0),
+                            "completion": usage.get("completion_tokens", 0)})
+
+    # -- OpenAI-compatible streaming ---------------------------------------
+    def _openai_chat_stream(self, messages: List[Dict[str, Any]],
+                            tools: Optional[List[Dict[str, Any]]],
+                            model: str, temperature: float) -> Reply:
+        """One streamed chat completion, deltas handed to the callbacks as they land.
+
+        This is server-sent events, not a simulated typing effect: the loop below
+        only moves when the provider sends another chunk, so a slow model makes a
+        slow pane and a dead connection stalls it.
+        """
+        key = self.cfg.key()
+        if not key:
+            raise ModelUnavailable(
+                f"No API key: set {self.cfg.api_key_env} in the environment "
+                f"(or a .env file loaded by your app).")
+        payload: Dict[str, Any] = {
+            "model": model,
+            "messages": _wire_openai(messages),
+            "temperature": temperature,
+            "max_tokens": self.cfg.max_tokens,
+            "stream": True,
+        }
+        if tools:
+            payload["tools"] = [{"type": "function", "function": t} for t in tools]
+            payload["tool_choice"] = "auto"
+        data = json.dumps(payload).encode("utf-8")
+        req = urllib.request.Request(self.cfg.base_url.rstrip("/") + "/chat/completions",
+                                     data=data, method="POST")
+        req.add_header("Content-Type", "application/json")
+        req.add_header("Accept", "text/event-stream")
+        req.add_header("Authorization", f"Bearer {key}")
+
+        text_parts: List[str] = []
+        slots: Dict[int, Dict[str, str]] = {}
+        started: Dict[int, bool] = {}
+        usage: Dict[str, Any] = {}
+        with urllib.request.urlopen(req, timeout=self.cfg.request_timeout) as resp:
+            for raw in resp:
+                line = raw.decode("utf-8", "replace").strip()
+                if not line or not line.startswith("data:"):
+                    continue
+                chunk = line[len("data:"):].strip()
+                if chunk == "[DONE]":
+                    break
+                try:
+                    event = json.loads(chunk)
+                except ValueError:
+                    continue
+                if event.get("usage"):
+                    usage = event["usage"]
+                for choice in event.get("choices") or []:
+                    delta = choice.get("delta") or {}
+                    piece = delta.get("content")
+                    if piece:
+                        text_parts.append(piece)
+                        if self.cfg.on_delta:
+                            try:
+                                self.cfg.on_delta(piece)
+                            except Exception:                     # noqa: BLE001
+                                pass
+                    for tc in delta.get("tool_calls") or []:
+                        try:
+                            index = int(tc.get("index") or 0)
+                        except (TypeError, ValueError):
+                            index = 0
+                        slot = slots.setdefault(index, {"id": "", "name": "", "arguments": ""})
+                        if tc.get("id"):
+                            slot["id"] = tc["id"]
+                        fn = tc.get("function") or {}
+                        if fn.get("name"):
+                            slot["name"] = fn["name"]
+                        fragment = fn.get("arguments") or ""
+                        first = index not in started
+                        if fragment:
+                            slot["arguments"] += fragment
+                        if first:
+                            started[index] = True
+                        if self.cfg.on_tool_delta and (first or fragment):
+                            try:
+                                self.cfg.on_tool_delta(fragment, index, first)
+                            except Exception:                     # noqa: BLE001
+                                pass
+
+        calls: List[Dict[str, Any]] = [
+            {"id": slot["id"], "name": slot["name"],
+             "arguments": _safe_json(slot["arguments"] or "{}")}
+            for _, slot in sorted(slots.items())
+        ]
+        self._account(usage)
+        return Reply(text="".join(text_parts), tool_calls=calls,
                      usage={"prompt": usage.get("prompt_tokens", 0),
                             "completion": usage.get("completion_tokens", 0)})
 
@@ -2166,6 +2271,16 @@ class CodingHarness:
 
             output, mutated = self._dispatch(action, args)
             self._dirty = self._dirty or mutated
+            if mutated and self.engine.changes:
+                change = self.engine.changes[-1]
+                self._event(
+                    "edit", change.line(), path=change.path, action=change.action,
+                    added=change.added, removed=change.removed,
+                    diff=self._change_diff(change),
+                    content=self._file_text(change.path),
+                )
+            if action in ("run_command", "run_tests") and output:
+                self._event("output", output[-6000:], command=target)
             self._append_exchange(messages, reply, action, output)
 
             if mutated and self.cfg.stop_on_green:
@@ -2265,6 +2380,22 @@ class CodingHarness:
             return stuck + 1
         return 0
 
+    def _change_diff(self, change: "Change") -> str:
+        """The unified diff of a change that landed on disk, created files included."""
+        if change.action == "updated":
+            return self.engine.diff(change.path)
+        if change.action == "created":
+            text = self._file_text(change.path)
+            return "".join(f"+{line}\n" for line in text.splitlines())
+        return ""
+
+    def _file_text(self, rel: str, limit: int = 40000) -> str:
+        try:
+            return (self.root / norm_rel(rel)).read_text(
+                encoding="utf-8", errors="replace")[:limit]
+        except (OSError, ValueError):
+            return ""
+
     def _run_tests(self, label: str = "") -> TestReport:
         self._test_runs += 1
         report = self.toolchain.run_tests(cancel=self._cancel)
@@ -2272,7 +2403,7 @@ class CodingHarness:
         state = "PASS" if report.ok else ("no tests" if not report.ran else "FAIL")
         self._event("tests", f"{label or 'run'} -> {state}"
                              + (f" ({len(report.failures)} failures)" if report.ran and not report.ok else ""),
-                    exit_code=report.exit_code)
+                    exit_code=report.exit_code, output=report.tail(30))
         return report
 
     # -- model plumbing ----------------------------------------------------
@@ -3059,10 +3190,12 @@ def selftest(verbose: bool = True) -> int:
               any("FAIL" in d for d in states) and any("PASS" in d for d in states), str(states))
 
         # ---- 14. provider wire formats: request shape and response parse --
-        saved = {k: os.environ.get(k) for k in ("OPENAI_API_KEY", "ANTHROPIC_API_KEY")}
+        saved = {k: os.environ.get(k) for k in
+                 ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GROQ_API_KEY")}
         try:
             os.environ["OPENAI_API_KEY"] = "test-key"
             os.environ["ANTHROPIC_API_KEY"] = "test-key"
+            os.environ["GROQ_API_KEY"] = "test-key"
 
             chat = ModelClient(Config(provider="openai"))
             chat._post = lambda url, payload, headers: {
@@ -3168,6 +3301,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--repo", default=".", help="Project root (default: current directory).")
     parser.add_argument("--model", default=None, help="Override the model name.")
     parser.add_argument("--provider", default=None, choices=["openai", "anthropic", "scripted"])
+    parser.add_argument("--base-url", default=None,
+                        help="OpenAI-compatible base URL (default: Groq's free endpoint).")
+    parser.add_argument("--api-key-env", default=None,
+                        help="Environment variable holding the key (default: GROQ_API_KEY).")
     parser.add_argument("--max-steps", type=int, default=None)
     parser.add_argument("--plan-only", action="store_true", help="Print the plan, change nothing.")
     parser.add_argument("--yes", action="store_true", help="Skip approval prompts.")
@@ -3184,6 +3321,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     overrides: Dict[str, Any] = {}
     if args.model:
         overrides["model"] = args.model
+    if args.base_url:
+        overrides["base_url"] = args.base_url
+    if args.api_key_env:
+        overrides["api_key_env"] = args.api_key_env
     if args.provider:
         overrides["provider"] = args.provider
         if args.provider == "anthropic":

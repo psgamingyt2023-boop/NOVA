@@ -80,3 +80,49 @@ def test_missing_keys_raise_a_setup_error_not_a_crash(monkeypatch):
         monkeypatch.delenv(name, raising=False)
     with pytest.raises(providers.ProviderNotConfigured):
         providers.ask_ai("Hello there")
+
+
+def test_groq_is_the_shipped_default_and_wins_over_gemini(monkeypatch):
+    """Both keys configured: the free default is Groq, not Gemini."""
+    monkeypatch.delenv("NOVA_CLOUD_URL", raising=False)
+    monkeypatch.delenv("NOVA_CLOUD_ACCESS_TOKEN", raising=False)
+    monkeypatch.setattr(
+        providers, "get_secret",
+        lambda name: "configured" if name in {"GROQ_API_KEY", "GEMINI_API_KEY"} else None,
+    )
+    monkeypatch.setattr(providers, "ask_groq",
+                        lambda prompt, history=None, model=None: "Groq answer, Sir.")
+    monkeypatch.setattr(
+        providers, "ask_gemini",
+        lambda *args, **kwargs: pytest.fail("Gemini must not be the first choice"),
+    )
+    assert providers.ask_ai("Please debug this Python code") == ("groq", "Groq answer, Sir.")
+
+
+def test_gemini_remains_an_alternate_when_groq_is_not_configured(monkeypatch):
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    monkeypatch.delenv("NOVA_CLOUD_URL", raising=False)
+    monkeypatch.setattr(
+        providers, "get_secret",
+        lambda name: "configured" if name == "GEMINI_API_KEY" else None,
+    )
+    monkeypatch.setattr(providers, "ask_gemini",
+                        lambda prompt, history=None, model=None: "Gemini answer, Sir.")
+    assert providers.ask_ai("Explain this") == ("gemini", "Gemini answer, Sir.")
+
+
+def test_groq_falls_through_its_model_chain(monkeypatch):
+    monkeypatch.setenv("GROQ_API_KEY", "groq-test")
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("NOVA_CLOUD_URL", raising=False)
+    attempts = []
+
+    def fake_groq(prompt, history=None, model=None):
+        attempts.append(model)
+        if model != "openai/gpt-oss-20b":
+            raise providers.ProviderRequestError("model unavailable")
+        return "Second model answered."
+
+    monkeypatch.setattr(providers, "ask_groq", fake_groq)
+    assert providers.ask_ai("Explain this") == ("groq", "Second model answered.")
+    assert attempts == ["openai/gpt-oss-120b", "openai/gpt-oss-20b"]
