@@ -1107,6 +1107,14 @@ class MainWindow(QWidget):
         layout.addWidget(self.code_activity_feed)
 
         layout.addWidget(QLabel("FIX A PROJECT ON THIS PC · verified edits, real tests"))
+        project_scripts_note = QLabel(
+            "This runs the project's own build and test commands, which is code you did "
+            "not write. NOVA gives those commands a scrubbed environment (no API keys, no "
+            "tokens, no session variables) and no outbound network by default, and it "
+            "never runs a command the safety floor denies.")
+        project_scripts_note.setObjectName("muted")
+        project_scripts_note.setWordWrap(True)
+        layout.addWidget(project_scripts_note)
         folder_row = QHBoxLayout()
         self.harness_folder_button = QPushButton("Choose project folder...")
         self.harness_folder_button.clicked.connect(self.choose_harness_folder)

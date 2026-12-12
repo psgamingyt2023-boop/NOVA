@@ -194,6 +194,14 @@ jobs:
             **SmartScreen:** this build is not code-signed, so Windows will warn once.
             Choose **More info**, then **Run anyway**. Signing needs a paid certificate
             authority certificate; see the signing section of the README.
+
+            **What this build is not:** NOVA's coding harness runs a project's own build
+            and test commands, and those are code you did not write. They now run with a
+            scrubbed environment (an allowlist, so no API keys, tokens or session
+            variables reach them) and with outbound HTTP pointed at a dead port by
+            default, and a command the safety floor denies never runs. That reduces the
+            risk; it does not make this build safe to point at an arbitrary hostile
+            repository. Review a project's scripts before letting NOVA run them.
           files: dist-installer/NOVA-Setup-x64.exe
           fail_on_unmatched_files: true
           draft: false

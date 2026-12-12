@@ -121,6 +121,12 @@ class Config:
     # ---- live streaming ---------------------------------------------------
     # Both callbacks receive what the model is producing right now. They are
     # the only source of the live view: when a model is slow, the view is slow.
+    # A project's scripts get a scrubbed environment. Anything a script genuinely
+    # needs must be named here, one variable at a time, by the user.
+    allow_env: Tuple[str, ...] = ()
+    # Project scripts run with outbound HTTP pointed at a dead port by default.
+    offline_scripts: bool = True
+
     on_delta: Optional[Callable[[str], None]] = None          # assistant text
     on_tool_delta: Optional[Callable[[str, int, bool], None]] = None  # (fragment, call index, first fragment of that call)
 
@@ -929,6 +935,74 @@ class Tool:
         return " ".join(self.command)
 
 
+# ---------------------------------------------------------------------------
+# The environment a project's own scripts are allowed to see.
+#
+# A project's build and test scripts are code the user did not write. Passing
+# NOVA's whole environment down to them would hand over every provider key, every
+# token and every session variable that happens to be set, so the child gets an
+# allowlist instead: what a build needs, and nothing that looks like a credential.
+# ---------------------------------------------------------------------------
+SAFE_ENV_NAMES = frozenset({
+    "PATH", "PATHEXT", "COMSPEC", "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR",
+    "HOME", "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "APPDATA", "LOCALAPPDATA",
+    "TEMP", "TMP", "TMPDIR", "PROGRAMDATA", "PROGRAMFILES", "PROGRAMFILES(X86)",
+    "PROGRAMW6432", "COMMONPROGRAMFILES", "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE",
+    "OS", "LANG", "LANGUAGE", "LC_ALL", "TERM", "SHELL", "PWD", "USER", "USERNAME",
+    "VIRTUAL_ENV", "CONDA_PREFIX", "JAVA_HOME", "GOPATH", "GOROOT", "CARGO_HOME",
+    "RUSTUP_HOME", "DOTNET_ROOT", "NODE_PATH", "MSYSTEM", "MINGW_PREFIX",
+    "PYTHONUNBUFFERED", "PYTHONDONTWRITEBYTECODE", "CI",
+})
+SAFE_ENV_PREFIXES = (
+    "NPM_CONFIG_", "npm_config_", "PIP_", "CONDA_", "LC_", "PYTHON", "JAVA_",
+    "GO", "RUSTUP_", "CARGO_", "CC", "CXX", "CFLAGS", "CXXFLAGS", "LDFLAGS",
+    "MAKEFLAGS", "NODE_", "MAVEN_", "GRADLE_", "DOTNET_", "NUGET_", "VCPKG_",
+    "CHOCOLATEY", "MSYSTEM", "MINGW", "ANDROID_",
+)
+SECRET_ENV_NAMES = frozenset({
+    "GROQ_API_KEY", "GEMINI_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY",
+    "OPENROUTER_API_KEY", "GITHUB_TOKEN", "GH_TOKEN", "GIT_ASKPASS",
+    "NOVA_CLOUD_ACCESS_TOKEN", "NOVA_FIREBASE_API_KEY", "NOVA_GOOGLE_CLIENT_ID",
+    "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN",
+    "AZURE_CLIENT_SECRET", "GOOGLE_APPLICATION_CREDENTIALS", "HF_TOKEN",
+    "SUPABASE_KEY", "STRIPE_SECRET_KEY", "SSH_AUTH_SOCK", "PYPI_TOKEN",
+})
+SECRET_ENV_HINTS = ("KEY", "TOKEN", "SECRET", "PASSWORD", "PASSWD", "CREDENTIAL",
+                    "AUTH", "SESSION", "COOKIE", "PRIVATE", "BEARER", "SIGNATURE",
+                    "DSN", "CONNECTION_STRING")
+OFFLINE_PROXY = "http://127.0.0.1:9"
+
+
+def child_environment(extra_allowed: Sequence[str] = (), base: Optional[Mapping[str, str]] = None,
+                      offline: bool = True) -> Dict[str, str]:
+    """The environment a project's own script gets: an allowlist, never a copy."""
+    source = dict(os.environ if base is None else base)
+    allowed = {name for name in extra_allowed if str(name).strip()}
+    out: Dict[str, str] = {}
+    for name, value in source.items():
+        upper = name.upper()
+        if name in allowed:
+            out[name] = value            # explicit, named opt-in wins
+            continue
+        if upper in SECRET_ENV_NAMES:
+            continue
+        if any(hint in upper for hint in SECRET_ENV_HINTS):
+            continue
+        if upper in SAFE_ENV_NAMES or upper.startswith(SAFE_ENV_PREFIXES):
+            out[name] = value
+    out.setdefault("PYTHONUNBUFFERED", "1")
+    out.setdefault("CI", "1")
+    out["NOVA_CODING"] = "1"
+    if offline:
+        for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy",
+                     "https_proxy", "all_proxy"):
+            out[name] = OFFLINE_PROXY
+        out["NO_PROXY"] = ""
+        out["no_proxy"] = ""
+        out["NOVA_SCRIPTS_OFFLINE"] = "1"
+    return out
+
+
 class Toolchain:
     """Discovers what this project actually uses to test, build, lint and typecheck."""
 
@@ -1092,10 +1166,8 @@ class Toolchain:
         """Run one command, killing it within a second when the run is stopped."""
         timeout = timeout or self.cfg.test_timeout
         started = time.time()
-        env = dict(os.environ)
-        env.setdefault("PYTHONUNBUFFERED", "1")
-        env.setdefault("CI", "1")
-        env.setdefault("NOVA_CODING", "1")
+        # Never a copy of NOVA's environment: the project's script is untrusted code.
+        env = child_environment(self.cfg.allow_env, offline=self.cfg.offline_scripts)
         command = self._executable_argv(tool.command)
         try:
             proc = subprocess.Popen(
@@ -2912,6 +2984,11 @@ class _Script:
         return Reply(text=json.dumps(step))
 
 
+def _have(executable: str) -> bool:
+    """Is this tool on PATH? Used to skip a check the machine cannot run."""
+    return shutil.which(executable) is not None
+
+
 def _toolchain_missing(result: "CodingResult") -> bool:
     """True when the language toolchain simply is not installed on this machine.
 
@@ -3149,7 +3226,7 @@ def selftest(verbose: bool = True) -> int:
         ])
         coder_js = _coder(js, js_script, test_timeout=180)
         res_js = coder_js.run("Make the JavaScript cart test pass")
-        js_missing = _toolchain_missing(res_js)
+        js_missing = not (_have("npm") and _have("node")) or _toolchain_missing(res_js)
         check("js: npm test discovered and the fix verified"
               + (" (skipped: npm/node not installed)" if js_missing else ""),
               res_js.status == "ok" or js_missing,
@@ -3186,7 +3263,7 @@ def selftest(verbose: bool = True) -> int:
                 "replace": "return (a + b) / 2.0;"}},
         ])
         res_cpp = _coder(cpp, cpp_script, test_timeout=180).run("Fix the average function")
-        cpp_missing = _toolchain_missing(res_cpp)
+        cpp_missing = not (_have("make") and _have("g++")) or _toolchain_missing(res_cpp)
         check("cpp: make test discovered and the fix verified"
               + (" (skipped: make/g++ not installed)" if cpp_missing else ""),
               res_cpp.status == "ok" or cpp_missing,
