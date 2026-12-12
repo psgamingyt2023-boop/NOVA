@@ -34,6 +34,7 @@ from app.core.firebase_auth_worker import FirebaseAuthWorker
 from app.intelligence.worker import AIRequestWorker, FastChatWorker
 from app.brain.tool_router import looks_actionable
 from app.intelligence.ensemble import is_hard
+from app.core.resilience import clip_text, friendly_provider_error
 from app.platform.windows_actions import open_allowed_target, parse_local_command
 from app.platform.diagnostics import get_system_report
 from app.platform.desktop_automation import (parse_automation_command, open_website, type_into_active_window, send_hotkey, click_screen, capture_screen, list_visible_windows, activate_window)
@@ -131,6 +132,15 @@ class MainWindow(QWidget):
         self._build_ui()
         self._set_orb_state("idle")
         self._restore_chat()
+        if getattr(self.memory_store, "recovered_from", None):
+            # Say it once, plainly. Silently forgetting is the thing that would
+            # make this feel like spyware.
+            self._append_chat(
+                "NOVA",
+                "Your memory file was unreadable, so I set it aside and started a "
+                "clean one. The old file is still on disk: "
+                + str(self.memory_store.recovered_from),
+            )
         # Google/Firebase identity login is not required for NOVA desktop use.
         QTimer.singleShot(900, self.initialize_voice_setup)
         QTimer.singleShot(1200, self.preload_speech_voice)
@@ -829,7 +839,7 @@ class MainWindow(QWidget):
             pass
 
     def on_ai_completed(self, provider, answer):
-        answer = answer or "(No text response)"
+        answer = clip_text(answer or "(No text response)")
         self._note_ensemble(provider)
         self._append_chat("NOVA", answer)
         self.chat_history.append({"role": "assistant", "content": answer})
@@ -842,7 +852,7 @@ class MainWindow(QWidget):
             self.speak(answer)
 
     def on_ai_failed(self, message):
-        self._append_chat("NOVA", "I couldn't complete that request: " + message)
+        self._append_chat("NOVA", friendly_provider_error(message))
         self.status.setText("AI request failed")
         self.orb_status_label.setText("ERROR · RETRY AVAILABLE")
         self._set_orb_state("error")
@@ -874,7 +884,7 @@ class MainWindow(QWidget):
         self.status.setText("NOVA is answering…")
 
     def on_fast_completed(self, provider, answer):
-        answer = (answer or "").strip()
+        answer = clip_text((answer or "").strip())
         if not answer:
             answer = "(No text response)"
         if not self._streaming:
@@ -893,7 +903,7 @@ class MainWindow(QWidget):
     def on_fast_failed(self, message):
         self._streaming = False
         self._stream_text = ""
-        self._append_chat("NOVA", "I couldn't answer that one: " + str(message))
+        self._append_chat("NOVA", friendly_provider_error(message))
         self.status.setText("AI request failed")
         self.orb_status_label.setText("ERROR · RETRY AVAILABLE")
         self._set_orb_state("error")

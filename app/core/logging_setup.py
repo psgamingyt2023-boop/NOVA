@@ -6,12 +6,17 @@ from pathlib import Path
 import sys
 
 
-def configure_logging():
+def log_directory():
+    """Where NOVA writes its rotating log, on every platform."""
     if sys.platform == "win32":
         base = Path(os.getenv("LOCALAPPDATA", Path.home() / "AppData" / "Local"))
     else:
         base = Path.home() / ".local" / "share"
-    log_dir = base / "NOVA" / "logs"
+    return base / "NOVA" / "logs"
+
+
+def configure_logging():
+    log_dir = log_directory()
     try:
         log_dir.mkdir(parents=True, exist_ok=True)
         handler = RotatingFileHandler(
@@ -34,7 +39,10 @@ def configure_logging():
             "Uncaught application exception",
             exc_info=(exc_type, exc_value, traceback),
         )
-        previous_hook(exc_type, exc_value, traceback)
+        # The log is the record. A packaged app has no console to print to, and
+        # app.platform.crash_guard installs the user-facing dialog on top.
+        if sys.stderr is not None and sys.stderr.isatty():
+            previous_hook(exc_type, exc_value, traceback)
 
     sys.excepthook = handle_uncaught
     logging.getLogger("NOVA").info("NOVA process starting")

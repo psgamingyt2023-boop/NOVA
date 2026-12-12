@@ -14,6 +14,7 @@ from app.ui.orb_window import OrbWindow
 from app.platform.windows_startup import is_startup_enabled, set_startup_enabled
 from app.platform.windows_hotkey import WindowsHotkey
 from app.core.logging_setup import configure_logging
+from app.platform import crash_guard, single_instance
 
 
 def make_tray_icon() -> QIcon:
@@ -50,6 +51,9 @@ def make_tray_icon() -> QIcon:
 
 def main() -> int:
     configure_logging()
+    # A crash in a Qt slot must land in the log and one calm dialog, never as a
+    # dead window the user has to kill from Task Manager.
+    crash_guard.install()
     if sys.platform == "win32":
         roaming = Path(os.getenv("APPDATA", Path.home() / "AppData" / "Roaming"))
         load_dotenv(roaming / "NOVA" / ".env")
@@ -63,6 +67,11 @@ def main() -> int:
 
     app = QApplication(sys.argv[:1])
     app.setApplicationName("NOVA")
+    # One NOVA owns the tray, the hotkey and the memory file. A second copy asks
+    # the running one to come forward and exits.
+    is_first_instance, instance_handle = single_instance.acquire()
+    if not is_first_instance:
+        return 0
     app.setOrganizationName("NOVA")
     app.setWindowIcon(make_tray_icon())
     app.setQuitOnLastWindowClosed(False)
@@ -71,6 +80,7 @@ def main() -> int:
         args.show = True
 
     window = MainWindow()
+    single_instance.connect_activation(instance_handle, window.show_and_raise)
     orb = OrbWindow()
     window.orb_state_changed.connect(orb.set_state)
     orb.set_state("idle")

@@ -58,3 +58,34 @@ def test_goal_category_can_match_future_planning_queries(tmp_path):
     store = MemoryStore(tmp_path / "memory.sqlite3")
     store.add("become a software developer", infer_category("My goal is to become a software developer"))
     assert store.relevant("career advice for my future") == ["become a software developer"]
+
+
+def test_a_corrupt_database_is_set_aside_not_fatal(tmp_path):
+    from pathlib import Path
+
+    from app.core.memory_store import MemoryStore
+
+    path = tmp_path / "memory.sqlite3"
+    path.write_bytes(b"this is not a sqlite database at all" * 50)
+    store = MemoryStore(path)
+    assert store.recovered_from is not None
+    assert Path(store.recovered_from).exists()
+    # The new database works, and the old bytes are still on disk.
+    assert store.add("Likes filter coffee")["added"] is True
+    assert store.list_all()
+    assert Path(store.recovered_from).read_bytes().startswith(b"this is not")
+
+
+def test_a_read_failure_returns_nothing_instead_of_raising(tmp_path, monkeypatch):
+    import sqlite3
+    from app.core.memory_store import MemoryStore
+
+    store = MemoryStore(tmp_path / "memory.sqlite3")
+
+    def broken(self):
+        raise sqlite3.DatabaseError("disk image is malformed")
+
+    monkeypatch.setattr(MemoryStore, "_connect", broken)
+    assert store.list_all() == []
+    assert store.relevant("coffee") == []
+    assert store.format_context("coffee") == ""

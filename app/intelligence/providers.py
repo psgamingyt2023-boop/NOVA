@@ -14,6 +14,7 @@ from urllib.request import Request, urlopen
 
 from app.core.personality import SYSTEM_PERSONALITY
 from app.core.credentials import get_secret
+from app.core.resilience import summarize_failures
 
 
 class ProviderNotConfigured(RuntimeError):
@@ -784,4 +785,6 @@ def stream_chat(prompt, history=None, on_delta=None):
     except (ProviderNotConfigured, ProviderRequestError) as error:
         failures.append(str(error))
 
-    raise ProviderRequestError(" | ".join(failures) or "No AI engine is configured.")
+    raise ProviderRequestError(
+        summarize_failures(failures) or "No AI engine is configured."
+    )

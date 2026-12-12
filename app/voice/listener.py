@@ -17,6 +17,8 @@ import time
 
 from PySide6.QtCore import QSettings, QThread, Signal
 
+from app.core.resilience import explain_audio_error
+
 DEFAULT_WAKE_PHRASE = "hey nova"
 # How long the conversation stays open after the wake phrase. Long enough to
 # say a sentence after a one-word acknowledgement, short enough that ordinary
@@ -282,6 +284,6 @@ class VoiceListener(QThread):
                             recognizer.Reset()
                         wake_recognizer.Reset()
         except Exception as error:
-            self.failed.emit("Offline voice is unavailable: " + str(error))
+            self.failed.emit(explain_audio_error("Voice is unavailable: " + str(error)))
         finally:
             self.status_changed.emit("Voice listening stopped.")

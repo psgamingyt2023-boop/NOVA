@@ -3,10 +3,13 @@
 Memories are stored in a small SQLite database on this PC. Nothing is
 automatically uploaded. Casual memory candidates require user confirmation.
 """
+import logging
 import re
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
+
+log = logging.getLogger("NOVA.memory")
 
 
 SENSITIVE_PATTERNS = (
@@ -70,6 +73,16 @@ class MemoryStore:
     def __init__(self, database_path):
         self.database_path = str(database_path)
         Path(self.database_path).parent.mkdir(parents=True, exist_ok=True)
+        # Set when the database had to be set aside, so the UI can say so once
+        # instead of pretending nothing happened.
+        self.recovered_from = None
+        try:
+            self._create_schema()
+        except sqlite3.DatabaseError as error:
+            self.recovered_from = self._quarantine(error)
+            self._create_schema()
+
+    def _create_schema(self):
         with self._connect() as connection:
             connection.execute("""
                 CREATE TABLE IF NOT EXISTS memories (
@@ -79,6 +92,29 @@ class MemoryStore:
                     created_at TEXT NOT NULL
                 )
             """)
+
+    def _quarantine(self, error):
+        """Move an unreadable database aside and start a clean one.
+
+        Losing the file outright is worse than losing nothing: the old bytes are
+        kept next to it with a timestamp, so a repair is still possible.
+        """
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        broken = Path(self.database_path + ".corrupt-" + stamp)
+        log.error("Memory database was unreadable (%s); moving it to %s", error, broken)
+        try:
+            Path(self.database_path).replace(broken)
+        except OSError:
+            log.exception("Could not move the corrupt memory database aside")
+            return str(broken)
+        for suffix in ("-wal", "-shm"):
+            sidecar = Path(self.database_path + suffix)
+            try:
+                if sidecar.exists():
+                    sidecar.replace(Path(str(broken) + suffix))
+            except OSError:
+                log.exception("Could not move %s aside", sidecar)
+        return str(broken)
 
     def _connect(self):
         connection = sqlite3.connect(self.database_path, timeout=10)
@@ -104,11 +140,16 @@ class MemoryStore:
         return {"id": row[0], "added": cursor.rowcount == 1, "content": value}
 
     def list_all(self, limit=200):
-        with self._connect() as connection:
-            rows = connection.execute(
-                "SELECT id, content, category, created_at FROM memories "
-                "ORDER BY id DESC LIMIT ?", (max(1, min(int(limit), 500)),)
-            ).fetchall()
+        try:
+            with self._connect() as connection:
+                rows = connection.execute(
+                    "SELECT id, content, category, created_at FROM memories "
+                    "ORDER BY id DESC LIMIT ?", (max(1, min(int(limit), 500)),)
+                ).fetchall()
+        except sqlite3.DatabaseError as error:
+            # A read must never crash a chat turn; say nothing rather than die.
+            log.error("Could not read memories: %s", error)
+            return []
         return [
             {"id": row[0], "content": row[1], "category": row[2], "created_at": row[3]}
             for row in rows
