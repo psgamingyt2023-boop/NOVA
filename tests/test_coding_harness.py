@@ -184,8 +184,12 @@ def test_selftest_suite_passes():
     output = io.StringIO()
     with contextlib.redirect_stdout(output):
         code = nc.selftest(verbose=True)
-    failures = [line for line in output.getvalue().splitlines() if line.startswith("FAIL")]
-    assert code == 0, "the harness selftest failed: " + " | ".join(failures[:6])
+    lines = output.getvalue().splitlines()
+    detail = []
+    for index, line in enumerate(lines):
+        if line.startswith("FAIL"):
+            detail.append(line + " :: " + " ".join(lines[index + 1:index + 2]).strip())
+    assert code == 0, "the harness selftest failed: " + " | ".join(detail[:4])
 
 
 # -- stop, safety floor, dependencies, background ---------------------------
