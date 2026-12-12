@@ -177,6 +177,36 @@ class VoiceListener(QThread):
     def _clean(self, result_text):
         return normalize_phrase(result_text)
 
+    def handle_phrase(self, phrase, pattern=None):
+        """One recognised phrase in, the events it deserves out.
+
+        Extracted from the audio loop on purpose: the wake-phrase bug lived in
+        the ordering between this decision and NOVA's own acknowledgement, and
+        this method is what the end-to-end test drives without a microphone.
+        Returns True when the phrase contained the wake word.
+        """
+        pattern = pattern or wake_pattern(self.wake_phrase)
+        text = self._clean(phrase)
+        if not text:
+            return False
+        match = pattern.search(text)
+        if match:
+            remainder = text[match.end():].strip()
+            self.gate.wake()
+            self.wake_detected.emit(bool(remainder))
+            if remainder:
+                self.gate.consume()
+                self.command_recognized.emit(remainder)
+            return True
+        if is_stop_phrase(text):
+            self.gate.consume()
+            self.command_recognized.emit("nova stop")
+            return False
+        if self.gate.is_awake():
+            self.gate.consume()
+            self.command_recognized.emit(text)
+        return False
+
     def run(self):
         try:
             import sounddevice as sd
@@ -259,21 +289,7 @@ class VoiceListener(QThread):
                     if recognizer.AcceptWaveform(audio):
                         phrase = self._clean(json.loads(recognizer.Result()).get("text", ""))
                         if phrase:
-                            match = pattern.search(phrase)
-                            if match:
-                                remainder = phrase[match.end():].strip()
-                                self.gate.wake()
-                                self.wake_detected.emit(bool(remainder))
-                                handled = True
-                                if remainder:
-                                    self.gate.consume()
-                                    self.command_recognized.emit(remainder)
-                            elif is_stop_phrase(phrase):
-                                self.gate.consume()
-                                self.command_recognized.emit("nova stop")
-                            elif self.gate.is_awake():
-                                self.gate.consume()
-                                self.command_recognized.emit(phrase)
+                            handled = self.handle_phrase(phrase, pattern)
                         recognizer.Reset()
 
                     if not handled and wake_recognizer.AcceptWaveform(audio):

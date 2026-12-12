@@ -41,6 +41,7 @@ from app.core.resilience import (
 )
 from app.core.personal_memory import PersonalMemory
 from app.core.care import CareEngine, MODES as CARE_MODES
+from app.ui.health_dialog import HealthDialog
 from app.platform.windows_actions import open_allowed_target, parse_local_command
 from app.platform.diagnostics import get_system_report
 from app.platform.desktop_automation import (parse_automation_command, open_website, type_into_active_window, send_hotkey, click_screen, capture_screen, list_visible_windows, activate_window)
@@ -162,6 +163,43 @@ class MainWindow(QWidget):
         self.cloud_delivery_timer.timeout.connect(self.check_cloud_deliveries)
         self.cloud_delivery_timer.start()
         QTimer.singleShot(2200, self.check_cloud_deliveries)
+        QTimer.singleShot(2600, self.show_health_check_once)
+
+    def _health_options(self):
+        """What the first-run panel needs to look at. All local, all cheap."""
+        from app.intelligence.providers import ping, provider_status
+
+        voice_model = None
+        try:
+            from app.voice.speaker import bundled_voice_path
+
+            path = bundled_voice_path()
+            if path.is_file():
+                voice_model = str(path)
+        except Exception:                                      # noqa: BLE001
+            voice_model = None
+        app_data = QStandardPaths.writableLocation(
+            QStandardPaths.StandardLocation.AppLocalDataLocation
+        )
+        return {
+            "status": provider_status(),
+            "ping": ping,
+            "voice_model": voice_model,
+            "phrase": self.settings.value("voice/wake_phrase", "hey nova", str),
+            "model_dir": self.voice_model_path,
+            "memory_path": str(Path(app_data) / "memory.sqlite3"),
+            "personal_path": str(Path(app_data) / "personal.sqlite3"),
+        }
+
+    def show_health_check(self):
+        dialog = HealthDialog(self._health_options(), self)
+        dialog.exec()
+
+    def show_health_check_once(self):
+        if self.settings.value("onboarding/health_shown", False, bool):
+            return
+        self.settings.setValue("onboarding/health_shown", True)
+        self.show_health_check()
 
     def _set_orb_state(self, state):
         """Keep the main orb and floating HUD in the same visual state."""
@@ -2530,8 +2568,15 @@ class MainWindow(QWidget):
         groq_button.clicked.connect(self.configure_groq_key)
         gemini_button = QPushButton("Gemini key")
         gemini_button.clicked.connect(self.configure_gemini_key)
+        check_button = QPushButton("Check everything")
+        check_button.setToolTip(
+            "Key, model, microphone, speakers, wake word and memory, each with the "
+            "one line to fix it."
+        )
+        check_button.clicked.connect(self.show_health_check)
         key_row.addWidget(groq_button)
         key_row.addWidget(gemini_button)
+        key_row.addWidget(check_button)
         key_row.addStretch()
         layout.addLayout(key_row)
 

@@ -788,3 +788,62 @@ def stream_chat(prompt, history=None, on_delta=None):
     raise ProviderRequestError(
         summarize_failures(failures) or "No AI engine is configured."
     )
+
+
+GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/models/"
+
+
+def ping(timeout=8):
+    """One tiny live call, for the first-run health check.
+
+    Returns (ok, detail). It costs a handful of tokens and answers the two
+    questions a person actually has: is the key accepted, and can NOVA reach the
+    provider at all.
+    """
+    import time
+
+    status = provider_status()
+    attempts = []
+    if status.get("groq_configured"):
+        attempts.append(("Groq", GROQ_BASE_URL, "GROQ_API_KEY",
+                         groq_model_candidates()[0], {}))
+    if status.get("gemini_configured"):
+        attempts.append(("Gemini", GEMINI_BASE_URL, "GEMINI_API_KEY",
+                         gemini_model_candidates()[0], {}))
+    if status.get("openrouter_configured"):
+        attempts.append(("OpenRouter", OPENROUTER_BASE_URL, "OPENROUTER_API_KEY",
+                         openrouter_model_candidates()[0],
+                         {"HTTP-Referer": "https://github.com/psgamingyt2023-boop/NOVA",
+                          "X-Title": "NOVA"}))
+    if not attempts:
+        return False, "No key is configured, so there is nothing to reach."
+
+    for label, base, key_name, model, extra in attempts:
+        started = time.monotonic()
+        try:
+            if label == "Gemini":
+                _post_json(
+                    base + model + ":generateContent",
+                    {"x-goog-api-key": get_secret(key_name)},
+                    {"contents": [{"parts": [{"text": "Say ready."}]}],
+                     "generationConfig": {"maxOutputTokens": 8}},
+                    timeout=timeout,
+                )
+            else:
+                _post_json(
+                    base.rstrip("/") + "/chat/completions",
+                    {"Authorization": "Bearer " + get_secret(key_name), **extra},
+                    {"model": model, "max_tokens": 8,
+                     "messages": [{"role": "user", "content": "Say ready."}]},
+                    timeout=timeout,
+                )
+        except (ProviderNotConfigured, ProviderRequestError) as error:
+            message = str(error)
+            if "HTTP 401" in message or "HTTP 403" in message:
+                return False, label + " rejected the key. Check it in Settings."
+            if "HTTP 429" in message:
+                return True, label + " answered, but is rate limited right now."
+            continue
+        elapsed = time.monotonic() - started
+        return True, "%s answered in %.1fs." % (label, elapsed)
+    return False, "The key did not work against any configured provider."

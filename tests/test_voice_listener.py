@@ -1,6 +1,6 @@
 from app.voice.listener import (
-    AWAKE_WINDOW_SECONDS, WakeGate, is_stop_phrase, is_wake_phrase, wake_pattern,
-    wake_variants,
+    AWAKE_WINDOW_SECONDS, VoiceListener, WakeGate, is_stop_phrase, is_wake_phrase,
+    wake_pattern, wake_variants,
 )
 
 
@@ -87,3 +87,54 @@ def test_wake_variants_cover_the_usual_mishearings():
     assert "hey nova" in variants
     assert "hey noah" in variants
     assert wake_variants("jarvis") == ["jarvis"]
+
+
+def test_the_whole_wake_conversation_end_to_end():
+    """The exact path he hit: wake phrase, spoken ack, then the real request.
+
+    No microphone and no Vosk: the phrases are handed straight to the same
+    method the audio loop calls, and the Qt signals are read as the events the
+    window would act on.
+    """
+    listener = VoiceListener(model_path="/nonexistent")
+    events = []
+    listener.wake_detected.connect(lambda has_command: events.append(("wake", has_command)))
+    listener.command_recognized.connect(lambda text: events.append(("command", text)))
+
+    # He says "Hey NOVA".
+    listener.handle_phrase("hey nova")
+    # The window answers out loud, which is what used to kill the loop.
+    listener.set_speech_active(True)
+    listener.set_speech_active(False)
+    # He says what he actually wanted.
+    listener.handle_phrase("open notepad")
+
+    assert events == [("wake", False), ("command", "open notepad")]
+
+
+def test_a_wake_word_and_request_in_one_breath_needs_no_second_turn():
+    listener = VoiceListener(model_path="/nonexistent")
+    events = []
+    listener.wake_detected.connect(lambda has_command: events.append(("wake", has_command)))
+    listener.command_recognized.connect(lambda text: events.append(("command", text)))
+    listener.handle_phrase("hey nova what's the time")
+    # Punctuation is stripped before matching, the same way the offline
+    # recogniser delivers it, so the command text has no apostrophe.
+    assert events == [("wake", True), ("command", "what s the time")]
+
+
+def test_speech_without_a_wake_word_is_ignored():
+    listener = VoiceListener(model_path="/nonexistent")
+    events = []
+    listener.command_recognized.connect(lambda text: events.append(text))
+    listener.handle_phrase("just talking to myself")
+    assert events == []
+
+
+def test_stop_works_while_nova_is_speaking():
+    listener = VoiceListener(model_path="/nonexistent")
+    events = []
+    listener.command_recognized.connect(lambda text: events.append(text))
+    listener.set_speech_active(True)
+    listener.handle_phrase("nova stop")
+    assert events == ["nova stop"]
