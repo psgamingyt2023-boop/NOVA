@@ -87,6 +87,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import traceback
 import urllib.error
@@ -144,6 +145,9 @@ class Config:
     write_checkpoint_dir: str = ".nova_coding/checkpoints"
     verify_before_edit: bool = True          # run tests once to see the baseline
     require_read_before_edit: bool = True    # refuse edits to files never read this run
+    work_roots: Tuple[str, ...] = ()         # empty = this repo only; nothing else is writable
+    allow_dependency_install: bool = True    # install from the project's own manifest
+    dependency_timeout: int = 900
     stop_on_green: bool = True               # stop as soon as tests pass
     verbose: bool = False
 
@@ -348,6 +352,78 @@ def is_protected(rel: str, cfg: Config) -> bool:
     if parts and parts[-1].startswith(".env"):
         return True
     return False
+
+
+def safety():
+    """NOVA's hard floor when it is importable, else this module's own copy."""
+    try:
+        from app.platform import safety_policy as policy
+        return policy
+    except Exception:                                        # noqa: BLE001 - standalone use
+        return _FALLBACK_POLICY
+
+
+PROTECTED_DIR_NAMES = frozenset({
+    "windows", "system32", "syswow64", "winsxs", "boot", "efi", "drivers",
+    "program files", "program files (x86)", "programdata", "system volume information",
+    "$recycle.bin", "recovery", "usr", "bin", "sbin", "etc",
+})
+PROTECTED_SUFFIXES = (".sys", ".drv", ".efi", ".mui", ".cat", ".inf")
+
+
+class _Verdict:
+    __slots__ = ("action", "reason")
+
+    def __init__(self, action: str, reason: str) -> None:
+        self.action = action
+        self.reason = reason
+
+    @property
+    def denied(self) -> bool:
+        return self.action == "deny"
+
+    @property
+    def needs_confirmation(self) -> bool:
+        return self.action == "confirm"
+
+
+class _FallbackPolicy:
+    """The same floor, without NOVA's module: deny outside the roots, deny system paths."""
+
+    @staticmethod
+    def check_write(path, roots):
+        try:
+            resolved = Path(path).expanduser().resolve()
+        except (OSError, RuntimeError) as error:
+            return _Verdict("deny", f"unresolvable path ({error})")
+        if any(part.casefold() in PROTECTED_DIR_NAMES for part in resolved.parts):
+            return _Verdict("deny", "a protected system location")
+        if resolved.suffix.casefold() in PROTECTED_SUFFIXES:
+            return _Verdict("deny", "boot and driver files are never writable")
+        for root in roots or ():
+            try:
+                resolved.relative_to(Path(root).expanduser().resolve())
+                return _Verdict("allow", "inside a declared work root")
+            except (ValueError, OSError):
+                continue
+        return _Verdict("deny", "outside every declared work root")
+
+    @staticmethod
+    def check_command(command, roots):
+        low = " ".join(str(command or "").lower().split())
+        denied = ("format ", "diskpart", "bcdedit", "bootrec", "reg add", "reg delete",
+                  "shutdown", "takeown", "icacls", "vssadmin delete", "set-mppreference",
+                  "netsh advfirewall")
+        if any(token in low for token in denied):
+            return _Verdict("deny", "a command NOVA never runs")
+        confirms = ("del ", "rm ", "rmdir", "remove-item", "move ", "git reset --hard",
+                    "git push", "pip install", "npm install", "curl", "wget", "taskkill")
+        if any(token in low for token in confirms):
+            return _Verdict("confirm", "destructive or networked, so the user must see it")
+        return _Verdict("allow", "read-only or a project toolchain command")
+
+
+_FALLBACK_POLICY = _FallbackPolicy()
 
 
 def detect_language(path: str) -> str:
@@ -985,7 +1061,9 @@ class Toolchain:
             return None
 
     # -- running -----------------------------------------------------------
-    def run(self, tool: Tool, timeout: Optional[int] = None) -> CommandResult:
+    def run(self, tool: Tool, timeout: Optional[int] = None,
+            cancel: Optional[Any] = None) -> CommandResult:
+        """Run one command, killing it within a second when the run is stopped."""
         timeout = timeout or self.cfg.test_timeout
         started = time.time()
         env = dict(os.environ)
@@ -993,31 +1071,58 @@ class Toolchain:
         env.setdefault("CI", "1")
         env.setdefault("NOVA_CODING", "1")
         try:
-            proc = subprocess.run(
-                tool.command, cwd=str(self.root), capture_output=True, text=True,
-                timeout=timeout, env=env, shell=False,
+            proc = subprocess.Popen(
+                tool.command, cwd=str(self.root), stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT, text=True, env=env, shell=False,
             )
-            output = ((proc.stdout or "") + (("\n" + proc.stderr) if proc.stderr else "")).strip()
-            return CommandResult(command=tool.render(), exit_code=proc.returncode, output=output,
-                                 duration=time.time() - started, ok=proc.returncode == 0)
-        except subprocess.TimeoutExpired:
-            return CommandResult(command=tool.render(), exit_code=124, duration=time.time() - started,
-                                 output=f"Timed out after {timeout}s.", timed_out=True)
         except FileNotFoundError as exc:
-            return CommandResult(command=tool.render(), exit_code=127, duration=time.time() - started,
+            return CommandResult(command=tool.render(), exit_code=127,
+                                 duration=time.time() - started,
                                  output=f"Command not available: {exc}")
         except Exception as exc:                             # noqa: BLE001
-            return CommandResult(command=tool.render(), exit_code=1, duration=time.time() - started,
+            return CommandResult(command=tool.render(), exit_code=1,
+                                 duration=time.time() - started,
                                  output=f"{type(exc).__name__}: {exc}")
+        chunks: List[str] = []
+        reader = threading.Thread(target=lambda: chunks.append(proc.communicate()[0] or ""),
+                                  daemon=True)
+        reader.start()
+        timed_out = False
+        stopped = False
+        while reader.is_alive():
+            reader.join(0.25)
+            if cancel is not None and cancel.is_set():
+                stopped = True
+                proc.kill()
+                reader.join(5)
+                break
+            if time.time() - started > timeout:
+                timed_out = True
+                proc.kill()
+                reader.join(5)
+                break
+        output = (chunks[0] if chunks else "").strip()
+        if stopped:
+            return CommandResult(command=tool.render(), exit_code=130,
+                                 duration=time.time() - started,
+                                 output=(output + "\nStopped by the user.").strip())
+        if timed_out:
+            return CommandResult(command=tool.render(), exit_code=124,
+                                 duration=time.time() - started,
+                                 output=(output + f"\nTimed out after {timeout}s.").strip(),
+                                 timed_out=True)
+        return CommandResult(command=tool.render(), exit_code=proc.returncode or 0,
+                             output=output, duration=time.time() - started,
+                             ok=(proc.returncode or 0) == 0)
 
-    def run_tests(self) -> TestReport:
+    def run_tests(self, cancel: Optional[Any] = None) -> TestReport:
         """Run the first test command that actually exists on this machine."""
         candidates = self.detect().get("test") or []
         if not candidates:
             return TestReport(ran=False, ok=False, output="No test command discovered.")
         last: Optional[TestReport] = None
         for tool in candidates:
-            res = self.run(tool)
+            res = self.run(tool, cancel=cancel)
             missing = re.search(r"No module named|command not found|not recognized|"
                                 r"Command not available|ENOENT", res.output or "")
             # pytest exits 5 when a directory has no Python tests: that is the wrong
@@ -1034,6 +1139,58 @@ class Toolchain:
                 continue                      # try the next candidate tool
             return report
         return last or TestReport(ran=False, output="No runnable test command.")
+
+
+    # -- dependencies ------------------------------------------------------
+    def dependency_manifest(self) -> Optional[Tuple[str, str]]:
+        """The project's own declaration of what it needs, if it has one."""
+        if (self.root / "requirements.txt").is_file():
+            return ("python", "requirements.txt")
+        pyproject = self.root / "pyproject.toml"
+        if pyproject.is_file():
+            text = pyproject.read_text(encoding="utf-8", errors="replace")
+            if re.search(r"^\s*\[project\]", text, re.MULTILINE) and "dependencies" in text:
+                return ("python", "pyproject.toml")
+        if (self.root / "package.json").is_file():
+            return ("node", "package.json")
+        return None
+
+    def ensure_dependencies(self, cancel: Optional[Any] = None,
+                            progress: Optional[Callable[[str], None]] = None) -> str:
+        """Install only what the manifest declares, into the project itself.
+
+        Never an arbitrary command invented by the model: the arguments come from
+        the manifest's filename and nothing else. Python goes into <root>/.venv,
+        Node into <root>/node_modules. Nothing is installed system-wide.
+        """
+        if not self.cfg.allow_dependency_install:
+            return "Dependency install is disabled in this configuration."
+        manifest = self.dependency_manifest()
+        if not manifest:
+            return "No dependency manifest in this project, so nothing was installed."
+        kind, name = manifest
+        note = progress or (lambda message: None)
+        if kind == "python":
+            venv_dir = self.root / ".venv"
+            python = venv_dir / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+            if not python.exists():
+                note(f"creating a project-local environment in {venv_dir.name}")
+                created = self.run(Tool(kind="build",
+                                        command=[sys.executable, "-m", "venv", str(venv_dir)],
+                                        label="venv"), timeout=300, cancel=cancel)
+                if not created.ok:
+                    return f"Could not create the project environment: {created.tail(6)}"
+            command = [str(python), "-m", "pip", "install", "--disable-pip-version-check",
+                       "--no-input"]
+            command += ["-r", str(self.root / name)] if name == "requirements.txt" else ["-e", "."]
+        else:
+            command = ["npm", "install", "--no-audit", "--no-fund"]
+        note("installing from " + name)
+        result = self.run(Tool(kind="build", command=command, label=f"install {name}"),
+                          timeout=self.cfg.dependency_timeout, cancel=cancel)
+        if result.ok:
+            return f"Installed the dependencies declared in {name}."
+        return f"Installing from {name} failed (exit {result.exit_code}): {result.tail(8)}"
 
 
 class FailureParser:
@@ -1221,6 +1378,10 @@ class EditEngine:
     def _guard(self, rel: str, new_text: str) -> None:
         if is_protected(rel, self.cfg):
             raise EditRejected(f"{rel} is protected (lockfile, secret, dependency tree or VCS metadata).")
+        roots = self.cfg.work_roots or (str(self.root),)
+        verdict = safety().check_write(str(self.root / rel), roots)
+        if verdict.denied:
+            raise EditRejected(f"{rel} refused by the safety floor: {verdict.reason}.")
         if len(new_text.encode("utf-8")) > self.cfg.max_write_bytes:
             raise EditRejected(f"{rel}: write of {len(new_text)} bytes exceeds the "
                                f"{self.cfg.max_write_bytes}-byte ceiling.")
@@ -1852,9 +2013,19 @@ class CodingHarness:
         self._test_runs = 0
         self._read: set = set()
         self._dirty = False
+        self._cancel = threading.Event()
+        self._installed = False
         self._last_report: Optional[TestReport] = None
 
     # -- public ------------------------------------------------------------
+    def stop(self) -> None:
+        """Ask a running loop to stop now, mid-step, not at the next checkpoint."""
+        self._cancel.set()
+
+    @property
+    def stopped(self) -> bool:
+        return self._cancel.is_set()
+
     def run(self, task: str) -> CodingResult:
         started = time.time()
         result = CodingResult(events=self.events)
@@ -1864,8 +2035,12 @@ class CodingHarness:
             result.status = "blocked"
             result.error = str(exc)
         except HarnessError as exc:
-            result.status = "blocked" if self._blocked_reason else "failed"
-            result.error = str(exc)
+            if self._cancel.is_set():
+                result.status = "failed"
+                result.error = "Stopped by the user before the work was verified."
+            else:
+                result.status = "blocked" if self._blocked_reason else "failed"
+                result.error = str(exc)
         except KeyboardInterrupt:
             result.status = "failed"
             result.error = "Interrupted."
@@ -1958,6 +2133,8 @@ class CodingHarness:
         model = self.cfg.model
 
         while steps < self.cfg.max_steps:
+            if self._cancel.is_set():
+                raise HarnessError("Stopped by the user.")
             steps += 1
             result.steps = steps
             if len(self.engine.changes) >= self.cfg.max_edits:
@@ -1973,7 +2150,9 @@ class CodingHarness:
                                  'object: {"thought": "...", "action": "...", "args": {...}}'})
                 continue
 
-            self._event("act", f"{action} {json.dumps(args)[:300]}")
+            target = str(args.get("path") or args.get("command") or "")
+            self._event("act", f"{action} {json.dumps(args)[:300]}",
+                        target=target, step=steps, max_steps=self.cfg.max_steps)
             if action == "finish":
                 claimed = str(args.get("summary") or "")
                 break
@@ -1992,6 +2171,18 @@ class CodingHarness:
             if mutated and self.cfg.stop_on_green:
                 self._dirty = False
                 report = self._run_tests(label=f"after step {steps}")
+                if (not report.ok and not self._installed
+                        and self.cfg.allow_dependency_install
+                        and re.search(r"ModuleNotFoundError|ImportError|Cannot find module"
+                                      r"|ERR_MODULE_NOT_FOUND|no module named",
+                                      report.output or "", re.IGNORECASE)):
+                    self._installed = True
+                    self._event("install", "a dependency is missing; installing from the manifest")
+                    note = self.toolchain.ensure_dependencies(
+                        cancel=self._cancel,
+                        progress=lambda message: self._event("install", message))
+                    self._event("install", note)
+                    report = self._run_tests(label="after install")
                 result.tests_after = report
                 sig_history.append(report.signatures)
                 if report.ok:
@@ -2076,7 +2267,7 @@ class CodingHarness:
 
     def _run_tests(self, label: str = "") -> TestReport:
         self._test_runs += 1
-        report = self.toolchain.run_tests()
+        report = self.toolchain.run_tests(cancel=self._cancel)
         self._last_report = report
         state = "PASS" if report.ok else ("no tests" if not report.ran else "FAIL")
         self._event("tests", f"{label or 'run'} -> {state}"
@@ -2341,6 +2532,103 @@ def _first_json(text: str) -> Optional[Dict[str, Any]]:
 
 
 # ===========================================================================
+# 12b. BACKGROUND MODE - run it quietly, report when it settles
+# ===========================================================================
+
+class BackgroundRun:
+    """Run one coding task off the caller's thread.
+
+    The UI keeps a handle to this and reads status(); a desktop app can hide its
+    window and still be told when the work finished, stopped or failed. stop()
+    reaches the harness immediately, so it lands mid-step rather than at the end.
+    """
+
+    def __init__(self, coder: "NOVACoder",
+                 on_finish: Optional[Callable[["CodingResult"], None]] = None,
+                 on_event: Optional[Callable[[Dict[str, Any]], None]] = None) -> None:
+        self.coder = coder
+        self.on_finish = on_finish
+        self.on_event = on_event
+        self.task = ""
+        self.result: Optional[CodingResult] = None
+        self.error = ""
+        self.state = "idle"
+        self.started_at = 0.0
+        self.finished_at = 0.0
+        self._thread: Optional[threading.Thread] = None
+        self._done = threading.Event()
+
+    # -- control -----------------------------------------------------------
+    def start(self, task: str) -> "BackgroundRun":
+        if self.state == "running":
+            raise HarnessError("A background run is already in progress.")
+        self.task = str(task)
+        self.state = "running"
+        self.started_at = time.time()
+        self.result = None
+        self.error = ""
+        self._done.clear()
+        if self.on_event:
+            self.coder.harness.on_event = self._fanout
+        self._thread = threading.Thread(target=self._work, name="nova-coding-bg", daemon=True)
+        self._thread.start()
+        return self
+
+    def stop(self) -> None:
+        """Stop now. The harness kills a running test command within a second."""
+        if self.state == "running":
+            self.state = "stopping"
+            self.coder.harness.stop()
+
+    def wait(self, timeout: Optional[float] = None) -> Optional[CodingResult]:
+        self._done.wait(timeout)
+        return self.result
+
+    def status(self) -> Dict[str, Any]:
+        events = list(self.coder.harness.events)
+        return {
+            "state": self.state,
+            "task": self.task,
+            "events": len(events),
+            "stage": events[-1]["stage"] if events else "",
+            "detail": events[-1].get("detail", "") if events else "",
+            "target": events[-1].get("target", "") if events else "",
+            "elapsed": ((self.finished_at or time.time()) - self.started_at) if self.started_at else 0.0,
+            "steps": self.result.steps if self.result else 0,
+            "changes": len(self.result.changes) if self.result else 0,
+            "status": self.result.status if self.result else "",
+            "error": self.error or (self.result.error if self.result else ""),
+        }
+
+    # -- internals ---------------------------------------------------------
+    def _fanout(self, event: Dict[str, Any]) -> None:
+        try:
+            self.on_event(event)
+        except Exception:                                    # noqa: BLE001
+            pass
+
+    def _work(self) -> None:
+        try:
+            self.result = self.coder.run(self.task)
+        except Exception as exc:                             # noqa: BLE001
+            self.error = f"{type(exc).__name__}: {exc}"
+        finally:
+            self.finished_at = time.time()
+            if self.state == "stopping":
+                self.state = "stopped"
+            elif self.result is not None and self.result.status == "ok":
+                self.state = "finished"
+            else:
+                self.state = "failed"
+            self._done.set()
+            if self.on_finish and self.result is not None:
+                try:
+                    self.on_finish(self.result)
+                except Exception:                            # noqa: BLE001
+                    pass
+
+
+# ===========================================================================
 # 13. THE DROP-IN INTERFACE - what the app calls
 # ===========================================================================
 
@@ -2387,6 +2675,12 @@ class NOVACoder:
 
     def doctor(self) -> str:
         return self.harness.doctor()
+
+    def background(self, task: str,
+                   on_finish: Optional[Callable[[CodingResult], None]] = None,
+                   on_event: Optional[Callable[[Dict[str, Any]], None]] = None) -> "BackgroundRun":
+        """Start the task quietly in the background and report when it settles."""
+        return BackgroundRun(self, on_finish=on_finish, on_event=on_event).start(task)
 
     # -- convenience -------------------------------------------------------
     @property

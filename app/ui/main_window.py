@@ -38,6 +38,7 @@ from app.agent.task_supervisor import TaskSupervisor
 from app.coding.project_builder import create_project, is_project_build_request
 from app.coding.worker import CodeProjectWorker
 from app.coding.environment_worker import ProjectDependencyWorker
+from app.coding.harness_worker import CodeHarnessWorker
 
 
 class MainWindow(QWidget):
@@ -64,6 +65,8 @@ class MainWindow(QWidget):
         self.agent_planning_worker = None
         self.agent_execution_worker = None
         self.code_project_worker = None
+        self.harness_worker = None
+        self.harness_repo = ""
         self.dependency_worker = None
         self.agent_supervisor = None
         self.agent_paused = False
@@ -773,6 +776,9 @@ class MainWindow(QWidget):
         if self.code_project_worker and self.code_project_worker.isRunning():
             self.code_project_worker.cancel()
             stopped = True
+        if self.harness_worker and self.harness_worker.isRunning():
+            self.harness_worker.cancel()
+            stopped = True
         if self.dependency_worker and self.dependency_worker.isRunning():
             self.dependency_worker.cancel()
             stopped = True
@@ -969,6 +975,37 @@ class MainWindow(QWidget):
         self.code_activity_feed.setMaximumHeight(116)
         self.code_activity_feed.addItem("NOVA is idle. No applications have been launched by Code Studio.")
         layout.addWidget(self.code_activity_feed)
+
+        layout.addWidget(QLabel("FIX A PROJECT ON THIS PC · verified edits, real tests"))
+        folder_row = QHBoxLayout()
+        self.harness_folder_button = QPushButton("Choose project folder...")
+        self.harness_folder_button.clicked.connect(self.choose_harness_folder)
+        self.harness_folder_label = QLabel("No folder chosen. NOVA cannot write outside it.")
+        self.harness_folder_label.setObjectName("muted")
+        self.harness_folder_label.setWordWrap(True)
+        folder_row.addWidget(self.harness_folder_button)
+        folder_row.addWidget(self.harness_folder_label, 1)
+        layout.addLayout(folder_row)
+        self.harness_task_input = QLineEdit()
+        self.harness_task_input.setPlaceholderText(
+            "Example: fix the failing test in tests/test_cart.py, or add validation to checkout"
+        )
+        self.harness_task_input.returnPressed.connect(self.start_harness_run)
+        layout.addWidget(self.harness_task_input)
+        harness_row = QHBoxLayout()
+        self.harness_start_button = QPushButton("Fix it")
+        self.harness_start_button.clicked.connect(self.start_harness_run)
+        self.harness_stop_button = QPushButton("Stop")
+        self.harness_stop_button.setEnabled(False)
+        self.harness_stop_button.clicked.connect(self.stop_harness_run)
+        self.harness_progress = QProgressBar()
+        self.harness_progress.setRange(0, 100)
+        self.harness_progress.setValue(0)
+        self.harness_progress.setTextVisible(True)
+        harness_row.addWidget(self.harness_start_button)
+        harness_row.addWidget(self.harness_stop_button)
+        harness_row.addWidget(self.harness_progress, 1)
+        layout.addLayout(harness_row)
         return page
 
     def start_code_project(self):
@@ -1124,6 +1161,115 @@ class MainWindow(QWidget):
         self._record_code_activity("Coding task stopped or failed · " + str(message)[:180])
         self._set_orb_state("error")
         QMessageBox.warning(self, "NOVA Code Studio", message)
+
+    # -- verified coding harness -------------------------------------------
+    def choose_harness_folder(self):
+        folder = QFileDialog.getExistingDirectory(
+            self, "Choose the folder NOVA may work in"
+        )
+        if not folder:
+            return
+        self.harness_repo = folder
+        self.harness_folder_label.setText(
+            folder + " · NOVA can write only inside this folder"
+        )
+        self._record_code_activity("Work folder chosen · " + folder)
+
+    def start_harness_run(self):
+        if self.harness_worker and self.harness_worker.isRunning():
+            return
+        task = self.harness_task_input.text().strip()
+        repo = str(getattr(self, "harness_repo", "") or "")
+        if not repo or not Path(repo).is_dir():
+            QMessageBox.information(
+                self, "Choose a folder first",
+                "Sir, pick the project folder NOVA may work in. It will not write "
+                "anything outside that folder.",
+            )
+            return
+        if not task:
+            QMessageBox.information(self, "Describe the task",
+                                    "Sir, tell NOVA what to change in that project.")
+            return
+        worker = CodeHarnessWorker(repo, task, self)
+        self.harness_worker = worker
+        worker.event.connect(self.on_harness_event)
+        worker.completed.connect(self.on_harness_completed)
+        worker.failed.connect(self.on_harness_failed)
+        worker.finished.connect(lambda worker=worker: self._clear_harness_worker(worker))
+        self.harness_start_button.setEnabled(False)
+        self.harness_stop_button.setEnabled(True)
+        self.harness_progress.setValue(0)
+        self.code_project_status.setText("NOVA is mapping the project...")
+        self._record_code_activity("Coding harness started · " + task[:120])
+        self._set_orb_state("working")
+        worker.start()
+        if self.code_background_mode.isChecked():
+            self._record_code_activity(
+                "Background mode enabled by user · NOVA window hidden, work continues"
+            )
+            self.hide()
+
+    def stop_harness_run(self):
+        if self.harness_worker and self.harness_worker.isRunning():
+            self.harness_worker.cancel()
+            self.harness_stop_button.setEnabled(False)
+            self.code_project_status.setText("Stopping now...")
+            self._record_code_activity("Stop requested · the harness stops within a second")
+
+    def on_harness_event(self, event):
+        stage = str(event.get("stage", ""))
+        detail = str(event.get("detail", "") or "")
+        target = str(event.get("target", "") or "")
+        label = {
+            "map": "Mapping", "plan": "Planning", "think": "Thinking", "act": "Doing",
+            "tests": "Testing", "install": "Installing", "checkpoint": "Checkpoint",
+            "escalate": "Escalating", "budget": "Budget", "result": "Result",
+        }.get(stage, stage.title() or "Working")
+        line = f"{label} · {detail}" if detail else label
+        if target:
+            line += "  →  " + target
+        line = line[:300]
+        self.code_project_status.setText(line)
+        self._record_code_activity(line)
+        try:
+            step = int(event.get("step") or 0)
+            total = int(event.get("max_steps") or 0)
+        except (TypeError, ValueError):
+            step = total = 0
+        if total:
+            self.harness_progress.setValue(min(100, int(step * 100 / total)))
+
+    def on_harness_completed(self, result):
+        status = str(getattr(result, "status", "failed"))
+        self.code_project_preview.setPlainText(result.summary())
+        headline = {
+            "ok": "Verified · the project's tests pass after the change.",
+            "failed": "Not done · the tests still fail. The output is shown above.",
+            "unverified": "Changed, but this project has no test command to prove it.",
+            "blocked": "Needs your approval, a key, or a decision from you.",
+        }.get(status, status)
+        self.code_project_status.setText(headline)
+        self.harness_progress.setValue(100 if status == "ok" else self.harness_progress.value())
+        self._record_code_activity("Harness finished · " + status)
+        self._set_orb_state("idle" if status == "ok" else "error")
+        if status == "ok" and self.speak_replies.isChecked():
+            self.speak("Done, Sir. The tests pass.")
+
+    def on_harness_failed(self, message):
+        self.code_project_status.setText("The coding harness could not finish.")
+        self._record_code_activity("Harness error · " + str(message)[:200])
+        self._set_orb_state("error")
+        QMessageBox.warning(self, "NOVA coding harness", str(message))
+
+    def _clear_harness_worker(self, worker):
+        if self.harness_worker is worker:
+            self.harness_worker = None
+        self.harness_start_button.setEnabled(True)
+        self.harness_stop_button.setEnabled(False)
+        if self.code_background_mode.isChecked() and self.isHidden():
+            self.show_and_raise()
+            self._record_code_activity("Task finished · NOVA window restored")
 
     def _clear_code_project_worker(self, worker):
         if self.code_project_worker is worker:
@@ -2186,6 +2332,9 @@ class MainWindow(QWidget):
         if self.agent_planning_worker and self.agent_planning_worker.isRunning():
             self.agent_planning_worker.cancel()
             self.agent_planning_worker.wait()
+        if self.harness_worker and self.harness_worker.isRunning():
+            self.harness_worker.cancel()
+            self.harness_worker.wait(10000)
         if self.code_project_worker and self.code_project_worker.isRunning():
             self.code_project_worker.cancel()
             self.code_project_worker.wait()
