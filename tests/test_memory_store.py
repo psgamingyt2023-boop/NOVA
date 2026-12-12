@@ -89,3 +89,53 @@ def test_a_read_failure_returns_nothing_instead_of_raising(tmp_path, monkeypatch
     assert store.list_all() == []
     assert store.relevant("coffee") == []
     assert store.format_context("coffee") == ""
+
+
+def test_a_locked_file_is_still_recovered_on_windows(tmp_path, monkeypatch):
+    """Windows cannot rename a file another handle holds open (WinError 32).
+
+    The rename is attempted first; when it is refused the bytes are copied aside
+    and the original is emptied so a clean database can be created.
+    """
+    from pathlib import Path as _Path
+
+    from app.core.memory_store import MemoryStore
+
+    path = tmp_path / "memory.sqlite3"
+    original = b"this is not a sqlite database at all" * 50
+    path.write_bytes(original)
+
+    real_replace = _Path.replace
+
+    def refuse_rename(self, target):
+        if str(self).endswith("memory.sqlite3"):
+            raise PermissionError(32, "The process cannot access the file")
+        return real_replace(self, target)
+
+    monkeypatch.setattr(_Path, "replace", refuse_rename)
+    store = MemoryStore(path)
+    assert store.recovered_from is not None
+    assert _Path(store.recovered_from).read_bytes() == original
+    assert store.add("Prefers tea over coffee")["added"] is True
+    assert store.list_all()
+
+
+def test_an_unrecoverable_database_keeps_the_app_running(tmp_path, monkeypatch):
+    import sqlite3
+
+    from app.core.memory_store import MemoryStore
+
+    calls = {"n": 0}
+    real_create = MemoryStore._create_schema
+
+    def create(self):
+        calls["n"] += 1
+        if calls["n"] <= 2:
+            raise sqlite3.DatabaseError("file is not a database")
+        return real_create(self)
+
+    monkeypatch.setattr(MemoryStore, "_create_schema", create)
+    monkeypatch.setattr(MemoryStore, "_quarantine", lambda self, error: str(tmp_path / "aside"))
+    store = MemoryStore(tmp_path / "memory.sqlite3")
+    assert store.usable is False
+    assert store.add("Something worth keeping this session")["added"] is True

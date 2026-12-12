@@ -76,11 +76,27 @@ class MemoryStore:
         # Set when the database had to be set aside, so the UI can say so once
         # instead of pretending nothing happened.
         self.recovered_from = None
+        self.usable = True
+        self._temporary_connection = None
         try:
             self._create_schema()
         except sqlite3.DatabaseError as error:
             self.recovered_from = self._quarantine(error)
-            self._create_schema()
+            try:
+                self._create_schema()
+            except sqlite3.DatabaseError:
+                # Last resort: keep the app alive with memory that only lasts
+                # this session, and say so, instead of refusing to start.
+                log.exception("Memory database is still unusable; using a temporary one")
+                self.usable = False
+                # One shared in-memory database for this process only. It is
+                # held open because an in-memory SQLite file disappears when its
+                # last connection closes.
+                self.database_path = "file:nova-memory-%d?mode=memory&cache=shared" % id(self)
+                self._temporary_connection = sqlite3.connect(
+                    self.database_path, uri=True, timeout=10
+                )
+                self._create_schema()
 
     def _create_schema(self):
         with self._connect() as connection:
@@ -105,8 +121,16 @@ class MemoryStore:
         try:
             Path(self.database_path).replace(broken)
         except OSError:
-            log.exception("Could not move the corrupt memory database aside")
-            return str(broken)
+            # Windows refuses to rename a file another handle still holds open
+            # (WinError 32). Copy the bytes aside, then empty the original so a
+            # clean database can be created where the app expects one.
+            log.warning("Could not rename the corrupt database; copying and truncating instead")
+            try:
+                broken.write_bytes(Path(self.database_path).read_bytes())
+                Path(self.database_path).write_bytes(b"")
+            except OSError:
+                log.exception("Could not set the corrupt memory database aside")
+                return str(broken)
         for suffix in ("-wal", "-shm"):
             sidecar = Path(self.database_path + suffix)
             try:
@@ -117,8 +141,17 @@ class MemoryStore:
         return str(broken)
 
     def _connect(self):
+        if self._temporary_connection is not None:
+            return self._temporary_connection
         connection = sqlite3.connect(self.database_path, timeout=10)
-        connection.execute("PRAGMA journal_mode=WAL")
+        try:
+            if self._temporary_connection is None:
+                connection.execute("PRAGMA journal_mode=WAL")
+        except sqlite3.DatabaseError:
+            # A connection left open on a corrupt file is what made Windows
+            # refuse the rename in the first place.
+            connection.close()
+            raise
         return connection
 
     def add(self, content, category="general"):
