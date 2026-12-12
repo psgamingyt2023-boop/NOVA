@@ -4,6 +4,34 @@
 
 NOVA is a native Windows desktop assistant built with Python and PySide6.
 
+
+## Download and install (Windows)
+
+Builds are produced by GitHub Actions on `windows-latest` with Python 3.12, only
+after the full test suite passes. Open the repository's **Releases** page, take the
+newest `v*` release, download `NOVA-Setup-x64.exe` and run it. It installs for the
+current user and needs no administrator password.
+
+**Windows SmartScreen will warn once.** The installer is not code-signed, because
+signing needs a paid certificate authority certificate (roughly 200-400 USD a year
+for an OV certificate, more for EV). Click **More info**, then **Run anyway**. That
+is the honest path until a certificate is bought; a self-signed certificate would
+not remove the warning, so NOVA does not pretend one does.
+
+### Signing, when there is a certificate
+
+The workflow signs the installer with `signtool` **only when two repository secrets
+exist**. Until then it prints a warning and publishes the unsigned build.
+
+| Secret | What it holds |
+| --- | --- |
+| `WINDOWS_SIGNING_PFX_BASE64` | the `.pfx` file, base64-encoded: `base64 -w0 certificate.pfx` |
+| `WINDOWS_SIGNING_PFX_PASSWORD` | the password for that `.pfx` |
+
+The certificate is decoded on the runner, used, and deleted in the same job. It is
+never written into the repository.
+
+
 ## Offline local AI brain
 
 NOVA's primary chat engine is now **Qwen 3.5 4B through Ollama**, running on the Windows PC. It does not need a Gemini, OpenAI, or Anthropic API key, and local inference does not require Google sign-in. Optional cloud providers remain fallback routes only when configured by the owner.
