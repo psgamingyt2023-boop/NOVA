@@ -188,7 +188,26 @@ jobs:
             Windows installer for NOVA, built by GitHub Actions on `windows-latest`
             with Python 3.12, after the full test suite passed.
 
-            **What changed in this build (0.6.1)**
+            **What changed in this build (0.6.2)**
+
+            - **A first screen that says something.** NOVA used to open on a greeting in an
+              empty card. It opens on Overview now, and Overview answers four questions
+              without a click: what it is doing right now and which model is answering,
+              what is still open from before, the last thing it did for you straight out of
+              the audit log, and two buttons to start. Each of those has a line to show when
+              it has nothing, so it is never a hole. Overview was also missing from the
+              menu, so it could not be reached at all; it is in the menu now.
+            - **Nothing is a blank box.** Every list says what it will hold and what makes
+              something appear there: file search, the Defender threat list, the PC check
+              findings, both memory lists, and the open-window picker on Automation.
+            - **Checkboxes you can see.** An unchecked box was invisible against the dark
+              theme, so "Work in background" and "Open project folder when finished" read
+              as plain text. Both states are drawn now.
+            - **The theme stops drawing boxes.** The window background was painted behind
+              every label inside a panel, which showed as a darker rectangle around each
+              line of the Overview copy.
+
+            **What changed in the 0.6.1 build**
 
             - **The self-test result is readable.** The PC tools tab holds five reports:
               diagnostics, the threat list, the PC check findings, its full report and the

@@ -4,6 +4,16 @@
 
 NOVA is a native Windows desktop assistant built with Python and PySide6.
 
+## The first screen
+
+NOVA opens on Overview, and Overview answers four questions without a click: what
+it is doing right now and which model is answering, what is still open from
+before, the last thing it did for you (read straight out of the audit log), and
+where to start. Each of those has a line to show when it has nothing to say, so
+the first screen is never a greeting in an empty card. Every list in the app
+carries the same kind of line while it is empty, so a blank panel is never
+mistaken for a broken one.
+
 
 ## Coding depth
 

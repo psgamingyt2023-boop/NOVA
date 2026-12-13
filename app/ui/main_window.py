@@ -46,7 +46,9 @@ from app.core.resilience import (
 from app.core.personal_memory import PersonalMemory
 from app.core.care import CareEngine, MODES as CARE_MODES
 from app.core.memory_extract import capture_in_background
-from app.core.session_context import context_block, followup_thread_id, opening_line
+from app.core.session_context import (
+    context_block, followup_thread_id, opening_line, open_threads,
+)
 from app.ui.health_dialog import HealthDialog
 from app.platform.windows_actions import open_allowed_target, parse_local_command
 from app.platform.diagnostics import get_system_report
@@ -55,7 +57,7 @@ from app.voice.listener import VoiceListener
 from app.voice.model_download import VoiceModelDownloadWorker, MODEL_NAME
 from app.voice.speaker import SpeechWorker, VoiceWarmupWorker
 from app.ui.orb_window import OrbCanvas
-from app.ui.theme import NOVAHeroPanel
+from app.ui.theme import EmptyList, NOVAHeroPanel
 from app.agent.worker import AgentPlanningWorker, AgentExecutionWorker
 from app.agent.task_supervisor import TaskSupervisor
 from app.coding.project_builder import create_project, is_project_build_request
@@ -344,7 +346,10 @@ class MainWindow(QWidget):
         self.setStyleSheet("""
             QWidget { background: #050811; color: #EAF2FF; }
             QFrame#panel { background: #0A1221; border: 1px solid #182A45; border-radius: 18px; }
+            QFrame#panel QLabel { background: transparent; }
+            QFrame#panel QCheckBox { background: transparent; }
             QLabel#muted { color: #8298B8; }
+            QLabel#heading { color: #7FA6D6; font-size: 11px; letter-spacing: 2px; font-weight: 600; }
             QLineEdit, QPlainTextEdit { background: #0D192B; border: 1px solid #213B60; border-radius: 12px; padding: 11px; color: #F2F7FF; }
             QPushButton { background: #123D78; border: 1px solid #286BC0; border-radius: 11px; padding: 10px 16px; }
             QPushButton:hover { background: #18549D; }
@@ -365,6 +370,10 @@ class MainWindow(QWidget):
             QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0; }
             QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal { background: transparent; }
             QCheckBox { spacing: 8px; }
+            QCheckBox::indicator { width: 15px; height: 15px; border-radius: 4px; border: 1px solid #2F5B8F; background: #0D192B; }
+            QCheckBox::indicator:hover { border-color: #3E7BC4; }
+            QCheckBox::indicator:checked { background: #348FE8; border-color: #6FB6F2; }
+            QCheckBox::indicator:disabled { border-color: #22334A; background: #101A29; }
         """)
         outer = QVBoxLayout(self)
         outer.setContentsMargins(26, 22, 26, 22)
@@ -423,26 +432,67 @@ class MainWindow(QWidget):
         self.tabs.addTab(self.settings_tab, "Settings")
         self.tabs.tabBar().hide()
         self.tabs.currentChanged.connect(self._on_primary_page_changed)
-        self.tabs.setCurrentWidget(self.chat_tab)
+        self.tabs.setCurrentWidget(self.home_tab)
         outer.addWidget(self.tabs, 1)
         self.status = QLabel("Ready · local tools available")
         self.status.setObjectName("muted")
         outer.addWidget(self.status)
 
     def _build_home_tab(self):
+        # The first screen. It answers four questions without a click: what NOVA
+        # is doing, what it knows about his day, what it last did for him, and
+        # where to start. Each of those has a line to show when it has nothing,
+        # so the panel is never a hole with a greeting in it.
         page = QWidget()
         layout = QVBoxLayout(page)
+        row = QHBoxLayout()
+        row.addStretch(1)
         panel = QFrame()
         panel.setObjectName("panel")
+        panel.setMinimumWidth(560)
+        panel.setMaximumWidth(780)
         content = QVBoxLayout(panel)
-        content.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        content.setContentsMargins(34, 30, 34, 26)
+        content.setSpacing(10)
+
         welcome = QLabel("Good to see you, Sir.")
-        welcome.setFont(QFont("Segoe UI", 26, QFont.Weight.Medium))
-        welcome.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        content.addStretch()
+        welcome.setFont(QFont("Segoe UI", 24, QFont.Weight.Medium))
         content.addWidget(welcome)
-        content.addStretch()
-        layout.addWidget(panel, 1)
+
+        self.overview_now = QLabel("")
+        self.overview_now.setObjectName("muted")
+        self.overview_now.setWordWrap(True)
+        content.addWidget(self.overview_now)
+
+        content.addSpacing(14)
+        content.addWidget(self._overview_heading("YOUR DAY"))
+        self.overview_day = QLabel("")
+        self.overview_day.setWordWrap(True)
+        content.addWidget(self.overview_day)
+
+        content.addSpacing(10)
+        content.addWidget(self._overview_heading("LAST THING I DID"))
+        self.overview_last = QLabel("")
+        self.overview_last.setObjectName("muted")
+        self.overview_last.setWordWrap(True)
+        content.addWidget(self.overview_last)
+
+        content.addSpacing(14)
+        start = QHBoxLayout()
+        self.overview_ask_button = QPushButton("Ask me something")
+        self.overview_ask_button.clicked.connect(self._start_from_overview)
+        start.addWidget(self.overview_ask_button)
+        self.overview_selftest_button = QPushButton("Run the PC self-test")
+        self.overview_selftest_button.clicked.connect(self._selftest_from_overview)
+        start.addWidget(self.overview_selftest_button)
+        start.addStretch()
+        content.addLayout(start)
+
+        row.addWidget(panel, 0, Qt.AlignmentFlag.AlignVCenter)
+        row.addStretch(1)
+        layout.addStretch(1)
+        layout.addLayout(row)
+        layout.addStretch(1)
         self.google_signin_button = QPushButton("Continue with Google")
         self.google_signin_button.clicked.connect(self.configure_and_sign_in)
         self.google_signin_button.hide()
@@ -452,7 +502,105 @@ class MainWindow(QWidget):
         self.firebase_status_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.firebase_status_label.hide()
         layout.addWidget(self.firebase_status_label)
+        self._refresh_overview()
         return page
+
+    @staticmethod
+    def _overview_heading(text):
+        label = QLabel(text)
+        label.setObjectName("heading")
+        return label
+
+    def _refresh_overview(self):
+        """Recompute the three lines. Cheap, and called whenever the tab shows."""
+        if not hasattr(self, "overview_now"):
+            return
+        self.overview_now.setText(self._overview_now_line())
+        self.overview_day.setText(self._overview_day_line())
+        self.overview_last.setText(self._overview_last_line())
+
+    def _overview_now_line(self):
+        for worker, line in (
+            (self.selftest_worker, "Running the PC self-test."),
+            (self.pcscan_worker, "Running the PC check."),
+            (self.defender_worker, "Scanning with Windows Defender."),
+            (self.build_worker, "Building an app."),
+            (self.harness_worker, "Working on a project."),
+            (self.agent_execution_worker, "Running a task on this PC."),
+            (self.ai_worker, "Thinking about your question."),
+            (self.voice_worker, "Listening."),
+        ):
+            try:
+                if worker is not None and worker.isRunning():
+                    return line
+            except RuntimeError:
+                continue
+        try:
+            provider = provider_status()
+        except Exception:                                      # noqa: BLE001
+            provider = {}
+        brain = ""
+        for key, name in (
+            ("groq_configured", "Groq"),
+            ("gemini_configured", "Gemini"),
+            ("openrouter_configured", "OpenRouter"),
+            ("claude_configured", "Claude"),
+            ("openai_configured", "OpenAI"),
+        ):
+            if provider.get(key):
+                brain = name
+                break
+        if brain:
+            return f"Ready and idle · brain: {brain}."
+        return ("Ready and idle, but no model key is connected yet, so nothing can answer. "
+                "Connect a free one in the Assistant tab.")
+
+    def _overview_day_line(self):
+        try:
+            threads = open_threads(self.personal_memory, limit=2)
+        except Exception:                                      # noqa: BLE001
+            threads = []
+        if not threads:
+            return ("Nothing open from before. Tell me what you are working on and I will "
+                    "keep it here until it is done.")
+        first = " ".join(str(threads[0].get("content", "")).split())[:200]
+        extra = "" if len(threads) == 1 else f"  (+{len(threads) - 1} more open)"
+        return f"Still open from before: {first}{extra}"
+
+    def _overview_last_line(self):
+        try:
+            recent = self.audit.recent(1)
+        except Exception:                                      # noqa: BLE001
+            recent = []
+        if not recent:
+            return ("Nothing yet. Every action I take lands here, and the whole log is in "
+                    "the audit folder.")
+        row = recent[-1]
+        stamp = str(row.get("time", ""))
+        today = datetime.now().strftime("%Y-%m-%d")
+        if stamp[:10] == today:
+            when = stamp[11:16] + " today"
+        else:
+            when = stamp[:16].replace("T", " ")
+        action = str(row.get("action", "")).replace("_", " ").strip() or "an action"
+        action = action[:1].upper() + action[1:]
+        target = str(row.get("target", "")).strip()
+        line = f"{when}  ·  {action}"
+        if target:
+            line += f"  ·  {target[:90]}"
+        if row.get("decision") == "deny":
+            line += "  ·  I refused it"
+        elif not row.get("ok", True):
+            line += "  ·  it failed"
+        return line
+
+    def _start_from_overview(self):
+        self.tabs.setCurrentWidget(self.chat_tab)
+        self.chat_input.setFocus()
+
+    def _selftest_from_overview(self):
+        self.tabs.setCurrentWidget(self.tools_tab)
+        self.run_pc_selftest()
 
     def _build_chat_tab(self):
         page = QWidget()
@@ -492,6 +640,8 @@ class MainWindow(QWidget):
         layout.addWidget(self.orb_status_label)
         self.chat_view = QTextBrowser()
         self.chat_view.setOpenExternalLinks(False)
+        self.chat_view.setPlaceholderText(
+            "Ask me anything, sir. Type below, or say “Hey NOVA” if the microphone is on.")
         layout.addWidget(self.chat_view, 1)
         provider = provider_status()
         if provider["groq_configured"]:
@@ -596,10 +746,13 @@ class MainWindow(QWidget):
             self.main_orb.start_animation()
         else:
             self.main_orb.stop_animation()
+        if self.tabs.widget(index) is self.home_tab:
+            self._refresh_overview()
 
     def show_tools_menu(self):
         menu = QMenu(self)
         sections = [
+            ("Overview", self.home_tab),
             ("Assistant", self.chat_tab),
             ("Code Studio", self.code_tab),
             ("Files", self.files_tab),
@@ -1386,9 +1539,9 @@ class MainWindow(QWidget):
         self.code_project_status.setObjectName("muted")
         layout.addWidget(self.code_project_status)
         layout.addWidget(QLabel("LIVE ACTIVITY · actions NOVA has taken"))
-        self.code_activity_feed = QListWidget()
+        self.code_activity_feed = EmptyList(
+            "Actions I take appear here: an app I opened, a file I changed, a command I ran.")
         self.code_activity_feed.setMaximumHeight(116)
-        self.code_activity_feed.addItem("NOVA is idle. No applications have been launched by Code Studio.")
         layout.addWidget(self.code_activity_feed)
 
         layout.addWidget(QLabel("FIX A PROJECT ON THIS PC · verified edits, real tests"))
@@ -2317,7 +2470,9 @@ class MainWindow(QWidget):
         search_row.addWidget(self.search_input, 1)
         search_row.addWidget(search_button)
         layout.addLayout(search_row)
-        self.results = QListWidget()
+        self.results = EmptyList(
+            "Files appear here once you search. Pick a folder on the right and I index the "
+            "text inside it first; until then there is nothing to find.")
         self.results.itemDoubleClicked.connect(self.open_result)
         layout.addWidget(self.results, 1)
         hint = QLabel("Double-click a file to open it. Indexing is incremental and can be cancelled.")
@@ -2526,7 +2681,9 @@ class MainWindow(QWidget):
         self.scan_progress.setValue(0)
         self.scan_progress.setTextVisible(True)
         layout.addWidget(self.scan_progress)
-        self.threat_list = QListWidget()
+        self.threat_list = EmptyList(
+            "Threats Defender has found appear here. Press “Check Defender” first, then "
+            "“List threats”.")
         self.threat_list.setMinimumHeight(110)
         self.threat_list.setMaximumHeight(140)
         layout.addWidget(self.threat_list)
@@ -2562,7 +2719,9 @@ class MainWindow(QWidget):
         pc_row.addWidget(self.pcscan_stop_button)
         pc_row.addWidget(self.pcscan_quarantine_button)
         layout.addLayout(pc_row)
-        self.pcscan_list = QListWidget()
+        self.pcscan_list = EmptyList(
+            "Findings appear here, worst first. Press “Run PC check” to look at what starts "
+            "with Windows and what changed lately.")
         self.pcscan_list.setMinimumHeight(110)
         self.pcscan_list.setMaximumHeight(170)
         self.pcscan_list.itemSelectionChanged.connect(
@@ -2862,6 +3021,8 @@ class MainWindow(QWidget):
         layout.addLayout(browser_row)
         window_row = QHBoxLayout()
         self.window_picker = QComboBox()
+        self.window_picker.addItem("No windows listed yet — press Refresh open windows")
+        self.window_picker.setItemData(0, "", Qt.ItemDataRole.UserRole)
         refresh_windows = QPushButton("Refresh open windows")
         refresh_windows.clicked.connect(self.refresh_window_list)
         focus_window = QPushButton("Focus selected window")
@@ -2920,13 +3081,19 @@ class MainWindow(QWidget):
         try:
             titles = list_visible_windows()
             self.window_picker.clear()
-            self.window_picker.addItems(titles)
+            if titles:
+                self.window_picker.addItems(titles)
+                for index, title in enumerate(titles):
+                    self.window_picker.setItemData(index, title, Qt.ItemDataRole.UserRole)
+            else:
+                self.window_picker.addItem("No visible windows found — open one, then refresh")
+                self.window_picker.setItemData(0, "", Qt.ItemDataRole.UserRole)
             self.status.setText(f"Found {len(titles)} visible windows.")
         except Exception as error:
             QMessageBox.warning(self, "Window inspection unavailable", str(error))
 
     def focus_selected_window(self):
-        title = self.window_picker.currentText().strip()
+        title = str(self.window_picker.currentData() or "").strip()
         if not title:
             return
         if QMessageBox.question(self, "Focus application", f"Bring this window to the front?\\n\\n{title}", QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel, QMessageBox.StandardButton.Cancel) != QMessageBox.StandardButton.Yes:
@@ -3011,7 +3178,8 @@ class MainWindow(QWidget):
         row.addWidget(delete)
         row.addStretch()
         layout.addLayout(row)
-        self.memory_list = QListWidget()
+        self.memory_list = EmptyList(
+            "Facts I have kept appear here. Say “remember that …” and it lands in this list.")
         layout.addWidget(self.memory_list, 1)
         self.memory_status = QLabel("No memories loaded.")
         self.memory_status.setObjectName("muted")
@@ -3046,7 +3214,9 @@ class MainWindow(QWidget):
         backup_row.addWidget(restore)
         backup_row.addStretch()
         layout.addLayout(backup_row)
-        self.personal_list = QListWidget()
+        self.personal_list = EmptyList(
+            "People, preferences, open threads and days appear here. I fill this as we talk, "
+            "and you can edit or delete any row.")
         layout.addWidget(self.personal_list, 1)
         self.personal_status = QLabel("")
         self.personal_status.setObjectName("muted")
@@ -3063,7 +3233,10 @@ class MainWindow(QWidget):
             item = QListWidgetItem(f"{memory['content']}  ·  {memory['category']}")
             item.setData(Qt.ItemDataRole.UserRole, memory["id"])
             self.memory_list.addItem(item)
-        self.memory_status.setText(f"{self.memory_list.count()} locally saved memory/memories.")
+        self.memory_status.setText(
+            f"{self.memory_list.count()} locally saved memory/memories."
+            if self.memory_list.count()
+            else "Nothing saved yet. Say “remember that …” and it appears above.")
         self.refresh_personal_memories()
 
     def delete_selected_memory(self):

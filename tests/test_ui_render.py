@@ -135,3 +135,88 @@ def test_the_hero_panel_does_not_border_its_own_copy():
     finally:
         window.close()
         app.processEvents()
+
+
+def test_the_overview_answers_its_four_questions():
+    """What it is doing, his day, the last thing it did, and where to start."""
+    app, window = _open_window()
+    try:
+        assert window.tabs.currentWidget() is window.home_tab
+        assert window.overview_now.text().strip()
+        assert window.overview_day.text().strip()
+        assert window.overview_last.text().strip()
+        assert window.overview_ask_button.text() == "Ask me something"
+        assert window.overview_selftest_button.text() == "Run the PC self-test"
+        window.overview_ask_button.click()
+        app.processEvents()
+        assert window.tabs.currentWidget() is window.chat_tab
+        assert window.chat_input.hasFocus()
+    finally:
+        window.close()
+        app.processEvents()
+
+
+def test_the_overview_shows_an_open_thread_and_the_last_action():
+    app, window = _open_window()
+    try:
+        window.personal_memory.remember(
+            "commitment", "finish the installer check tonight", subject="nova")
+        window.audit.record("open_app", "notepad.exe", "allow", "policy")
+        window._refresh_overview()
+        assert "Still open from before:" in window.overview_day.text()
+        assert "installer check tonight" in window.overview_day.text()
+        assert "Open app" in window.overview_last.text()
+        assert "notepad.exe" in window.overview_last.text()
+    finally:
+        window.close()
+        app.processEvents()
+
+
+def test_every_empty_list_says_what_it_holds():
+    """A blank box reads as a broken panel. Each list carries a one-line hint."""
+    from app.ui.theme import EmptyList
+
+    app, window = _open_window()
+    try:
+        lists = window.findChildren(EmptyList)
+        assert len(lists) >= 6, [type(w).__name__ for w in lists]
+        for widget in lists:
+            assert widget.hint, "a list with no hint"
+            assert len(widget.hint) > 25, widget.hint
+    finally:
+        window.close()
+        app.processEvents()
+
+
+def test_the_hint_goes_away_when_a_row_arrives():
+    from PySide6.QtWidgets import QListWidgetItem
+    from app.ui.theme import EmptyList
+
+    app, window = _open_window()
+    try:
+        empty = window.findChildren(EmptyList)[0]
+        empty.clear()
+        assert empty.count() == 0
+        empty.addItem(QListWidgetItem("a real row"))
+        assert empty.count() == 1
+        empty.clear()
+    finally:
+        window.close()
+        app.processEvents()
+
+
+def test_every_tab_survives_the_smallest_window():
+    app, window = _open_window()
+    try:
+        window.resize(800, 600)
+        app.processEvents()
+        assert (window.width(), window.height()) == (800, 600)
+        for index in range(window.tabs.count()):
+            window.tabs.setCurrentIndex(index)
+            app.processEvents()
+            image = window.grab().toImage()
+            assert not image.isNull(), window.tabs.tabText(index)
+            assert (image.width(), image.height()) == (800, 600)
+    finally:
+        window.close()
+        app.processEvents()

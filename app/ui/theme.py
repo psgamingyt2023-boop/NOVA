@@ -3,7 +3,7 @@ import math
 
 from PySide6.QtCore import Qt, QTimer, QRectF
 from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPen, QRadialGradient
-from PySide6.QtWidgets import QWidget
+from PySide6.QtWidgets import QListWidget, QWidget
 
 
 class NOVAHeroPanel(QWidget):
@@ -80,3 +80,36 @@ class NOVAHeroPanel(QWidget):
 
         painter.setPen(QPen(QColor(110, 190, 255, 90), 1))
         painter.drawLine(18, h - 1, w - 18, h - 1)
+
+
+class EmptyList(QListWidget):
+    """A list that says what it will hold while it holds nothing.
+
+    A blank box leaves the user wondering whether the panel is broken. The hint
+    is painted in the muted colour and disappears the moment a row arrives, so
+    it never competes with real content.
+    """
+
+    HINT_COLOR = QColor("#6C819F")
+
+    def __init__(self, hint, parent=None):
+        super().__init__(parent)
+        self.hint = " ".join(str(hint).split())
+
+    def set_hint(self, hint):
+        self.hint = " ".join(str(hint).split())
+        self.viewport().update()
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if self.count() or not self.hint:
+            return
+        painter = QPainter(self.viewport())
+        painter.setPen(self.HINT_COLOR)
+        rect = self.viewport().rect().adjusted(12, 10, -14, -10)
+        painter.drawText(
+            rect,
+            int(Qt.TextFlag.TextWordWrap) | int(Qt.AlignmentFlag.AlignLeft)
+            | int(Qt.AlignmentFlag.AlignTop),
+            self.hint,
+        )
