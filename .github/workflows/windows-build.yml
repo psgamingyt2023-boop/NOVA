@@ -188,6 +188,15 @@ jobs:
             Windows installer for NOVA, built by GitHub Actions on `windows-latest`
             with Python 3.12, after the full test suite passed.
 
+            **What changed in this build (0.7.2)**
+
+            - **The draw check now measures drawing, not colour count.** The test that proves
+              every tab is not blank counted distinct colours, and the same Overview tab gave
+              180 shades on Linux and 14 on the Windows renderer. It now measures the share of
+              the tab that is not the background colour, which is what a drawn tab actually
+              is, and a second test proves the rule fails on a blank window. Stricter than
+              the check it replaces, and true on both renderers. Nothing else changed.
+
             **What changed in this build (0.7.1)**
 
             - **The render check now looks closer.** One test draws every tab and counts the

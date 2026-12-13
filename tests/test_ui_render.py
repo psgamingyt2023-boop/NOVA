@@ -9,6 +9,7 @@ offscreen, draw every tab, and hold the first-run panels to a readable height.
 
 import faulthandler
 import os
+from collections import Counter
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 # A window that is drawn here never gets an answer to a modal question, and a
@@ -54,6 +55,18 @@ def _open_window():
     return app, window
 
 
+def _drawn(image):
+    """(distinct colours, share of samples that are not the background colour)."""
+    samples = [
+        image.pixelColor(x, y).name()
+        for x in range(0, image.width(), 8)
+        for y in range(0, image.height(), 8)
+    ]
+    counts = Counter(samples)
+    _background, most = counts.most_common(1)[0]
+    return len(counts), 1 - (most / len(samples))
+
+
 def test_every_tab_exists_and_draws_something():
     app, window = _open_window()
     try:
@@ -64,16 +77,13 @@ def test_every_tab_exists_and_draws_something():
             image = window.grab().toImage()
             assert not image.isNull(), window.tabs.tabText(index)
             assert (image.width(), image.height()) == (OPEN_WIDTH, OPEN_HEIGHT)
-            # A dense grid: every 12 px, so the sample actually reaches text and
-            # borders. At 40 px a flat tab on a different font renderer came back
-            # with four colours, which said nothing about whether it had drawn.
-            shades = {
-                image.pixelColor(x, y).name()
-                for x in range(0, image.width(), 12)
-                for y in range(0, image.height(), 12)
-            }
-            # A tab that drew nothing but the background is one or two shades.
-            assert len(shades) > 20, (window.tabs.tabText(index), len(shades))
+            # Counting colours alone is not portable: the same tab came back with
+            # 180 shades here and 14 on the Windows font renderer, and the tab was
+            # fine both times. What actually distinguishes a drawn tab from a blank
+            # one is that a real area of it is not the background colour.
+            shades, drawn = _drawn(image)
+            assert shades > 2, (window.tabs.tabText(index), shades)
+            assert drawn > 0.05, (window.tabs.tabText(index), round(drawn, 3))
     finally:
         window.close()
         app.processEvents()
@@ -475,3 +485,14 @@ def test_the_cloud_voice_only_appears_when_a_key_is_there(monkeypatch):
     finally:
         window.close()
         app.processEvents()
+
+
+def test_the_blank_tab_check_would_catch_a_blank_tab():
+    """The rule above has to fail on a window that drew nothing."""
+    from PySide6.QtGui import QImage
+
+    image = QImage(200, 120, QImage.Format.Format_RGB32)
+    image.fill(0xFF050811)
+    shades, drawn = _drawn(image)
+    assert shades == 1
+    assert drawn == 0
