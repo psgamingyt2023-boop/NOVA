@@ -70,7 +70,9 @@ def test_claude_request_uses_system_personality(monkeypatch):
 
     monkeypatch.setattr(providers, "_post_json", fake_post)
     assert providers.ask_claude("Hello") == "Ready, Sir."
-    assert "Address the user as Sir" in captured["system"]
+    # The persona document owns the style; the built prompt must carry it.
+    assert "sir" in captured["system"].lower()
+    assert "Hinglish" in captured["system"]
 
 
 def test_local_llama_is_off_by_default(monkeypatch):

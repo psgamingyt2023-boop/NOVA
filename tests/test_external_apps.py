@@ -8,6 +8,8 @@ import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from pathlib import Path
+
 import pytest
 
 from app.core.audit_log import AuditLog
@@ -348,7 +350,11 @@ class FakeCoder:
         return type("Result", (), {"status": self._status, "changes": self._changes})()
 
 
-def test_the_coding_agent_opens_the_editor_and_follows_each_change(tmp_path, audit):
+def test_the_coding_agent_opens_the_editor_and_follows_each_change(tmp_path, audit, monkeypatch):
+    # The choreography is what is under test, not whether the CI runner happens to
+    # have VS Code installed, so the editor is declared present.
+    monkeypatch.setattr(coding_agent.apps, "is_installed", lambda profile: True)
+    monkeypatch.setattr(coding_agent.apps, "launch", lambda *a, **k: 4242)
     repo = tmp_path / "proj"
     repo.mkdir()
     opened = []
@@ -363,7 +369,7 @@ def test_the_coding_agent_opens_the_editor_and_follows_each_change(tmp_path, aud
     result = agent.run("fix the failing test")
     assert result.status == "ok"
     assert opened[0][0] == str(repo)                       # the project first
-    assert opened[1][0].endswith("app/main.py")            # then the changed file
+    assert Path(opened[1][0]).parts[-2:] == ("app", "main.py")   # then the changed file
     assert any("Changed app/main.py" in step for step in result.steps)
 
 

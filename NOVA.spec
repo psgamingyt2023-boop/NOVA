@@ -1,7 +1,15 @@
 from PyInstaller.utils.hooks import collect_all, collect_submodules
 from pathlib import Path
 
-datas = [("app/assets/nova_logo.svg", "app/assets"), ("THIRD_PARTY_NOTICES.md", ".")]
+datas = [
+    ("app/assets/nova_logo.svg", "app/assets"),
+    ("app/assets/nova_icon.svg", "app/assets"),
+    ("app/assets/nova.ico", "app/assets"),
+    *[(f"app/assets/nova-{size}.png", "app/assets")
+      for size in (16, 24, 32, 48, 64, 128, 256, 512)],
+    ("THIRD_PARTY_NOTICES.md", "."),
+    ("docs/persona.md", "docs"),
+]
 voice_asset_dir = Path("app/assets/voices")
 if voice_asset_dir.is_dir():
     datas.extend((str(item), "app/assets/voices") for item in voice_asset_dir.iterdir() if item.is_file())
@@ -37,6 +45,7 @@ exe = EXE(
     strip=False,
     upx=True,
     console=False,
+    icon="app/assets/nova.ico",
 )
 coll = COLLECT(
     exe, a.binaries, a.datas,

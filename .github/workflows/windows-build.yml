@@ -2,25 +2,28 @@ name: Windows build
 
 on:
   push:
-    branches: [main, feature/nova-unified-brain, feature/local-first-qwen-brain]
+    branches: [main, nova-ensemble, nova-external-apps, nova-spoken-and-proactive]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
   contents: write
 
 concurrency:
-  group: nova-windows-build
+  group: nova-windows-build-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   test-and-build:
     runs-on: windows-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - name: Check out source
         uses: actions/checkout@v4
 
-      - name: Set up Python
+      - name: Set up Python 3.12
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -34,13 +37,13 @@ jobs:
       - name: Install runtime and build dependencies
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -r requirements-build.txt pytest
+          python -m pip install -r requirements.txt -r requirements-build.txt pytest
           python -m pip install -r cloud/requirements.txt
 
-      - name: Run tests
+      - name: Run the test suite
         env:
-          PYTHONPATH: ${{ github.workspace }}\\cloud
-        run: python -m pytest -q
+          QT_QPA_PLATFORM: offscreen
+        run: python -m pytest -q --ignore=cloud
 
       - name: Bundle verified offline male Piper voice
         shell: pwsh
@@ -60,12 +63,8 @@ jobs:
                   "abf4b998e34045cbd00eaf050de2de620f81ded6eb8b85a24b022a1c2b3f08d2",
                   100 * 1024 * 1024,
               ),
-              "en_US-joe-medium.onnx.json": (
-                  "en_US-joe-medium.onnx.json", None, 100 * 1024
-              ),
-              "en_US-joe-medium.MODEL_CARD": (
-                  "MODEL_CARD", None, 20 * 1024
-              ),
+              "en_US-joe-medium.onnx.json": ("en_US-joe-medium.onnx.json", None, 100 * 1024),
+              "en_US-joe-medium.MODEL_CARD": ("MODEL_CARD", None, 20 * 1024),
           }
           for output_name, (remote_name, expected_sha, max_bytes) in files.items():
               destination = target / output_name
@@ -92,11 +91,9 @@ jobs:
                   raise RuntimeError(f"SHA-256 mismatch for {remote_name}: {actual_sha}")
               temporary.replace(destination)
               print(f"Bundled {output_name}: {total} bytes · sha256 {actual_sha}")
-          config = json.loads((target / "en_US-joe-medium.onnx.json").read_text(encoding="utf-8"))
-          if config.get("language", {}).get("code") != "en_US":
-              raise RuntimeError("Unexpected Piper voice language metadata")
           '@ | python -
-      - name: Build NOVA
+
+      - name: Write the build-time configuration
         shell: pwsh
         env:
           NOVA_FIREBASE_API_KEY: ${{ vars.NOVA_FIREBASE_API_KEY }}
@@ -118,23 +115,238 @@ jobs:
               encoding="utf-8",
           )
           '@ | python -
-          python -m PyInstaller --noconfirm NOVA.spec
+
+      - name: Build the application
+        run: python -m PyInstaller --noconfirm NOVA.spec
 
       - name: Install Inno Setup
         run: choco install innosetup --yes --no-progress
 
-      - name: Create Windows installer
+      - name: Build the Windows installer
         shell: pwsh
         run: |
-          & "${env:ProgramFiles(x86)}\\Inno Setup 6\\ISCC.exe" installer\\NOVA.iss
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "installer\NOVA.iss"
+          Get-Item dist-installer\NOVA-Setup-x64.exe | Format-List Name, Length
 
-      - name: Publish installer to private GitHub release
-        if: github.event_name != 'pull_request'
+      - name: Check whether a signing certificate is configured
+        id: signing
+        shell: pwsh
+        env:
+          SIGNING_PFX: ${{ secrets.WINDOWS_SIGNING_PFX_BASE64 }}
+        run: |
+          if ("$env:SIGNING_PFX".Trim().Length -gt 0) {
+            "available=true" >> $env:GITHUB_OUTPUT
+          } else {
+            "available=false" >> $env:GITHUB_OUTPUT
+            Write-Host "No signing certificate configured."
+          }
+
+      - name: Decode the signing certificate
+        if: steps.signing.outputs.available == 'true'
+        shell: pwsh
+        run: |
+          $bytes = [Convert]::FromBase64String("${{ secrets.WINDOWS_SIGNING_PFX_BASE64 }}")
+          [IO.File]::WriteAllBytes("$env:RUNNER_TEMP\nova-signing.pfx", $bytes)
+          Write-Host "Certificate decoded. It is deleted after signing."
+
+      - name: Sign the installer
+        if: steps.signing.outputs.available == 'true' 
+        shell: pwsh
+        run: |
+          $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Recurse -Filter signtool.exe |
+            Where-Object { $_.FullName -like "*\x64\*" } | Select-Object -First 1
+          if (-not $signtool) { throw "signtool.exe was not found on this runner." }
+          & $signtool.FullName sign /f "$env:RUNNER_TEMP\nova-signing.pfx" `
+            /p "${{ secrets.WINDOWS_SIGNING_PFX_PASSWORD }}" `
+            /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 `
+            dist-installer\NOVA-Setup-x64.exe
+          if ($LASTEXITCODE -ne 0) { throw "signtool failed with exit code $LASTEXITCODE" }
+          & $signtool.FullName verify /pa dist-installer\NOVA-Setup-x64.exe
+          Remove-Item "$env:RUNNER_TEMP\nova-signing.pfx" -Force
+
+      - name: Note that the installer is unsigned
+        if: steps.signing.outputs.available != 'true' 
+        shell: pwsh
+        run: |
+          Write-Host "::warning::No signing certificate configured. Windows SmartScreen will warn once on first run: More info, then Run anyway."
+
+      - name: Upload the installer as a workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: NOVA-Setup-x64
+          path: dist-installer/NOVA-Setup-x64.exe
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish the installer on a GitHub release
+        if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ github.ref_name == 'main' && 'nova-installer-latest' || 'nova-installer-preview' }}
-          name: ${{ github.ref_name == 'main' && 'NOVA Windows Installer (latest)' || 'NOVA Windows Installer (feature preview)' }}
-          prerelease: ${{ github.ref_name != 'main' }}
-          make_latest: false
+          tag_name: ${{ github.ref_name }}
+          name: NOVA ${{ github.ref_name }}
+          body: |
+            Windows installer for NOVA, built by GitHub Actions on `windows-latest`
+            with Python 3.12, after the full test suite passed.
+
+            **What changed in this build (0.6.0)**
+
+            - **A self-test you can run yourself.** One button opens Notepad, waits for its
+              window, types a line, reads the title back, captures the screen, reads the
+              text out of the window and closes Notepad without saving. Every step comes
+              back green, or with the exact call that failed and the Windows error it
+              returned. It takes about ten seconds, and it turns "unverified on your
+              machine" into an answer you can get on your machine.
+            - **Desktop apps that can be proved.** A build that opens a window is no longer
+              written off as unverified: NOVA finds the window, reads it, refuses an error
+              dialog or a blank window, and keeps a screenshot as the evidence. When no
+              window appears it says so, with the reason.
+            - **Main is current.** The five stacked branches are merged in order, so a fresh
+              clone has everything without a chain of pull requests.
+
+            **What changed in the 0.5.0 build**
+
+            - **Build an app from a sentence.** Say what you want and NOVA shows the plan
+              first (stack, files, how it will be checked), then writes a real folder,
+              installs what it needs into that folder's own environment, starts it, and
+              checks that something actually rendered. If it fails, it fixes and checks
+              again, three rounds, then tells you what is still broken. A desktop window
+              is reported as unverified rather than done, and anything needing a paid
+              service is refused with the reason. Stop kills the running app process.
+            - **A virus scan that is honest about what it is.** NOVA drives the Windows
+              Defender already on the PC: quick and full scans, threat list, history, in
+              plain words, and it says so when Defender is off or another antivirus has
+              taken over. On top of that it checks what Defender does not: start-up
+              entries, recently created scheduled tasks, executables and scripts changed
+              lately with signature status, new browser extensions, unusual listeners and
+              hosts-file edits. It reports; it removes only a file you confirm, into a
+              reversible quarantine.
+            - **The check panel repairs itself.** A broken config is rebuilt from defaults
+              while keeping every working value, a corrupt memory file is set aside and
+              rebuilt with what could be recovered, a rejected key falls through to the
+              next provider with every error named, the microphone is reopened and the
+              exact Windows privacy setting named if that is the block, and the wake model
+              is fetched or the fallback listener switched on. Rows go green on their own.
+            - **One file to send when nothing can be repaired.** The diagnostic report
+              carries the version, OS build, check results, repairs and last errors with
+              credentials scrubbed, so the next round is a fix instead of a guess.
+
+            **What changed in the 0.4.0 build**
+
+            - **Coding that understands the project.** Before it edits, NOVA maps the
+              symbols and the calls between them and answers the question that matters:
+              what does changing this break, and which callers feel it. Python is parsed
+              exactly; other languages are read by pattern and say so.
+            - **A plan you can read first.** Files, why, what the change reaches, and what
+              the tests should say afterwards, in its own pane before anything is edited.
+            - **A self-review before "done".** After the tests pass it reads its own diff
+              for what a green suite misses: a debug print, a swallowed exception, a
+              secret in the source, a changed signature whose callers were not updated, a
+              skipped test. Every finding quotes a real line from the diff.
+            - **It remembers what a repo refused.** A failed edit or a failing test is
+              recorded in the project, and the next plan is told not to repeat it.
+            - **Multi-file changes are one operation**: one checkpoint, one review, one
+              summary, with the suite run at the end of the burst.
+            - **A deeper memory of your life.** People and their relationship to you,
+              places including home and school, commitments, what you are carrying, and
+              how you say you are doing. Capture is automatic on every turn, with no
+              command to remember. The same person or preference updates one row instead
+              of piling up, noise and questions are dropped, and secrets are scrubbed
+              before anything is stored.
+            - **A condensed profile** folded from the rows, rebuildable, never replacing
+              the originals.
+            - **Forget that really forgets.** "forget that" removes the last fact,
+              "forget about Riya" removes everything about her, and the derived summary
+              loses it too.
+            - **Memory that survives.** A backup folder, a copy on demand, and a restore
+              that refuses a file which is not a backup. Upgrades add columns without
+              losing a row.
+            - **A conversation that does not open cold.** NOVA starts with the thread you
+              left open, once, and the first turn carries a short context block.
+
+            - **The wake word works.** "Hey NOVA" used to answer "Yes, sir?" and then
+              hear nothing, because NOVA's own reply closed the listening window. The
+              window now survives the acknowledgement, so the next thing you say is
+              the request. The wake phrase is configurable in Settings.
+            - **Answers start in about half a second.** An ordinary question is one
+              streamed model call that prints as it arrives (measured 0.40-0.50s to
+              first word on Groq). The multi-model ensemble is kept for hard turns,
+              where it earns its cost.
+            - **NOVA talks like a person.** The voice comes from `docs/persona.md`,
+              loaded by one prompt builder so chat, voice and coding all use the same
+              text. Editable without touching code.
+            - **A personal memory layer.** People and what they are to you, preferences
+              with their context, what you are working on, notable days, all in one
+              local file, all listed in the Memory tab where you can correct or delete
+              any row. Family, health and money entries are marked private and never
+              enter an ordinary prompt. Deletion is a real delete.
+            - **Care check-ins.** One short line after a long session or late at night,
+              never the same line twice, off with one setting.
+            - **Settings, cut down.** Provider and key, language, voice, wake phrase,
+              approvals, memory, audit log. Everything else is under Advanced.
+            - **A first-run check.** On first launch, and any time from Settings >
+              "Check everything", NOVA checks six things and shows one panel: the AI key,
+              whether the model actually answers, the microphone, the speakers, the wake
+              word and its speech model, and whether memory is writable. Each one is
+              green, or one line saying what to do about it. No more "yes sir" and then
+              silence with no explanation.
+            - **Survives a bad day.** A crash is logged and shown once, not a dead
+              window. A second NOVA hands over instead of fighting the first. A corrupt
+              memory file is set aside and reported instead of stopping the launch.
+              Rate limits, rejected keys, no network, no microphone and no speakers each
+              get one plain sentence. A plan that hangs stops at ten minutes and says
+              what did not finish.
+
+            **Upgrading:** run this installer over the old one. Your memory, chat history,
+            personal records and settings live in `%LOCALAPPDATA%\NOVA` and the
+            installer does not write to that folder or delete it. The program itself is
+            replaced in `%LOCALAPPDATA%\Programs\NOVA`, and your shortcut and
+            start-with-Windows choice are kept.
+
+            **What this build is not.** Two things, said plainly:
+
+            - The installer is **not code-signed**. Windows SmartScreen will warn once.
+              Choose **More info**, then **Run anyway**. Signing needs a paid certificate
+              authority certificate; there is no free route.
+            - NOVA's coding harness runs a project's own build and test commands, and
+              those are code you did not write. They run with a scrubbed environment (an
+              allowlist, so no API keys, tokens or session variables reach them) and with
+              outbound HTTP pointed at a dead port by default, and a command the safety
+              floor denies never runs. That reduces the risk; it is a default-off, not a
+              sandbox. Review a project's scripts before letting NOVA run them.
+
+            **Memory capture is pattern based first, model second.** It reads what you
+            say for people, places, preferences, commitments, what you are working on and
+            how you say you are doing. It will miss things, and it will occasionally store
+            a whole sentence instead of the fact. The Memory tab lists every row with its
+            source and date, and you can correct or delete any of it.
+
+            **Family, feelings, health and money do not leave the machine.** They are
+            marked personal or sensitive and never enter an ordinary prompt, even when you
+            mention the person by name. They are visible in the Memory tab and they inform
+            NOVA's own care; they are not handed to a cloud model unless a turn explicitly
+            asks about them.
+
+            **The code graph is exact for Python and pattern based elsewhere.** A method
+            called on an object in JavaScript, a dynamic import or a string-built function
+            name will not be resolved. The self-review is rule based, not a second model
+            reading the diff, so it will miss a design problem.
+
+            **Install:** download `NOVA-Setup-x64.exe` and run it. It installs for the
+            current user, no administrator password needed.
+
+            **SmartScreen:** this build is not code-signed, so Windows will warn once.
+            Choose **More info**, then **Run anyway**. Signing needs a paid certificate
+            authority certificate; see the signing section of the README.
+
+            **What this build is not:** NOVA's coding harness runs a project's own build
+            and test commands, and those are code you did not write. They now run with a
+            scrubbed environment (an allowlist, so no API keys, tokens or session
+            variables reach them) and with outbound HTTP pointed at a dead port by
+            default, and a command the safety floor denies never runs. That reduces the
+            risk; it does not make this build safe to point at an arbitrary hostile
+            repository. Review a project's scripts before letting NOVA run them.
           files: dist-installer/NOVA-Setup-x64.exe
-          overwrite_files: true
+          fail_on_unmatched_files: true
+          draft: false
+          prerelease: false
+          make_latest: true

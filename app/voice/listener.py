@@ -1,9 +1,14 @@
-"""Opt-in offline Hey NOVA listener using Vosk + sounddevice.
+"""Opt-in offline wake-word listener using Vosk + sounddevice.
 
 Audio stays on this PC. Listening starts only after the user enables it and a
 local Vosk model is available. The selected microphone is shared with the
 microphone diagnostic setting so the two features cannot silently use
 different input devices.
+
+The wake phrase opens a short conversation window: NOVA acknowledges out loud,
+then the next thing the user says is the actual request. That window used to be
+destroyed by NOVA's own acknowledgement, which is why "Hey NOVA" answered
+"Yes, sir?" and then heard nothing.
 """
 import json
 import os
@@ -12,15 +17,93 @@ import time
 
 from PySide6.QtCore import QSettings, QThread, Signal
 
+from app.core.resilience import explain_audio_error
+
+DEFAULT_WAKE_PHRASE = "hey nova"
+# How long the conversation stays open after the wake phrase. Long enough to
+# say a sentence after a one-word acknowledgement, short enough that ordinary
+# background speech is not mistaken for a command.
+AWAKE_WINDOW_SECONDS = 12.0
+
+# The offline recogniser is a small English model, so it spells the product name
+# in a few predictable ways. Only the wake word itself needs aliases.
+WAKE_WORD_ALIASES = {
+    "nova": ("nova", "noah", "noba", "novah"),
+}
+
+
+def normalize_phrase(value):
+    """Lowercase, strip punctuation and collapse whitespace for matching."""
+    text = re.sub(r"[^a-z0-9 ]", " ", str(value or "").lower())
+    return " ".join(text.split())
+
+
+def _wake_words(wake_phrase=DEFAULT_WAKE_PHRASE):
+    words = normalize_phrase(wake_phrase).split()
+    return words or DEFAULT_WAKE_PHRASE.split()
+
+
+def wake_variants(wake_phrase=DEFAULT_WAKE_PHRASE):
+    """Every accepted spelling of the wake phrase, used as the Vosk vocabulary."""
+    variants = [""]
+    for word in _wake_words(wake_phrase):
+        options = WAKE_WORD_ALIASES.get(word, (word,))
+        variants = [(prefix + " " + option).strip() for prefix in variants for option in options]
+    return variants or [DEFAULT_WAKE_PHRASE]
+
+
+def wake_pattern(wake_phrase=DEFAULT_WAKE_PHRASE):
+    parts = []
+    for word in _wake_words(wake_phrase):
+        options = WAKE_WORD_ALIASES.get(word, (word,))
+        parts.append("(?:" + "|".join(re.escape(option) for option in options) + ")")
+    return re.compile(r"\b" + r"\s+".join(parts) + r"\b")
+
 
 def is_stop_phrase(phrase):
     normalized = " ".join(str(phrase).lower().split())
     return bool(re.search(r"\b(?:nova\s+stop|stop\s+nova)\b", normalized))
 
-def is_wake_phrase(phrase):
-    """Match the intended wake phrase plus common English ASR variants."""
-    normalized = " ".join(str(phrase).lower().split())
-    return bool(re.search(r"\bhey\s+(?:nova|noah|noba)\b", normalized))
+
+def is_wake_phrase(phrase, wake_phrase=DEFAULT_WAKE_PHRASE):
+    """Match the configured wake phrase plus the usual ASR misspellings."""
+    return bool(wake_pattern(wake_phrase).search(normalize_phrase(phrase)))
+
+
+class WakeGate:
+    """The conversation window opened by the wake phrase.
+
+    Kept separate from the audio loop so the behaviour can be tested without a
+    microphone: wake opens the window, NOVA speaking must not close it, and only
+    a delivered command (or the timeout) closes it.
+    """
+
+    def __init__(self, window_seconds=AWAKE_WINDOW_SECONDS, clock=time.monotonic):
+        self.window_seconds = float(window_seconds)
+        self._clock = clock
+        self._awake_until = 0.0
+        self._armed = False
+
+    def wake(self):
+        self._armed = True
+        self._awake_until = self._clock() + self.window_seconds
+
+    def speech_started(self):
+        """NOVA is talking. The window stays open but must not run out meanwhile."""
+        if self._armed:
+            self._awake_until = float("inf")
+
+    def speech_finished(self):
+        """NOVA stopped talking: give the user the full window from now."""
+        if self._armed:
+            self._awake_until = self._clock() + self.window_seconds
+
+    def is_awake(self):
+        return self._armed and self._clock() <= self._awake_until
+
+    def consume(self):
+        self._armed = False
+        self._awake_until = 0.0
 
 
 def choose_input_format(sounddevice, device_index=None):
@@ -62,20 +145,67 @@ class VoiceListener(QThread):
     status_changed = Signal(str)
     failed = Signal(str)
 
-    def __init__(self, model_path, device_index=None, parent=None):
+    def __init__(self, model_path, device_index=None, parent=None, wake_phrase=None):
         super().__init__(parent)
         self.model_path = model_path
         self.device_index = device_index
+        self.wake_phrase = wake_phrase or DEFAULT_WAKE_PHRASE
         self._stop = False
         self._speech_active = False
+        self._flush = False
+        self.gate = WakeGate()
 
     def stop(self):
         self._stop = True
 
+    def set_wake_phrase(self, wake_phrase):
+        value = " ".join(str(wake_phrase or "").split())
+        self.wake_phrase = value or DEFAULT_WAKE_PHRASE
+
     def set_speech_active(self, active):
-        # The UI toggles this while NOVA speaks so the microphone cannot
-        # mistake its own TTS output for the user's next command.
-        self._speech_active = bool(active)
+        # The UI toggles this while NOVA speaks so the microphone cannot mistake
+        # its own TTS output for the user's next command. The conversation window
+        # survives the acknowledgement and is re-armed when NOVA stops talking.
+        active = bool(active)
+        if active and not self._speech_active:
+            self.gate.speech_started()
+        if self._speech_active and not active:
+            self._flush = True
+            self.gate.speech_finished()
+        self._speech_active = active
+
+    def _clean(self, result_text):
+        return normalize_phrase(result_text)
+
+    def handle_phrase(self, phrase, pattern=None):
+        """One recognised phrase in, the events it deserves out.
+
+        Extracted from the audio loop on purpose: the wake-phrase bug lived in
+        the ordering between this decision and NOVA's own acknowledgement, and
+        this method is what the end-to-end test drives without a microphone.
+        Returns True when the phrase contained the wake word.
+        """
+        pattern = pattern or wake_pattern(self.wake_phrase)
+        text = self._clean(phrase)
+        if not text:
+            return False
+        match = pattern.search(text)
+        if match:
+            remainder = text[match.end():].strip()
+            self.gate.wake()
+            self.wake_detected.emit(bool(remainder))
+            if remainder:
+                self.gate.consume()
+                self.command_recognized.emit(remainder)
+            return True
+        if is_stop_phrase(text):
+            self.gate.consume()
+            self.command_recognized.emit("nova stop")
+            return False
+        if self.gate.is_awake():
+            self.gate.consume()
+            self.command_recognized.emit(text)
+        return False
 
     def run(self):
         try:
@@ -94,6 +224,11 @@ class VoiceListener(QThread):
                     except (TypeError, ValueError):
                         device_index = None
 
+            saved_phrase = QSettings("NOVA", "NOVA").value("voice/wake_phrase", "", str)
+            if saved_phrase:
+                self.set_wake_phrase(saved_phrase)
+            pattern = wake_pattern(self.wake_phrase)
+
             sample_rate = choose_input_format(sd, device_index)
             self.status_changed.emit("Loading offline speech model...")
             model = Model(self.model_path)
@@ -101,8 +236,7 @@ class VoiceListener(QThread):
             # Restrict the always-on recogniser to the wake phrase so that a
             # general speech model does not have to guess "NOVA" from its full vocabulary.
             wake_recognizer = KaldiRecognizer(
-                model, sample_rate,
-                json.dumps(["hey nova", "hey noah", "hey noba", "[unk]"])
+                model, sample_rate, json.dumps(wake_variants(self.wake_phrase) + ["[unk]"])
             )
             device_label = "Windows default microphone"
             try:
@@ -111,10 +245,9 @@ class VoiceListener(QThread):
             except Exception:
                 pass
             self.status_changed.emit(
-                "Listening locally on " + device_label + ' for "Hey NOVA"…'
+                'Listening locally on ' + device_label + ' for "' + self.wake_phrase + '"...'
             )
 
-            awake_until = 0.0
             blocksize = max(512, int(sample_rate * 0.08))
             with sd.RawInputStream(
                 device=device_index,
@@ -133,63 +266,40 @@ class VoiceListener(QThread):
                         raise
                     if overflowed:
                         continue
+                    if self._flush:
+                        # NOVA just stopped speaking; drop its own voice from the
+                        # buffers so it is not heard as the user's next request.
+                        recognizer.Reset()
+                        wake_recognizer.Reset()
+                        self._flush = False
 
                     audio = bytes(data)
                     if self._speech_active:
                         # While NOVA speaks, only the local stop command is active.
+                        # The awake window is deliberately left alone here.
                         if recognizer.AcceptWaveform(audio):
-                            result = json.loads(recognizer.Result())
-                            phrase = re.sub(
-                                r"[^a-z0-9 ]", " ", result.get("text", "").lower()
-                            )
-                            phrase = " ".join(phrase.split())
-                            if is_stop_phrase(phrase):
+                            phrase = self._clean(json.loads(recognizer.Result()).get("text", ""))
+                            if phrase and is_stop_phrase(phrase):
+                                self.gate.consume()
                                 self.command_recognized.emit("nova stop")
-                        recognizer.Reset()
-                        wake_recognizer.Reset()
-                        awake_until = 0.0
+                            recognizer.Reset()
                         continue
 
-                    wake_handled = False
+                    handled = False
                     if recognizer.AcceptWaveform(audio):
-                        result = json.loads(recognizer.Result())
-                        phrase = re.sub(
-                            r"[^a-z0-9 ]", " ", result.get("text", "").lower()
-                        )
-                        phrase = " ".join(phrase.split())
+                        phrase = self._clean(json.loads(recognizer.Result()).get("text", ""))
                         if phrase:
-                            match = re.search(
-                                r"\bhey\s+(?:nova|noah|noba)\b", phrase
-                            )
-                            if match:
-                                remainder = phrase[match.end():].strip()
-                                self.wake_detected.emit(bool(remainder))
-                                wake_handled = True
-                                if remainder:
-                                    self.command_recognized.emit(remainder)
-                                    awake_until = 0.0
-                                else:
-                                    awake_until = time.monotonic() + 8.0
-                            elif is_stop_phrase(phrase):
-                                self.command_recognized.emit("nova stop")
-                                awake_until = 0.0
-                            elif time.monotonic() <= awake_until:
-                                self.command_recognized.emit(phrase)
-                                awake_until = 0.0
+                            handled = self.handle_phrase(phrase, pattern)
                         recognizer.Reset()
 
-                    if not wake_handled and wake_recognizer.AcceptWaveform(audio):
-                        wake_result = json.loads(wake_recognizer.Result())
-                        wake_text = re.sub(
-                            r"[^a-z0-9 ]", " ", wake_result.get("text", "").lower()
-                        )
-                        wake_text = " ".join(wake_text.split())
-                        if is_wake_phrase(wake_text):
+                    if not handled and wake_recognizer.AcceptWaveform(audio):
+                        wake_text = self._clean(json.loads(wake_recognizer.Result()).get("text", ""))
+                        if wake_text and pattern.search(wake_text):
+                            self.gate.wake()
                             self.wake_detected.emit(False)
-                            awake_until = time.monotonic() + 8.0
                             recognizer.Reset()
                         wake_recognizer.Reset()
         except Exception as error:
-            self.failed.emit("Offline voice is unavailable: " + str(error))
+            self.failed.emit(explain_audio_error("Voice is unavailable: " + str(error)))
         finally:
             self.status_changed.emit("Voice listening stopped.")

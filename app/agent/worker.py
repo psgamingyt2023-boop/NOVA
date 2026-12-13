@@ -3,7 +3,7 @@ from PySide6.QtCore import QThread, Signal
 from threading import Event
 
 from app.agent.actions import build_action_registry
-from app.agent.executor import AgentExecutor
+from app.agent.executor import AgentExecutor, AgentRunResult
 from app.agent.task_supervisor import TaskSupervisor
 from app.brain import BrainRequest, ModelRole, NOVABrain
 from app.brain.provider_adapter import TaskPlanningRouter
@@ -52,10 +52,10 @@ class AgentExecutionWorker(QThread):
     completed = Signal(object)
     progress = Signal(int, int, str)
 
-    def __init__(self, plan, supervisor=None, parent=None):
+    def __init__(self, plan, supervisor=None, parent=None, max_seconds=600.0):
         super().__init__(parent)
         self.plan = plan
-        self.supervisor = supervisor or TaskSupervisor()
+        self.supervisor = supervisor or TaskSupervisor(max_seconds=max_seconds)
 
     def stop(self):
         self.supervisor.stop()
@@ -77,5 +77,13 @@ class AgentExecutionWorker(QThread):
             ),
             max_steps=12,
         )
+        self.supervisor.start_clock()
         result = executor.run(self.plan.steps)
+        if getattr(self.supervisor, "expired", False) and result.status == "stopped":
+            minutes = int(self.supervisor.max_seconds // 60) or 1
+            result = AgentRunResult(
+                "stopped", result.completed, result.failed_step,
+                "Stopped after the %d minute limit. The step that was running did "
+                "not finish, and nothing further was started." % minutes,
+            )
         self.completed.emit(result)

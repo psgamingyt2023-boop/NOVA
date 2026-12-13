@@ -4,6 +4,87 @@
 
 NOVA is a native Windows desktop assistant built with Python and PySide6.
 
+
+## Coding depth
+
+The coding harness maps the project's symbols and calls before it edits, shows a
+plan with the files, the impact and the expected test outcome, reviews its own
+diff for what a green suite misses, and remembers what this repo already refused.
+See [docs/CODING_DEPTH.md](docs/CODING_DEPTH.md).
+
+## Build an app from a sentence
+
+Say what you want. NOVA shows the plan first: the stack, the files, the command
+that starts it, and how it will be checked. Then it writes a real folder, installs
+dependencies into that folder's own environment, starts it, and checks that
+something actually rendered. If it fails it fixes and checks again, three rounds,
+then says what is still broken. A desktop window comes back "unverified" because a
+window needs a screen, and a plan that needs a paid service is refused with the
+reason. Stop kills the running app process. See [docs/APP_BUILDING.md](docs/APP_BUILDING.md).
+
+## Virus scan and the second opinion
+
+NOVA drives the Windows Defender already on the PC: quick and full scans, threat
+list, history, in plain words, and it says so plainly when Defender is off or
+another antivirus has taken over. It also checks what Defender does not: start-up
+entries, recently created scheduled tasks, executables and scripts changed lately
+with signature status, new browser extensions, unusual listeners, hosts-file edits.
+It reports, and removes only a file you confirm, into a reversible quarantine. This
+is not an antivirus of its own. See [docs/PC_SCAN.md](docs/PC_SCAN.md).
+
+## A self-test you can run yourself
+
+One button opens Notepad, types a line, reads the window back, captures the screen
+and closes Notepad without saving, then reports every step green or the exact call
+that failed with the Windows error. About ten seconds, and it is the first thing to
+run after installing. See [docs/SELF_TEST.md](docs/SELF_TEST.md).
+
+## The check panel repairs itself
+
+A broken config is rebuilt from defaults while keeping every working value, a
+corrupt memory file is set aside and rebuilt with whatever could be recovered, a
+rejected key falls through to the next provider with each error named, the
+microphone is reopened and the exact Windows privacy setting named if that is the
+block, and the wake model is fetched or the fallback listener switched on. Rows go
+green without a click. What cannot be repaired becomes one diagnostic report file
+with the version, OS build, check results and last errors with credentials
+scrubbed. See [docs/SELF_REPAIR.md](docs/SELF_REPAIR.md).
+
+## Personal memory
+
+NOVA keeps a structured, local record of people, preferences, what you are
+working on and notable days, and shows you every row of it in the Memory tab.
+Family, health and money details are marked private and never enter an ordinary
+prompt; only relevant facts are retrieved, never the whole store. Deletion is a
+real delete. See [docs/PERSONAL_MEMORY.md](docs/PERSONAL_MEMORY.md).
+
+## Download and install (Windows)
+
+Builds are produced by GitHub Actions on `windows-latest` with Python 3.12, only
+after the full test suite passes. Open the repository's **Releases** page, take the
+newest `v*` release, download `NOVA-Setup-x64.exe` and run it. It installs for the
+current user and needs no administrator password.
+
+**Windows SmartScreen will warn once.** The installer is not code-signed, because
+signing needs a paid certificate authority certificate (roughly 200-400 USD a year
+for an OV certificate, more for EV). Click **More info**, then **Run anyway**. That
+is the honest path until a certificate is bought; a self-signed certificate would
+not remove the warning, so NOVA does not pretend one does.
+
+### Signing, when there is a certificate
+
+The workflow signs the installer with `signtool` **only when two repository secrets
+exist**. Until then it prints a warning and publishes the unsigned build.
+
+| Secret | What it holds |
+| --- | --- |
+| `WINDOWS_SIGNING_PFX_BASE64` | the `.pfx` file, base64-encoded: `base64 -w0 certificate.pfx` |
+| `WINDOWS_SIGNING_PFX_PASSWORD` | the password for that `.pfx` |
+
+The certificate is decoded on the runner, used, and deleted in the same job. It is
+never written into the repository.
+
+
 ## Offline local AI brain
 
 NOVA's primary chat engine is now **Qwen 3.5 4B through Ollama**, running on the Windows PC. It does not need a Gemini, OpenAI, or Anthropic API key, and local inference does not require Google sign-in. Optional cloud providers remain fallback routes only when configured by the owner.
