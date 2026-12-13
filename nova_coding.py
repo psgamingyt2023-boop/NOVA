@@ -96,6 +96,10 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
+
+from app.coding.code_graph import build_graph, names_in
+from app.coding.failure_memory import FailureMemory
+from app.coding.self_review import review_diff
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 
@@ -134,6 +138,10 @@ class Config:
     max_steps: int = 40                      # hard ceiling on model turns
     max_edits: int = 60                      # hard ceiling on file mutations
     max_test_runs: int = 12                  # hard ceiling on verification runs
+    # Edits applied before the suite runs. A change that spans files is one
+    # operation, not a ping-pong of unrelated edits, so the burst is verified
+    # together. 1 restores a test run after every single edit.
+    test_batch: int = 3
     max_context_chars: int = 90_000          # prompt budget for the repo map
     max_file_read_chars: int = 24_000        # one read_file call
     max_repo_files: int = 4000               # walk ceiling
@@ -258,6 +266,10 @@ class Plan:
     steps: List[str] = field(default_factory=list)
     files: List[str] = field(default_factory=list)
     risk: str = "reversible"
+    # What the change reaches beyond the edited line, from the code graph.
+    impact: str = ""
+    # What the tests are expected to say afterwards, in plain words.
+    expected: str = ""
 
     def render(self) -> str:
         out = [f"Goal: {self.goal}"]
@@ -265,6 +277,12 @@ class Plan:
             out.append(f"  {i}. {s}")
         if self.files:
             out.append("Files: " + ", ".join(self.files))
+        if self.impact:
+            out.append("")
+            out.append(self.impact)
+        if self.expected:
+            out.append("")
+            out.append("Expected after the change: " + self.expected)
         return "\n".join(out)
 
 
@@ -282,6 +300,7 @@ class CodingResult:
     plan: Optional[Plan] = None
     checkpoint: str = ""
     duration: float = 0.0
+    review: Any = None
 
     @property
     def ok(self) -> bool:
@@ -312,6 +331,8 @@ class CodingResult:
                         "", "Last output:", t.tail(30)]
         elif self.tests_before and not self.tests_before.ran:
             out += ["", "Tests: no test command could be discovered in this project."]
+        if self.review is not None and getattr(self.review, "findings", None):
+            out += ["", self.review.render()]
         if self.error:
             out += ["", f"Reason: {self.error}"]
         if self.checkpoint:
@@ -2235,7 +2256,10 @@ class CodingHarness:
         self._dirty = False
         self._cancel = threading.Event()
         self._installed = False
+        self._edits_since_test = 0
         self._last_report: Optional[TestReport] = None
+        self.graph = None
+        self.failures = FailureMemory(self.root)
 
     # -- public ------------------------------------------------------------
     def stop(self) -> None:
@@ -2328,12 +2352,29 @@ class CodingHarness:
         self.toolchain.detect()
         self._event("map", f"{len(self.repo_map.files)} files, stack "
                            f"{', '.join(self.repo_map.stack()) or 'none'}")
+        try:
+            self.graph = build_graph(self.root, files=self.repo_map.code_files())
+            call_sites = sum(len(v) for v in self.graph.calls.values())
+            self._event(
+                "graph",
+                f"{len(self.graph.symbols)} symbols, {call_sites} call sites"
+                + ("" if self.graph.exact else " (patterns only)"),
+            )
+        except Exception as exc:                             # noqa: BLE001
+            # A graph is help, not a requirement. Say so and carry on.
+            self.graph = None
+            self._event("graph", f"skipped: {type(exc).__name__}: {exc}")
 
         tests_before: Optional[TestReport] = None
         if self.cfg.verify_before_edit:
             tests_before = self._run_tests(label="baseline")
         result.tests_before = tests_before
         baseline_text = self._baseline_text(tests_before)
+        # A green tree can take a burst of edits before it is checked again: a
+        # change that spans files is one operation. A red tree is a repair loop,
+        # where every edit has to be measured, so the batch is one.
+        green_start = tests_before is None or tests_before.ok
+        batch_size = max(1, int(self.cfg.test_batch)) if green_start else 1
 
         plan = self._make_plan(task, baseline_text)
         result.plan = plan
@@ -2398,7 +2439,11 @@ class CodingHarness:
                 self._event("output", output[-6000:], command=target)
             self._append_exchange(messages, reply, action, output)
 
-            if mutated and self.cfg.stop_on_green:
+            if mutated:
+                self._edits_since_test += 1
+            if (mutated and self.cfg.stop_on_green
+                    and self._edits_since_test >= batch_size):
+                self._edits_since_test = 0
                 self._dirty = False
                 report = self._run_tests(label=f"after step {steps}")
                 if (not report.ok and not self._installed
@@ -2439,6 +2484,14 @@ class CodingHarness:
         if self.engine.changes and (final is None or not final.ok or self._dirty):
             final = self._run_tests(label="final")
         result.tests_after = final or tests_before
+        self._self_review(result)
+        if final is not None and not final.ok:
+            for failure in (final.failures or [])[:5]:
+                try:
+                    self.failures.record(str(getattr(failure, "path", "") or ""),
+                                         "test", failure.render())
+                except Exception:                            # noqa: BLE001
+                    pass
         self._decide(result, tests_before, final, claimed, task)
         self._event("result", f"{result.status}: {result.error or 'verified'}")
 
@@ -2563,8 +2616,50 @@ class CodingHarness:
             data = {}
         steps = [str(s)[:200] for s in (data.get("steps") or []) if str(s).strip()]
         files = [str(f)[:200] for f in (data.get("files") or []) if str(f).strip()]
+        impact = ""
+        if self.graph is not None:
+            try:
+                impact = self.graph.render(names_in(task), budget=1400)
+            except Exception:                                # noqa: BLE001
+                impact = ""
+        advice = ""
+        try:
+            advice = self.failures.advice(files or [])
+        except Exception:                                    # noqa: BLE001
+            advice = ""
+        if advice:
+            impact = (impact + "\n\n" if impact else "") + advice
         return Plan(goal=str(data.get("goal") or task)[:300], steps=steps[:8],
-                    files=files[:12], risk=str(data.get("risk") or "reversible"))
+                    files=files[:12], risk=str(data.get("risk") or "reversible"),
+                    impact=impact, expected=self._expected_text(baseline))
+
+    @staticmethod
+    def _expected_text(baseline: str) -> str:
+        """What the tests should say afterwards, in words a person can check."""
+        text = (baseline or "").lower()
+        if "no test command" in text:
+            return ("no test command was found, so this run cannot be verified. NOVA will "
+                    "say so rather than claim success.")
+        if "fail" in text:
+            return ("the failures in the baseline must be gone, and nothing that passed "
+                    "before may fail afterwards.")
+        return ("the suite passes now, so it must still pass afterwards, with no test "
+                "skipped or deleted to get there.")
+
+    def _self_review(self, result: CodingResult) -> None:
+        """Read the run's own diff before the word done is used."""
+        if not self.engine.changes:
+            return
+        diff = "\n".join(self._change_diff(change) for change in self.engine.changes)
+        try:
+            review = review_diff(diff, graph=self.graph,
+                                 touched_files=[change.path for change in self.engine.changes])
+        except Exception as exc:                             # noqa: BLE001
+            self._event("review", f"skipped: {type(exc).__name__}: {exc}")
+            return
+        result.review = review
+        self._event("review", review.render(), findings=len(review.findings),
+                    fixes=len(review.fixes))
 
     @staticmethod
     def _parse_action(reply: Reply) -> Tuple[str, Dict[str, Any], str]:
@@ -2657,6 +2752,10 @@ class CodingHarness:
             return (f"Unknown tool {name!r}. Available: "
                     + ", ".join(t["name"] for t in TOOLS)), False
         except EditRejected as exc:
+            try:
+                self.failures.record(str(args.get("path") or ""), name, str(exc))
+            except Exception:                                # noqa: BLE001
+                pass
             return f"EDIT REJECTED - {exc}", False
         except HarnessError as exc:
             return f"ERROR - {exc}", False

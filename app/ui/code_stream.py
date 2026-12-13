@@ -196,10 +196,22 @@ class CodeStreamView(QWidget):
         bottom.addWidget(self.output)
         bottom.setSizes([520, 480])
 
+        # The plan is read before anything changes, so it gets its own pane
+        # instead of scrolling away in the activity list.
+        self.plan_box = QPlainTextEdit()
+        self.plan_box.setReadOnly(True)
+        self.plan_box.setMaximumHeight(130)
+        self.plan_box.setFont(QFont("Consolas", 9))
+        self.plan_box.setPlaceholderText(
+            "The plan appears here before anything changes: files, why, and what the "
+            "tests should say afterwards."
+        )
+
         vertical = QSplitter(Qt.Orientation.Vertical)
         vertical.addWidget(top)
+        vertical.addWidget(self.plan_box)
         vertical.addWidget(bottom)
-        vertical.setSizes([420, 180])
+        vertical.setSizes([380, 130, 170])
         layout.addWidget(vertical, 1)
 
         self._stream_path = ""
@@ -264,6 +276,19 @@ class CodeStreamView(QWidget):
             return
         self.activity.addItem(line[:300])
         self.activity.scrollToBottom()
+
+    def show_plan(self, text: str) -> None:
+        self.plan_box.setPlainText(str(text or "").strip())
+        self._set_status("Plan ready · read it before the first edit")
+        self.add_activity("Plan shown")
+
+    def show_review(self, text: str) -> None:
+        body = str(text or "").strip()
+        if not body:
+            return
+        self.plan_box.appendPlainText("\n" + body)
+        self._set_status("Self-review · " + body.splitlines()[0][:120])
+        self.add_activity(body.splitlines()[0][:300])
 
     def add_output(self, text: str) -> None:
         if not text:

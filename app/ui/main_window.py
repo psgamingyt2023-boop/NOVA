@@ -41,6 +41,8 @@ from app.core.resilience import (
 )
 from app.core.personal_memory import PersonalMemory
 from app.core.care import CareEngine, MODES as CARE_MODES
+from app.core.memory_extract import capture_in_background
+from app.core.session_context import context_block, followup_thread_id, opening_line
 from app.ui.health_dialog import HealthDialog
 from app.platform.windows_actions import open_allowed_target, parse_local_command
 from app.platform.diagnostics import get_system_report
@@ -146,6 +148,22 @@ class MainWindow(QWidget):
         self._build_ui()
         self._set_orb_state("idle")
         self._restore_chat()
+        self._session_context = ""
+        if self.settings.value("memory/personal_enabled", True, bool):
+            try:
+                self._session_context = context_block(self.personal_memory)
+                last_followup = self.settings.value("session/last_followup", "", str)
+                line = opening_line(self.personal_memory, last_followup=last_followup)
+                if line:
+                    # Never open cold when there is something to follow up on.
+                    self._append_chat("NOVA", line)
+                    self.chat_history.append({"role": "assistant", "content": line})
+                    self._save_chat()
+                    self.settings.setValue(
+                        "session/last_followup", followup_thread_id(self.personal_memory)
+                    )
+            except Exception:                                  # noqa: BLE001
+                self._session_context = ""
         if getattr(self.memory_store, "recovered_from", None):
             # Say it once, plainly. Silently forgetting is the thing that would
             # make this feel like spyware.
@@ -688,6 +706,47 @@ class MainWindow(QWidget):
                 self.status.setText("All local memories cleared.")
             self.chat_input.clear()
             return
+        if normalized_prompt in ("forget that", "forget the last thing", "forget last"):
+            removed = None
+            if self.settings.value("memory/personal_enabled", True, bool):
+                try:
+                    removed = self.personal_memory.forget_last()
+                except Exception:                              # noqa: BLE001
+                    removed = None
+            message = ("Forgotten: " + str(removed)[:100]) if removed else "Nothing to forget, sir."
+            self._append_chat("Sir", prompt)
+            self._append_chat("NOVA", message)
+            self.refresh_memories()
+            self.chat_input.clear()
+            self.status.setText(message)
+            if self.speak_replies.isChecked():
+                self.speak(message)
+            return
+        if normalized_prompt.startswith(("forget about ", "forget ")) and (
+            normalized_prompt not in ("forget all memories", "forget everything")
+        ):
+            term = prompt
+            for prefix in ("forget about ", "Forget about ", "forget ", "Forget "):
+                if term.startswith(prefix):
+                    term = term[len(prefix):]
+                    break
+            term = term.strip().strip("?. ")
+            count = 0
+            if term and self.settings.value("memory/personal_enabled", True, bool):
+                try:
+                    count = self.personal_memory.forget_about(term)
+                except Exception:                              # noqa: BLE001
+                    count = 0
+            message = ("Removed %d thing(s) about %s." % (count, term) if count
+                       else "I had nothing about %s." % term)
+            self._append_chat("Sir", prompt)
+            self._append_chat("NOVA", message)
+            self.refresh_memories()
+            self.chat_input.clear()
+            self.status.setText(message)
+            if self.speak_replies.isChecked():
+                self.speak(message)
+            return
         candidate = suggest_memory(prompt) if self.memory_suggestions.isChecked() else None
         if candidate:
             remember_answer = QMessageBox.question(
@@ -788,15 +847,22 @@ class MainWindow(QWidget):
         self._set_orb_state("thinking")
         memory_context = self.memory_store.format_context(prompt)
         if self.settings.value("memory/personal_enabled", True, bool):
+            personal_context = ""
             try:
-                self.personal_memory.capture_from_message(prompt, source="said")
-                # Only normal-sensitivity rows travel; family, health and money
-                # stay on this machine unless a turn explicitly asks for them.
+                # Automatic, quiet, every turn. No command, no announcement.
+                captured = self.personal_memory.capture_from_message(prompt, source="said")
+                # Only normal-sensitivity rows travel; family, feelings, health
+                # and money stay on this machine unless a turn asks for them.
                 personal_context = self.personal_memory.format_context(prompt)
+                if (not captured and self.settings.value("memory/model_capture", True, bool)):
+                    capture_in_background(self.personal_memory, prompt)
             except Exception:                                  # noqa: BLE001
                 personal_context = ""
             if personal_context:
                 memory_context = (memory_context + "\n\n" + personal_context).strip()
+        if self._session_context:
+            memory_context = (memory_context + "\n\n" + self._session_context).strip()
+            self._session_context = ""
         request_prompt = language_instruction(self.language_mode) + "\n\n" + prompt + ("\n\n" + memory_context if memory_context else "")
         # Two paths, chosen before any network call. A plain question takes one
         # streamed request and starts printing words in a few hundred
@@ -1689,10 +1755,17 @@ class MainWindow(QWidget):
             )
         if stage in ("output", "tests") and event.get("output"):
             self.code_stream.add_output(str(event["output"]))
+        if stage == "plan" and detail:
+            self.code_stream.show_plan(detail)
+        if stage == "review" and detail:
+            self.code_stream.show_review(detail)
+        if stage == "graph":
+            self.code_stream.add_activity("Code graph · " + detail[:200])
         label = {
             "map": "Mapping", "plan": "Planning", "think": "Thinking", "act": "Doing",
             "tests": "Testing", "install": "Installing", "checkpoint": "Checkpoint",
             "escalate": "Escalating", "budget": "Budget", "result": "Result",
+            "graph": "Mapping calls", "review": "Self-review",
         }.get(stage, stage.title() or "Working")
         line = f"{label} · {detail}" if detail else label
         if target:
@@ -2355,6 +2428,23 @@ class MainWindow(QWidget):
         people_row.addWidget(edit_people)
         people_row.addWidget(forget_people)
         layout.addLayout(people_row)
+        self.memory_summary_label = QLabel("")
+        self.memory_summary_label.setObjectName("muted")
+        self.memory_summary_label.setWordWrap(True)
+        layout.addWidget(self.memory_summary_label)
+        backup_row = QHBoxLayout()
+        back_up = QPushButton("Back up memory")
+        back_up.setToolTip("Write a copy of the memory database to your backup folder.")
+        back_up.clicked.connect(self.backup_memory)
+        choose_backup = QPushButton("Backup folder")
+        choose_backup.clicked.connect(self.choose_backup_folder)
+        restore = QPushButton("Restore from backup")
+        restore.clicked.connect(self.restore_memory_backup)
+        backup_row.addWidget(back_up)
+        backup_row.addWidget(choose_backup)
+        backup_row.addWidget(restore)
+        backup_row.addStretch()
+        layout.addLayout(backup_row)
         self.personal_list = QListWidget()
         layout.addWidget(self.personal_list, 1)
         self.personal_status = QLabel("")
@@ -2400,6 +2490,7 @@ class MainWindow(QWidget):
             label = f"[{row['kind']}] {row['content']}"
             if row["subject"]:
                 label += f"  ·  {row['subject']}"
+            label += "  ·  said " + str(row.get("stated_at", ""))[:10]
             if row["sensitivity"] != "normal":
                 label += f"  ·  {row['sensitivity']} (not sent to the model)"
             item = QListWidgetItem(label)
@@ -2409,6 +2500,13 @@ class MainWindow(QWidget):
             f"{self.personal_list.count()} personal record(s). Stored at "
             + str(getattr(self.personal_memory, "database_path", ""))
         )
+        if hasattr(self, "memory_summary_label"):
+            try:
+                self.memory_summary_label.setText(
+                    self.personal_memory.summary_text(budget=700) or "Nothing remembered yet."
+                )
+            except Exception:                                  # noqa: BLE001
+                self.memory_summary_label.setText("The summary could not be built.")
 
     def edit_selected_personal_memory(self):
         item = self.personal_list.currentItem()
@@ -2822,6 +2920,53 @@ class MainWindow(QWidget):
         self.mic_device.currentIndexChanged.connect(self.save_microphone_selection)
         self.refresh_microphone_devices()
         return page
+
+    def backup_memory(self):
+        folder = self.settings.value("memory/backup_dir", "", str)
+        if not folder:
+            self.choose_backup_folder()
+            folder = self.settings.value("memory/backup_dir", "", str)
+        if not folder:
+            return
+        try:
+            target = self.personal_memory.backup_to(folder)
+        except Exception as error:                             # noqa: BLE001
+            QMessageBox.warning(self, "Backup failed", str(error))
+            return
+        self.status.setText("Memory backed up to " + str(target))
+
+    def choose_backup_folder(self):
+        folder = QFileDialog.getExistingDirectory(self, "Folder for memory backups")
+        if not folder:
+            return
+        self.settings.setValue("memory/backup_dir", folder)
+        self.personal_memory.set_backup_dir(folder)
+        self.status.setText("Memory backups go to " + folder)
+
+    def restore_memory_backup(self):
+        folder = self.settings.value("memory/backup_dir", "", str)
+        latest = self.personal_memory.latest_backup(folder) if folder else None
+        if not latest:
+            QMessageBox.information(
+                self, "No backup",
+                "Pick a backup folder first, or no backup has been made yet.",
+            )
+            return
+        answer = QMessageBox.question(
+            self, "Restore memory?",
+            "Replace what NOVA remembers now with the backup from " + str(latest) + "?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            self.personal_memory.restore_from(latest)
+        except Exception as error:                             # noqa: BLE001
+            QMessageBox.warning(self, "Restore failed", str(error))
+            return
+        self.refresh_memories()
+        self.status.setText("Memory restored from " + str(latest))
 
     def _on_care_mode_changed(self, _index=None):
         choice = str(self.care_mode.currentData() or "rarely")
