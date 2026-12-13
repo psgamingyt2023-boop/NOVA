@@ -2,6 +2,7 @@ import html
 import json
 import logging
 import os
+import re
 import time
 from pathlib import Path
 
@@ -52,6 +53,7 @@ from app.core.resilience import (
     clip_text, friendly_provider_error, friendly_speech_error,
 )
 from app.core.personal_memory import PersonalMemory
+from app.core.study import StudyStore, build_plan
 from app.core.care import CareEngine, MODES as CARE_MODES
 from app.core.memory_extract import capture_in_background
 from app.core.session_context import (
@@ -120,6 +122,7 @@ class MainWindow(QWidget):
         os.environ["NOVA_ENSEMBLE_MODE"] = str(
             self.settings.value("intelligence/ensemble", "hard") or "hard")
         self.answer_bridge = VoiceAnswerBridge(self)
+        self.study = StudyStore(self.app_data_dir / "study.sqlite3")
         self.repo_worker = None
         self.screenshot_worker = None
         self.screenshot_fix_worker = None
@@ -470,6 +473,8 @@ class MainWindow(QWidget):
         self.tabs.addTab(self.cloud_tab, "Cloud tasks")
         self.memory_tab = self._build_memory_tab()
         self.tabs.addTab(self.memory_tab, "Memory")
+        self.study_tab = self._build_study_tab()
+        self.tabs.addTab(self.study_tab, "Study")
         self.settings_tab = self._build_settings_tab()
         self.tabs.addTab(self.settings_tab, "Settings")
         self.tabs.tabBar().hide()
@@ -813,6 +818,7 @@ class MainWindow(QWidget):
             ("Automation", self.automation_tab),
             ("Cloud tasks", self.cloud_tab),
             ("Memory", self.memory_tab),
+            ("Study", self.study_tab),
             ("Settings", self.settings_tab),
         ]
         for label, page in sections:
@@ -984,6 +990,198 @@ class MainWindow(QWidget):
         self._change_setting("privacy/cloud_ai_consent", True)
         self.cloud_permission_button.setVisible(True)
         return True
+
+    # -- study -------------------------------------------------------------
+    def _build_study_tab(self):
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        panel = QFrame()
+        panel.setObjectName("panel")
+        panel_layout = QVBoxLayout(panel)
+        heading = QLabel("STUDY")
+        heading.setObjectName("heading")
+        panel_layout.addWidget(heading)
+        intro = QLabel(
+            "What you have to learn and when it is due. The plan below is built from "
+            "your own list, nothing else.")
+        intro.setObjectName("muted")
+        intro.setWordWrap(True)
+        panel_layout.addWidget(intro)
+
+        entry = QHBoxLayout()
+        self.study_subject_input = QLineEdit()
+        self.study_subject_input.setPlaceholderText("Subject")
+        self.study_subject_input.setMaximumWidth(180)
+        self.study_topic_input = QLineEdit()
+        self.study_topic_input.setPlaceholderText("What you have to learn")
+        self.study_topic_input.returnPressed.connect(self.add_study_topic)
+        self.study_due_input = QLineEdit()
+        self.study_due_input.setPlaceholderText("Due 2026-12-20")
+        self.study_due_input.setMaximumWidth(150)
+        add = QPushButton("Add")
+        add.clicked.connect(self.add_study_topic)
+        entry.addWidget(self.study_subject_input)
+        entry.addWidget(self.study_topic_input, 1)
+        entry.addWidget(self.study_due_input)
+        entry.addWidget(add)
+        panel_layout.addLayout(entry)
+
+        self.study_list = EmptyList(
+            "Nothing to revise yet. Add what you have to learn and the date it is due, "
+            "and it appears here.")
+        panel_layout.addWidget(self.study_list, 1)
+
+        buttons = QHBoxLayout()
+        done = QPushButton("Mark done")
+        done.clicked.connect(self.mark_study_done)
+        remove = QPushButton("Remove")
+        remove.clicked.connect(self.remove_study_topic)
+        plan = QPushButton("Build revision plan")
+        plan.clicked.connect(self.build_study_plan)
+        buttons.addWidget(done)
+        buttons.addWidget(remove)
+        buttons.addStretch()
+        buttons.addWidget(plan)
+        panel_layout.addLayout(buttons)
+
+        self.study_plan_view = QTextBrowser()
+        self.study_plan_view.setPlaceholderText(
+            "No plan yet. Add your topics and press Build revision plan.")
+        self.study_plan_view.setMaximumHeight(200)
+        panel_layout.addWidget(self.study_plan_view)
+        self.study_status = QLabel("")
+        self.study_status.setObjectName("muted")
+        panel_layout.addWidget(self.study_status)
+
+        layout.addWidget(panel)
+        self.refresh_study_list()
+        return page
+
+    def refresh_study_list(self):
+        if not hasattr(self, "study_list"):
+            return
+        self.study_list.clear()
+        topics = self.study.list()
+        for topic in topics:
+            item = QListWidgetItem(topic.render())
+            item.setData(Qt.ItemDataRole.UserRole, topic.id)
+            self.study_list.addItem(item)
+        if hasattr(self, "study_status"):
+            if topics:
+                overdue = [topic for topic in topics
+                           if (topic.days_left() or 0) < 0]
+                self.study_status.setText(
+                    f"{len(topics)} topic(s) on the list"
+                    + (f", {len(overdue)} past its date" if overdue else "") + ".")
+            else:
+                self.study_status.setText("Nothing on the study list yet.")
+
+    def add_study_topic(self):
+        topic = self.study_topic_input.text().strip()
+        if not topic:
+            self.study_status.setText("Type what you have to learn first.")
+            return
+        due = self.study_due_input.text().strip() or None
+        try:
+            self.study.add(topic, due=due, subject=self.study_subject_input.text().strip())
+        except ValueError as error:
+            self.study_status.setText(str(error))
+            return
+        self.study_topic_input.clear()
+        self.study_due_input.clear()
+        self.refresh_study_list()
+        self.study_status.setText(f"Added: {topic}")
+
+    def _selected_study_id(self):
+        item = self.study_list.currentItem()
+        if item is None:
+            self.study_status.setText("Pick a topic in the list first.")
+            return None
+        return item.data(Qt.ItemDataRole.UserRole)
+
+    def mark_study_done(self):
+        topic_id = self._selected_study_id()
+        if topic_id is None:
+            return
+        self.study.set_done(int(topic_id), True)
+        self.refresh_study_list()
+        self.study_status.setText("Marked done.")
+
+    def remove_study_topic(self):
+        topic_id = self._selected_study_id()
+        if topic_id is None:
+            return
+        self.study.remove(int(topic_id))
+        self.refresh_study_list()
+        self.study_status.setText("Removed.")
+
+    def build_study_plan(self):
+        topics = self.study.list()
+        plan = build_plan(topics)
+        if not plan:
+            self.study_plan_view.setPlainText("")
+            self.study_status.setText(
+                "Nothing to plan yet. Add a topic with the date it is due.")
+            return plan
+        self.study_plan_view.setPlainText(plan)
+        self.study_status.setText("Plan built from your list.")
+        return plan
+
+    def handle_study_command(self, prompt):
+        """ /study add <topic> [by 2026-12-20] | list | plan | done <id> | remove <id> """
+        raw = prompt.strip()
+        body = raw[len("/study"):].strip()
+        self._append_chat("Sir", raw)
+        if not body or body.casefold() in {"help", "list"}:
+            topics = self.study.list()
+            if not topics:
+                message = ("Nothing on the study list yet. Add one: "
+                           "/study add thermodynamics by 2026-12-20")
+            else:
+                message = "Study list:\n" + "\n".join(topic.render() for topic in topics)
+            self._append_chat("NOVA", message)
+            self.chat_input.clear()
+            self.refresh_study_list()
+            return
+        action, _, rest = body.partition(" ")
+        action = action.casefold()
+        if action == "add":
+            due = None
+            topic_text = rest.strip()
+            match = re.search(r"\bby\s+(\d{4}-\d{2}-\d{2})\s*$", topic_text, flags=re.IGNORECASE)
+            if match:
+                due = match.group(1)
+                topic_text = topic_text[:match.start()].strip()
+            try:
+                topic = self.study.add(topic_text, due=due)
+            except ValueError as error:
+                self._append_chat("NOVA", str(error))
+                self.chat_input.clear()
+                return
+            when = f", due {topic.due}" if topic.due else " with no date yet"
+            self._append_chat("NOVA", f"Added: {topic.topic}{when}.")
+            self.refresh_study_list()
+        elif action == "plan":
+            plan = self.build_study_plan()
+            self._append_chat(
+                "NOVA", plan or "Nothing to plan yet. Add a topic with the date it is due.")
+        elif action in {"done", "remove"}:
+            rest = rest.strip()
+            if not rest.isdigit():
+                self._append_chat("NOVA", f"Which one? Use /study list, then /study {action} <number>.")
+            else:
+                if action == "done":
+                    ok = self.study.set_done(int(rest), True)
+                else:
+                    ok = self.study.remove(int(rest))
+                self._append_chat("NOVA", "Done." if ok else "That number is not on the list.")
+                self.refresh_study_list()
+        else:
+            self._append_chat(
+                "NOVA",
+                "Study commands: /study add <topic> by 2026-12-20, /study list, "
+                "/study plan, /study done <number>, /study remove <number>.")
+        self.chat_input.clear()
 
     # -- morning brief -----------------------------------------------------
     def _build_brief_text(self, now=None):
@@ -1384,6 +1582,9 @@ class MainWindow(QWidget):
         normalized_prompt = " ".join(prompt.lower().split())
         if normalized_prompt.startswith("/repo"):
             self.handle_repository_command(prompt)
+            return
+        if normalized_prompt.startswith("/study"):
+            self.handle_study_command(prompt)
             return
         if normalized_prompt.startswith("/brief"):
             self.handle_brief_command(prompt)

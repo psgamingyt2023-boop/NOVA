@@ -34,6 +34,7 @@ TABS = [
     "Automation",
     "Cloud tasks",
     "Memory",
+    "Study",
     "Settings",
 ]
 
@@ -415,6 +416,44 @@ def test_the_brief_command_says_plainly_when_there_is_nothing_to_say(monkeypatch
         window.send_chat()
         app.processEvents()
         assert "Nothing to brief" in window.chat_view.toPlainText()
+    finally:
+        window.close()
+        app.processEvents()
+
+
+def test_the_study_tab_takes_a_topic_and_builds_a_plan_from_it():
+    app, window = _open_window()
+    try:
+        assert window.study_list.hint, "the empty study list says nothing"
+        window.study_topic_input.setText("thermodynamics")
+        window.study_due_input.setText("2026-12-20")
+        window.add_study_topic()
+        app.processEvents()
+        assert window.study_list.count() >= 1
+        assert window.study_topic_input.text() == ""
+
+        plan = window.build_study_plan()
+        assert "thermodynamics" in plan
+        assert "thermodynamics" in window.study_plan_view.toPlainText()
+    finally:
+        window.close()
+        app.processEvents()
+
+
+def test_the_study_command_adds_and_plans_from_chat():
+    app, window = _open_window()
+    try:
+        window.chat_input.setText("/study add integration by parts by 2026-12-19")
+        window.send_chat()
+        app.processEvents()
+        text = window.chat_view.toPlainText()
+        assert "integration by parts" in text
+        assert "2026-12-19" in text
+
+        window.chat_input.setText("/study plan")
+        window.send_chat()
+        app.processEvents()
+        assert "integration by parts" in window.chat_view.toPlainText()
     finally:
         window.close()
         app.processEvents()
