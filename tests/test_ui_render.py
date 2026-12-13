@@ -312,3 +312,71 @@ def test_the_undo_command_says_what_it_would_undo_before_doing_it(tmp_path):
     finally:
         window.close()
         app.processEvents()
+
+
+def test_the_file_a_screenshot_names_is_found_in_the_project(tmp_path):
+    app, window = _open_window()
+    try:
+        project = tmp_path / "project"
+        (project / "app").mkdir(parents=True)
+        wanted = project / "app" / "main.py"
+        wanted.write_text("print('hi')", encoding="utf-8")
+        (project / ".git").mkdir()
+        (project / ".git" / "main.py").write_text("ignored", encoding="utf-8")
+        window.selected_folder = str(project)
+        found = window._find_screenshot_target("C:\\work\\app\\main.py")
+        assert found == wanted
+        assert window._find_screenshot_target("") is None
+        assert window._find_screenshot_target("not_there.py") is None
+    finally:
+        window.close()
+        app.processEvents()
+
+
+def test_an_accepted_screenshot_fix_is_written_and_can_be_undone(tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+
+    app, window = _open_window()
+    try:
+        target = tmp_path / "main.py"
+        target.write_text("import yml\n", encoding="utf-8")
+        monkeypatch.setattr(
+            QMessageBox, "question",
+            staticmethod(lambda *a, **k: QMessageBox.StandardButton.Yes))
+        window.on_screenshot_fix_ready(str(target), "import yaml\n")
+        assert target.read_text(encoding="utf-8") == "import yaml\n"
+        assert window.undo_last_action(confirm=False) is True
+        assert target.read_text(encoding="utf-8") == "import yml\n"
+    finally:
+        window.close()
+        app.processEvents()
+
+
+def test_a_refused_screenshot_fix_leaves_the_file_alone(tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+
+    app, window = _open_window()
+    try:
+        target = tmp_path / "main.py"
+        target.write_text("import yml\n", encoding="utf-8")
+        monkeypatch.setattr(
+            QMessageBox, "question",
+            staticmethod(lambda *a, **k: QMessageBox.StandardButton.Cancel))
+        window.on_screenshot_fix_ready(str(target), "import yaml\n")
+        assert target.read_text(encoding="utf-8") == "import yml\n"
+    finally:
+        window.close()
+        app.processEvents()
+
+
+def test_a_fix_the_model_would_not_commit_to_changes_nothing(tmp_path):
+    app, window = _open_window()
+    try:
+        target = tmp_path / "main.py"
+        target.write_text("import yml\n", encoding="utf-8")
+        window.on_screenshot_fix_ready(str(target), "")
+        assert target.read_text(encoding="utf-8") == "import yml\n"
+        assert "not touched it" in window.chat_view.toPlainText()
+    finally:
+        window.close()
+        app.processEvents()

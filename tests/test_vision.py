@@ -75,3 +75,27 @@ def test_an_oversized_screenshot_is_refused_before_any_upload(monkeypatch):
     monkeypatch.setattr(vision, "get_secret", lambda name: "k")
     with pytest.raises(ValueError):
         vision.read_screenshot(b"x" * (vision.MAX_IMAGE_BYTES + 1))
+
+
+def test_a_marked_file_comes_back_whole():
+    answer = "Here it is:\n<<<NOVA_FILE\nimport os\nprint('fixed')\nNOVA_FILE>>>\nDone."
+    assert vision.extract_fixed_file(answer) == "import os\nprint('fixed')"
+
+
+def test_a_fenced_file_inside_the_markers_is_unwrapped():
+    answer = "<<<NOVA_FILE\n```python\nprint('x')\n```\nNOVA_FILE>>>"
+    assert vision.extract_fixed_file(answer) == "print('x')"
+
+
+def test_no_fix_and_plain_prose_are_not_treated_as_a_file():
+    assert vision.extract_fixed_file("NO_FIX") == ""
+    assert vision.extract_fixed_file("I would change line 4.") == ""
+    assert vision.extract_fixed_file("") == ""
+
+
+def test_the_fix_prompt_carries_the_error_and_the_file():
+    prompt = vision.build_fix_prompt("ImportError: yaml", "not installed", "app/main.py", "import yaml")
+    assert "ImportError: yaml" in prompt
+    assert "app/main.py" in prompt
+    assert "import yaml" in prompt
+    assert "<<<NOVA_FILE" in prompt

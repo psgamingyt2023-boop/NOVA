@@ -124,3 +124,28 @@ class ScreenshotReadWorker(QThread):
             self.completed.emit(read_screenshot(self.image_bytes, self.mime, self.question))
         except Exception as error:                             # noqa: BLE001
             self.failed.emit(f"{type(error).__name__}: {error}")
+
+
+class ScreenshotFixWorker(QThread):
+    """Turn one screenshot's error plus one file into a proposed correction."""
+
+    completed = Signal(str, str)          # path, corrected content ("" when none)
+    failed = Signal(str)
+
+    def __init__(self, path, error_line, cause, content, parent=None):
+        super().__init__(parent)
+        self.path = str(path)
+        self.error_line = error_line
+        self.cause = cause
+        self.content = content
+
+    def run(self):
+        try:
+            from app.intelligence.providers import ask_ai
+            from app.intelligence.vision import build_fix_prompt, extract_fixed_file
+
+            answer = ask_ai(build_fix_prompt(
+                self.error_line, self.cause, self.path, self.content))
+            self.completed.emit(self.path, extract_fixed_file(answer))
+        except Exception as error:                             # noqa: BLE001
+            self.failed.emit(f"{type(error).__name__}: {error}")

@@ -213,3 +213,49 @@ def one_line(result: Dict[str, str]) -> str:
     if error and cause:
         return error + ". " + cause + "."
     return (error or cause or "I could not read anything useful from that screenshot.") + "."
+
+
+FIX_PROMPT = """A screenshot showed this problem:
+
+  {error}
+  Likely cause: {cause}
+
+The file below is {path} from the project. Work out the smallest change that
+fixes the problem the screenshot shows, and return the complete corrected file.
+
+Return it in exactly this shape and nothing else:
+<<<NOVA_FILE
+<the whole file, corrected>
+NOVA_FILE>>>
+
+If the file as it stands is not the cause, or you cannot tell what to change
+without guessing, return the single word NO_FIX instead.
+"""
+
+
+def build_fix_prompt(error_line: str, cause: str, path: str, content: str) -> str:
+    """Ask for one corrected file, marked so the answer can be trusted."""
+    return FIX_PROMPT.format(
+        error=(error_line or "an error shown in a screenshot")[:400],
+        cause=(cause or "not clear from the screenshot")[:400],
+        path=str(path),
+    ) + "\n" + str(content)[:24000]
+
+
+def extract_fixed_file(answer: str) -> str:
+    """The corrected file, or "" when the model did not commit to one."""
+    text = str(answer or "")
+    start = text.find("<<<NOVA_FILE")
+    end = text.find("NOVA_FILE>>>")
+    if start == -1 or end == -1 or end <= start:
+        return ""
+    body = text[start + len("<<<NOVA_FILE"):end]
+    body = body.strip("\n")
+    # A fenced block inside the markers is the model being helpful twice.
+    if body.startswith("```"):
+        first_newline = body.find("\n")
+        if first_newline != -1:
+            body = body[first_newline + 1:]
+        if body.rstrip().endswith("```"):
+            body = body.rstrip()[:-3]
+    return body.strip("\n")

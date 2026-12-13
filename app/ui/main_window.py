@@ -42,7 +42,9 @@ from app.core.language import detect_language_command, language_instruction, loc
 from app.core.credentials import delete_secret, get_secret, set_secret
 from app.core.build_config import get_firebase_config
 from app.core.firebase_auth_worker import FirebaseAuthWorker
-from app.intelligence.worker import AIRequestWorker, FastChatWorker, ScreenshotReadWorker
+from app.intelligence.worker import (
+    AIRequestWorker, FastChatWorker, ScreenshotReadWorker, ScreenshotFixWorker,
+)
 from app.brain.tool_router import looks_actionable
 from app.intelligence.ensemble import is_hard
 from app.core.resilience import (
@@ -119,6 +121,7 @@ class MainWindow(QWidget):
         self.answer_bridge = VoiceAnswerBridge(self)
         self.repo_worker = None
         self.screenshot_worker = None
+        self.screenshot_fix_worker = None
         self.last_screenshot = None
         self.proactive = ProactiveEngine(
             ProactiveSettings(
@@ -1159,6 +1162,124 @@ class MainWindow(QWidget):
         if fix:
             self._append_chat("NOVA", "Smallest fix: " + fix)
         self.status.setText("Screenshot read.")
+        target = self._find_screenshot_target(result.get("file") or "")
+        if target is None:
+            if (result.get("file") or "").strip():
+                self._append_chat(
+                    "NOVA",
+                    "I could not find that file in the project folder I know about. Pick the "
+                    "folder in Files, or tell me where the project is, and I will look again.",
+                )
+            return
+        self._append_chat("NOVA", f"I found {target}. Working out the change...")
+        self._start_screenshot_fix(target, result)
+
+    def _search_for_file(self, root, wanted, limit=20000):
+        """Find one file by name under a folder, without walking a whole disk."""
+        skip = {".git", "node_modules", "dist", "build", "__pycache__",
+                ".venv", "venv", ".next", "target", "third_party"}
+        seen = 0
+        for dirpath, dirnames, filenames in os.walk(root):
+            dirnames[:] = [name for name in dirnames if name.casefold() not in skip]
+            for name in filenames:
+                seen += 1
+                if seen > limit:
+                    return None
+                if name.casefold() == wanted:
+                    return Path(dirpath) / name
+        return None
+
+    def _find_screenshot_target(self, name):
+        """Which real file on this PC the screenshot is talking about, if any."""
+        # Screenshots show Windows paths; split on both separators.
+        wanted = Path(str(name or "").replace("\\", "/").strip()).name.casefold()
+        if not wanted or wanted in {".", ".."}:
+            return None
+        roots = []
+        if self.selected_folder:
+            roots.append(Path(self.selected_folder))
+        if self.cloud_projects_dir.exists():
+            roots.append(self.cloud_projects_dir)
+        for root in roots:
+            if not root.is_dir():
+                continue
+            found = self._search_for_file(root, wanted)
+            if found is not None:
+                return found
+        return None
+
+    def _start_screenshot_fix(self, target, result):
+        if self.screenshot_fix_worker and self.screenshot_fix_worker.isRunning():
+            return
+        try:
+            content = Path(target).read_text(encoding="utf-8", errors="replace")
+        except OSError as error:
+            self._append_chat("NOVA", f"Sir, I could not read {target}: {error}")
+            return
+        if len(content) > 200_000:
+            self._append_chat("NOVA", f"{Path(target).name} is too large for me to fix from a screenshot.")
+            return
+        self.screenshot_fix_worker = ScreenshotFixWorker(
+            target, result.get("error_line", ""), result.get("cause", ""), content, self)
+        self.screenshot_fix_worker.completed.connect(self.on_screenshot_fix_ready)
+        self.screenshot_fix_worker.failed.connect(self.on_screenshot_fix_failed)
+        self.status.setText(f"Working out the fix for {Path(target).name}...")
+        self.screenshot_fix_worker.start()
+
+    def on_screenshot_fix_ready(self, path, corrected):
+        path = Path(path)
+        if not corrected.strip():
+            self._append_chat(
+                "NOVA",
+                "I could not work out a change to " + path.name + " that I would trust from that "
+                "screenshot, so I have not touched it. The fix in words is above.",
+            )
+            self.status.setText("No change made.")
+            return
+        try:
+            current = path.read_text(encoding="utf-8", errors="replace")
+        except OSError as error:
+            self._append_chat("NOVA", f"Sir, I could not read {path} to compare: {error}")
+            return
+        if corrected == current:
+            self._append_chat("NOVA", f"{path.name} already matches the fix, so there is nothing to change.")
+            self.status.setText("No change needed.")
+            return
+        import difflib
+
+        diff = list(difflib.unified_diff(
+            current.splitlines(), corrected.splitlines(),
+            fromfile="before", tofile="after", lineterm="", n=1))
+        added = sum(1 for line in diff if line.startswith("+") and not line.startswith("+++"))
+        removed = sum(1 for line in diff if line.startswith("-") and not line.startswith("---"))
+        preview = chr(10).join(diff[:24])
+        self._append_chat(
+            "NOVA",
+            f"Proposed change to {path}: {added} line(s) added, {removed} removed."
+            + chr(10) + preview,
+        )
+        if QMessageBox.question(
+            self, "Fix it?",
+            f"Apply this change to\n{path}\n\n{added} line(s) added, {removed} removed.\n\n"
+            "The file as it is now is kept, so Undo can put it back.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        ) != QMessageBox.StandardButton.Yes:
+            self.status.setText("Left the file alone.")
+            return
+        with self.checkpoints.file_write(path, f"fixed {path.name} from a screenshot"):
+            path.write_text(corrected, encoding="utf-8")
+        self._append_chat(
+            "NOVA",
+            f"Fixed {path.name}. The version from before is kept: Undo last action puts it back.",
+        )
+        self.status.setText(f"Fixed {path.name}.")
+        self.audit.record("fix", str(path), "allow", "screenshot")
+        self._refresh_overview()
+
+    def on_screenshot_fix_failed(self, message):
+        self._append_chat("NOVA", "Sir, I could not work out a fix: " + str(message))
+        self.status.setText("No change made.")
 
     def on_screenshot_failed(self, message):
         self._append_chat("NOVA", "Sir, I could not read that screenshot: " + str(message))
