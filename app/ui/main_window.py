@@ -1,6 +1,7 @@
 import html
 import json
 import os
+import time
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QUrl, QStandardPaths, QSettings, Signal, QTimer, QDateTime
@@ -20,6 +21,11 @@ from app.intelligence.cloud_deliveries import CloudDeliveryWorker
 from app.intelligence.cloud_tasks import CloudTaskWorker
 from app.intelligence.core import NOVAEngine
 from app.core.memory_store import MemoryStore, suggest_memory, infer_category
+from app.core.audit_log import AuditLog, default_audit_dir
+from app.core.proactive import ProactiveEngine, ProactiveSettings
+from app.platform.activity_context import read_context
+from app.voice.approval_bridge import VoiceAnswerBridge
+from app.voice.spoken_approval import SpokenApproval
 from app.core.language import detect_language_command, language_instruction, localize_local_reply
 from app.core.credentials import delete_secret, get_secret, set_secret
 from app.core.build_config import get_firebase_config
@@ -39,6 +45,7 @@ from app.coding.project_builder import create_project, is_project_build_request
 from app.coding.worker import CodeProjectWorker
 from app.coding.environment_worker import ProjectDependencyWorker
 from app.coding.harness_worker import CodeHarnessWorker
+from app.ui.code_stream import CodeStreamView
 
 
 class MainWindow(QWidget):
@@ -54,6 +61,24 @@ class MainWindow(QWidget):
         self.language_mode = self.settings.value("conversation/language", "hinglish", str) or "hinglish"
         app_data = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppLocalDataLocation)
         self.memory_store = MemoryStore(Path(app_data) / "memory.sqlite3")
+        # The record of everything NOVA does on its own, and the dial that keeps it
+        # quiet. Both live in the app data folder so the user can open them.
+        self.audit = AuditLog(default_audit_dir())
+        self.answer_bridge = VoiceAnswerBridge(self)
+        self.proactive = ProactiveEngine(
+            ProactiveSettings(
+                mode=self.settings.value("assistant/proactive_mode", "rarely", str) or "rarely",
+                quiet_start_hour=int(self.settings.value("assistant/quiet_start", 22)),
+                quiet_end_hour=int(self.settings.value("assistant/quiet_end", 8)),
+            ),
+            state_path=Path(app_data) / "proactive.json",
+            audit=self.audit,
+        )
+        self.session_started = time.time()
+        self._proactive_timer = QTimer(self)
+        self._proactive_timer.setInterval(60000)
+        self._proactive_timer.timeout.connect(self._proactive_tick)
+        self._proactive_timer.start()
         self.selected_folder = self.settings.value("files/folder", "", str) or None
         self.worker = None
         self.firebase_auth_worker = None
@@ -256,10 +281,10 @@ class MainWindow(QWidget):
         self.chat_view.setOpenExternalLinks(False)
         layout.addWidget(self.chat_view, 1)
         provider = provider_status()
-        if provider["gemini_configured"]:
-            provider_message = "FREE CLOUD BRAIN READY · GEMINI"
-        elif provider["groq_configured"]:
+        if provider["groq_configured"]:
             provider_message = "FREE CLOUD BRAIN READY · GROQ"
+        elif provider["gemini_configured"]:
+            provider_message = "FREE CLOUD BRAIN READY · GEMINI"
         elif provider["openrouter_configured"]:
             provider_message = "FREE CLOUD BRAIN READY · OPENROUTER"
         elif provider["local_llama_enabled"] and provider["local_llama_available"]:
@@ -269,7 +294,11 @@ class MainWindow(QWidget):
         self.provider_label = QLabel(provider_message)
         self.provider_label.setObjectName("muted")
         layout.addWidget(self.provider_label)
-        self.gemini_setup_button = QPushButton("Connect free-tier Gemini AI")
+        self.groq_setup_button = QPushButton("Connect free Groq API key (default)")
+        self.groq_setup_button.clicked.connect(self.configure_groq_key)
+        self.groq_setup_button.setVisible(not provider["groq_configured"])
+        layout.addWidget(self.groq_setup_button)
+        self.gemini_setup_button = QPushButton("Connect free-tier Gemini AI (alternate)")
         self.gemini_setup_button.clicked.connect(self.configure_gemini_key)
         self.gemini_setup_button.setVisible(not provider["gemini_configured"])
         layout.addWidget(self.gemini_setup_button)
@@ -281,8 +310,9 @@ class MainWindow(QWidget):
         layout.addWidget(self.cloud_permission_button)
 
         self.provider_help_note = QLabel(
-            "Free tiers need one free account and its key, and no card: Google AI "
-            "Studio is the default, Groq and OpenRouter are one .env line each. The "
+            "Free tiers need one free account and its key, and no card: Groq is the "
+            "default brain, Google AI Studio and OpenRouter are alternates and one .env "
+            "line each. The "
             "zero-account option is a llama.cpp server on this PC; it is free and "
             "offline but slower and weaker, and stays off until NOVA_ENABLE_LOCAL_LLAMA "
             "is true. Details: docs/FREE_PROVIDERS.md."
@@ -384,6 +414,8 @@ class MainWindow(QWidget):
                 lambda checked=False, page=page: self.tabs.setCurrentWidget(page)
             )
         menu.addSeparator()
+        groq = menu.addAction("Connect Groq API key")
+        groq.triggered.connect(self.configure_groq_key)
         gemini = menu.addAction("Connect Gemini AI")
         gemini.triggered.connect(self.configure_gemini_key)
         consent = menu.addAction("Disable cloud AI permission")
@@ -450,6 +482,39 @@ class MainWindow(QWidget):
         else:
             QMessageBox.warning(self, "NOVA Google sign-in", message)
 
+    def configure_groq_key(self):
+        """Store a user-supplied Groq key in the OS credential vault."""
+        QDesktopServices.openUrl(QUrl("https://console.groq.com/keys"))
+        key, accepted = QInputDialog.getText(
+            self,
+            "Connect Groq",
+            "Create a free API key at console.groq.com/keys, then paste it here. "
+            "NOVA stores it in the Windows credential vault, not in its settings or files. "
+            "Free limits and model availability are controlled by Groq.",
+            QLineEdit.EchoMode.Password,
+        )
+        if not accepted:
+            return
+        if not key.strip():
+            QMessageBox.information(self, "No key entered", "No changes were made.")
+            return
+        try:
+            set_secret("GROQ_API_KEY", key)
+        except RuntimeError as error:
+            QMessageBox.warning(self, "Secure storage unavailable", str(error))
+            return
+        self.settings.setValue("privacy/cloud_ai_consent", True)
+        self.cloud_permission_button.setVisible(True)
+        self.provider_label.setText("Groq cloud brain connected · automatic replies")
+        self.groq_setup_button.setVisible(False)
+        self.status.setText("Groq credential saved securely · automatic routing enabled.")
+        QMessageBox.information(
+            self,
+            "NOVA cloud brain connected",
+            "Sir, NOVA will now route chat and coding requests to Groq automatically. "
+            "No Google sign-in is needed. API usage follows your Groq free-plan limits.",
+        )
+
     def configure_gemini_key(self):
         """Store a user-supplied Gemini key in the OS credential vault."""
         QDesktopServices.openUrl(QUrl("https://aistudio.google.com/app/apikey"))
@@ -492,7 +557,8 @@ class MainWindow(QWidget):
     def _ensure_cloud_consent(self):
         """Ask once before chat context is sent to a configured external AI provider."""
         status = provider_status()
-        if not (status["cloud_configured"] or status["claude_configured"] or status["gemini_configured"]):
+        if not (status["cloud_configured"] or status["claude_configured"]
+                or status["groq_configured"] or status["gemini_configured"]):
             self._append_chat(
                 "NOVA",
                 "Sir, cloud AI is not connected yet. The desktop no longer needs a separate "
@@ -1006,6 +1072,9 @@ class MainWindow(QWidget):
         harness_row.addWidget(self.harness_stop_button)
         harness_row.addWidget(self.harness_progress, 1)
         layout.addLayout(harness_row)
+        layout.addWidget(QLabel("LIVE CODE · the model's output as it arrives, the diff that lands, the commands that ran"))
+        self.code_stream = CodeStreamView()
+        layout.addWidget(self.code_stream, 2)
         return page
 
     def start_code_project(self):
@@ -1191,9 +1260,12 @@ class MainWindow(QWidget):
             QMessageBox.information(self, "Describe the task",
                                     "Sir, tell NOVA what to change in that project.")
             return
-        worker = CodeHarnessWorker(repo, task, self)
+        worker = CodeHarnessWorker(repo, task, self, approve=self._spoken_approver())
         self.harness_worker = worker
         worker.event.connect(self.on_harness_event)
+        worker.delta.connect(self.on_harness_delta)
+        worker.code_delta.connect(self.code_stream.append_code)
+        worker.stream_file.connect(self.code_stream.stream_file)
         worker.completed.connect(self.on_harness_completed)
         worker.failed.connect(self.on_harness_failed)
         worker.finished.connect(lambda worker=worker: self._clear_harness_worker(worker))
@@ -1201,6 +1273,7 @@ class MainWindow(QWidget):
         self.harness_stop_button.setEnabled(True)
         self.harness_progress.setValue(0)
         self.code_project_status.setText("NOVA is mapping the project...")
+        self.code_stream.reset(task)
         self._record_code_activity("Coding harness started · " + task[:120])
         self._set_orb_state("working")
         worker.start()
@@ -1213,14 +1286,30 @@ class MainWindow(QWidget):
     def stop_harness_run(self):
         if self.harness_worker and self.harness_worker.isRunning():
             self.harness_worker.cancel()
+            self.code_stream.stop()
             self.harness_stop_button.setEnabled(False)
             self.code_project_status.setText("Stopping now...")
             self._record_code_activity("Stop requested · the harness stops within a second")
+
+    def on_harness_delta(self, piece):
+        """Assistant text, streamed: it only moves when the model sends more."""
+        self.code_stream.append_reply(str(piece or ""))
 
     def on_harness_event(self, event):
         stage = str(event.get("stage", ""))
         detail = str(event.get("detail", "") or "")
         target = str(event.get("target", "") or "")
+        if stage == "edit":
+            self.code_stream.land_edit(
+                str(event.get("path", "") or ""),
+                str(event.get("action", "") or ""),
+                str(event.get("diff", "") or ""),
+                str(event.get("content", "") or ""),
+                int(event.get("added") or 0),
+                int(event.get("removed") or 0),
+            )
+        if stage in ("output", "tests") and event.get("output"):
+            self.code_stream.add_output(str(event["output"]))
         label = {
             "map": "Mapping", "plan": "Planning", "think": "Thinking", "act": "Doing",
             "tests": "Testing", "install": "Installing", "checkpoint": "Checkpoint",
@@ -1251,6 +1340,7 @@ class MainWindow(QWidget):
         }.get(status, status)
         self.code_project_status.setText(headline)
         self.harness_progress.setValue(100 if status == "ok" else self.harness_progress.value())
+        self.code_stream.finish(headline)
         self._record_code_activity("Harness finished · " + status)
         self._set_orb_state("idle" if status == "ok" else "error")
         if status == "ok" and self.speak_replies.isChecked():
@@ -1258,6 +1348,7 @@ class MainWindow(QWidget):
 
     def on_harness_failed(self, message):
         self.code_project_status.setText("The coding harness could not finish.")
+        self.code_stream.finish("Failed · " + str(message)[:160])
         self._record_code_activity("Harness error · " + str(message)[:200])
         self._set_orb_state("error")
         QMessageBox.warning(self, "NOVA coding harness", str(message))
@@ -1906,6 +1997,69 @@ class MainWindow(QWidget):
             self.refresh_memories()
 
 
+    # -- proactive conversation, spoken approval and the audit log ----------
+    def _on_proactive_mode_changed(self):
+        mode = str(self.proactive_mode.currentData() or "rarely")
+        self.proactive.set_mode(mode)
+        self.settings.setValue("assistant/proactive_mode", mode)
+        self.status.setText("Proactive conversation: " + mode)
+
+    def _snooze_proactive(self):
+        until = self.proactive.snooze(60)
+        self.status.setText("NOVA will stay quiet until "
+                            + time.strftime("%H:%M", time.localtime(until)) + ".")
+        self._record_code_activity("Proactive conversation snoozed for an hour")
+
+    def open_audit_log(self):
+        path = self.audit.path
+        if not path.exists():
+            self.audit.record("audit_opened", str(path), detail="no actions recorded yet")
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
+        self.status.setText("Audit log opened: " + str(path))
+
+    def _proactive_tick(self):
+        if self.proactive.mode() == "off":
+            return
+        if self.ai_worker and self.ai_worker.isRunning():
+            return
+        try:
+            context = read_context(session_minutes=(time.time() - self.session_started) / 60.0)
+        except Exception:
+            return
+        hint = ""
+        try:
+            matches = self.memory_store.relevant(str(context.title or "")[:80], limit=1)
+            if matches:
+                hint = str(getattr(matches[0], "content", "") or "")
+        except Exception:
+            hint = ""
+        line = self.proactive.consider(context, memory_hint=hint)
+        if not line:
+            return
+        self._append_chat("NOVA", line["text"])
+        self.chat_history.append({"role": "assistant", "content": line["text"]})
+        self._save_chat()
+        if self.speak_replies.isChecked():
+            self.speak(line["text"])
+        self.status.setText("NOVA spoke first · proactive")
+
+    def _spoken_approver(self):
+        """The out-loud yes or no question, or None when the user has it switched off."""
+        if not self.spoken_approval_enabled.isChecked():
+            return None
+        if not (self.voice_worker and self.voice_worker.isRunning()):
+            return None
+
+        def approve(action, detail):
+            self.answer_bridge.arm()
+            try:
+                return SpokenApproval(self.speak, self.answer_bridge.listen,
+                                      audit=self.audit).confirm(action, detail)
+            finally:
+                self.answer_bridge.disarm()
+
+        return approve
+
     def _build_voice_tab(self):
         page = QWidget()
         layout = QVBoxLayout(page)
@@ -1929,6 +2083,41 @@ class MainWindow(QWidget):
         )
         self.voice_enabled.toggled.connect(self.toggle_voice)
         layout.addWidget(self.voice_enabled)
+
+        self.spoken_approval_enabled = QCheckBox(
+            "Ask me out loud before any destructive action, and take my spoken yes or no"
+        )
+        self.spoken_approval_enabled.setChecked(
+            self.settings.value("voice/spoken_approval", False, bool)
+        )
+        self.spoken_approval_enabled.setToolTip(
+            "NOVA says exactly what it wants to do and to which target, then listens. "
+            "A clear yes allows it; a no, silence or anything unclear means it does not "
+            "happen. A spoken yes can never override a blocked action."
+        )
+        self.spoken_approval_enabled.toggled.connect(
+            lambda checked: self.settings.setValue("voice/spoken_approval", bool(checked))
+        )
+        layout.addWidget(self.spoken_approval_enabled)
+
+        proactive_row = QHBoxLayout()
+        proactive_row.addWidget(QLabel("Proactive conversation"))
+        self.proactive_mode = QComboBox()
+        self.proactive_mode.addItem("Off · never speaks first", "off")
+        self.proactive_mode.addItem("Rarely · only after a long stretch (default)", "rarely")
+        self.proactive_mode.addItem("Normal · when there is a reason", "normal")
+        saved_mode = self.proactive.mode()
+        index = self.proactive_mode.findData(saved_mode)
+        self.proactive_mode.setCurrentIndex(index if index >= 0 else 1)
+        self.proactive_mode.currentIndexChanged.connect(self._on_proactive_mode_changed)
+        proactive_row.addWidget(self.proactive_mode, 1)
+        self.proactive_silence_button = QPushButton("Silence for an hour")
+        self.proactive_silence_button.clicked.connect(self._snooze_proactive)
+        proactive_row.addWidget(self.proactive_silence_button)
+        self.audit_log_button = QPushButton("Open audit log")
+        self.audit_log_button.clicked.connect(self.open_audit_log)
+        proactive_row.addWidget(self.audit_log_button)
+        layout.addLayout(proactive_row)
 
         model_row = QHBoxLayout()
         self.voice_model_label = QLabel(
@@ -2271,6 +2460,7 @@ class MainWindow(QWidget):
             self.speak("Yes, Sir?")
 
     def on_voice_command(self, text):
+        self.answer_bridge.offer(text)          # an answer to NOVA's own question
         normalized = " ".join(str(text).lower().split())
         if normalized in ("nova stop", "stop nova", "stop"):
             self.stop_current_work()

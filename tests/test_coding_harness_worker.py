@@ -1,13 +1,22 @@
 """The Qt worker must stream live events and land a stop mid-run."""
 import dataclasses
 import json
+import os
 import time
 
 import pytest
 
 pytest.importorskip("PySide6")
 
-from PySide6.QtCore import QCoreApplication, QEventLoop, QTimer  # noqa: E402
+# A QApplication (not just QCoreApplication) so the widget tests that run later
+# in the same process have one; creating a widget without it aborts Qt.
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6.QtCore import QEventLoop, QTimer  # noqa: E402
+from PySide6.QtWidgets import QApplication  # noqa: E402
+
+
+def _application():
+    return QApplication.instance() or QApplication([])
 
 import nova_coding as nc  # noqa: E402
 import app.coding.harness_worker as harness_worker  # noqa: E402
@@ -77,7 +86,7 @@ def _run(worker, timeout_ms=60000):
 
 
 def test_worker_streams_events_and_reports_verified(tmp_path, monkeypatch):
-    app = QCoreApplication.instance() or QCoreApplication([])
+    _application()
     repo = _project(tmp_path)
     _factory([{"action": "read_file", "args": {"path": "shop/cart.py"}}, FIX], monkeypatch)
 
@@ -94,7 +103,7 @@ def test_worker_streams_events_and_reports_verified(tmp_path, monkeypatch):
 
 
 def test_worker_stop_lands_mid_run(tmp_path, monkeypatch):
-    app = QCoreApplication.instance() or QCoreApplication([])
+    _application()
     repo = _project(tmp_path)
     loop_step = {"action": "read_file", "args": {"path": "shop/cart.py"}}
     _factory([loop_step] * 40, monkeypatch)
@@ -106,7 +115,7 @@ def test_worker_stop_lands_mid_run(tmp_path, monkeypatch):
     worker.start()
     deadline = time.time() + 10
     while len(events) < 3 and time.time() < deadline:
-        QCoreApplication.processEvents()
+        QApplication.processEvents()
         time.sleep(0.02)
     worker.cancel()
     loop = QEventLoop()

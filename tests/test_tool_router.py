@@ -3,7 +3,8 @@ import pytest
 
 from app.brain.contracts import ModelResponse, ModelRole
 from app.brain.tool_router import (
-    ToolCallingRouter, _contents, _declarations, looks_actionable, parse_gemini_response,
+    ToolCallingRouter, _contents, _declarations, _openai_messages, _openai_tools,
+    groq_transport, looks_actionable, parse_gemini_response, parse_openai_response,
 )
 from app.intelligence import providers
 
@@ -183,3 +184,122 @@ def test_brain_executes_a_read_only_tool_and_answers(monkeypatch):
     assert result.text == "Notepad is open, Sir."
     assert calls == ["listed"]
     assert any(event["type"] == "tool_completed" for event in result.events)
+
+
+def test_openai_messages_carry_tool_calls_and_results():
+    messages = _openai_messages([
+        {"role": "system", "content": "identity"},
+        {"role": "user", "content": "list windows"},
+        {"role": "assistant", "content": "", "tool_calls": [
+            {"id": "c1", "name": "list_windows", "arguments": {}}]},
+        {"role": "tool", "tool_call_id": "c1", "name": "list_windows",
+         "content": '["Notepad"]'},
+    ])
+    assert [item["role"] for item in messages] == ["user", "assistant", "tool"]
+    assert messages[1]["tool_calls"][0]["function"]["name"] == "list_windows"
+    assert messages[1]["tool_calls"][0]["function"]["arguments"] == "{}"
+    assert messages[2]["tool_call_id"] == "c1"
+    assert "Notepad" in messages[2]["content"]
+
+
+def test_openai_tools_use_the_function_wrapper_and_a_schema():
+    specs = _openai_tools([
+        {"name": "open_app", "description": "Open an app",
+         "parameters": {"type": "object", "properties": {"target": {"type": "string"}}}},
+        {"name": "list_windows", "description": "List windows"},
+    ])
+    assert specs[0]["type"] == "function"
+    assert specs[0]["function"]["name"] == "open_app"
+    assert specs[0]["function"]["parameters"]["properties"]["target"]["type"] == "string"
+    assert specs[1]["function"]["parameters"] == {"type": "object", "properties": {}}
+
+
+def test_parse_openai_response_returns_text_and_calls():
+    payload = {"choices": [{"message": {
+        "content": "Checking, Sir.",
+        "tool_calls": [{"id": "call_abc", "type": "function", "function": {
+            "name": "list_windows", "arguments": '{"all": true}'}}],
+    }}]}
+    text, calls = parse_openai_response(payload)
+    assert text == "Checking, Sir."
+    assert calls[0].call_id == "call_abc"
+    assert calls[0].name == "list_windows"
+    assert calls[0].arguments == {"all": True}
+
+
+def test_parse_openai_response_survives_broken_arguments():
+    payload = {"choices": [{"message": {"content": "", "tool_calls": [
+        {"id": "c9", "function": {"name": "open_app", "arguments": "{not json"}}]}}]}
+    text, calls = parse_openai_response(payload)
+    assert text == ""
+    assert calls[0].name == "open_app"
+    assert calls[0].arguments == {}
+
+
+def test_groq_transport_posts_an_openai_shaped_request(monkeypatch):
+    monkeypatch.setenv("GROQ_API_KEY", "groq-test")
+    captured = {}
+
+    def fake_post(url, headers, payload, timeout=35):
+        captured.update(url=url, headers=headers, payload=payload)
+        return {"choices": [{"message": {"content": "ok"}}]}
+
+    monkeypatch.setattr(providers, "_post_json", fake_post)
+    groq_transport([{"role": "user", "content": "list the windows"}],
+                   [{"name": "list_windows", "description": "d"}],
+                   "openai/gpt-oss-120b")
+
+    assert captured["url"] == "https://api.groq.com/openai/v1/chat/completions"
+    assert captured["headers"]["Authorization"] == "Bearer groq-test"
+    assert captured["payload"]["model"] == "openai/gpt-oss-120b"
+    assert captured["payload"]["messages"][0]["role"] == "system"
+    assert captured["payload"]["tools"][0]["type"] == "function"
+    assert captured["payload"]["tool_choice"] == "auto"
+    assert captured["payload"]["reasoning_effort"] == "low"
+
+
+def test_groq_transport_needs_a_key(monkeypatch):
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    monkeypatch.setattr(providers, "get_secret", lambda name: None)
+    with pytest.raises(providers.ProviderNotConfigured):
+        groq_transport([{"role": "user", "content": "hi"}], [{"name": "t"}], "openai/gpt-oss-120b")
+
+
+def test_router_uses_groq_when_its_key_is_configured(monkeypatch):
+    monkeypatch.setenv("GROQ_API_KEY", "groq-test")
+    captured = {}
+
+    def fake_post(url, headers, payload, timeout=35):
+        captured["url"] = url
+        return {"choices": [{"message": {"content": "", "tool_calls": [
+            {"id": "call_1", "function": {"name": "list_windows", "arguments": "{}"}}]}}]}
+
+    monkeypatch.setattr(providers, "_post_json", fake_post)
+    router = ToolCallingRouter(inner=FakeInner())
+    response = router.complete(ModelRole.PRIMARY,
+                               [{"role": "user", "content": "list the windows"}],
+                               [{"name": "list_windows", "description": "d"}])
+    assert captured["url"].startswith("https://api.groq.com/openai/v1")
+    assert response.tool_calls[0].name == "list_windows"
+    assert router.last_provider == "groq-tools"
+
+
+def test_router_still_uses_gemini_when_only_gemini_is_configured(monkeypatch):
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    monkeypatch.setattr(providers, "get_secret",
+                        lambda name: "test-key" if name == "GEMINI_API_KEY" else None)
+    seen = {}
+
+    def fake_post(url, headers, payload, timeout=35):
+        seen["url"] = url
+        return {"candidates": [{"content": {"parts": [{"text": "hi, Sir."}]}}]}
+
+    monkeypatch.setattr(providers, "_post_json", fake_post)
+    router = ToolCallingRouter(inner=FakeInner())
+    response = router.complete(ModelRole.PRIMARY,
+                               [{"role": "user", "content": "list the windows"}],
+                               [{"name": "list_windows", "description": "d"}])
+    assert "generativelanguage.googleapis.com" in seen["url"]
+    assert response.text == "hi, Sir."
+    assert router.last_provider == "gemini"

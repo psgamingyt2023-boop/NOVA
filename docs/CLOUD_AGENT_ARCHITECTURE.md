@@ -221,7 +221,9 @@ profile (software engineering, research, planning, analysis or general help).
 The profile is prepended to the task before it reaches the shared model router;
 NOVA retains one identity, memory store, permission model and task supervisor.
 
-The default Gemini chain starts with `gemini-3.8-flash` and falls back through
+The default free chain starts with Groq's `openai/gpt-oss-120b` and falls back through
+`openai/gpt-oss-20b` and `qwen/qwen3.8-27b` before trying Gemini. The Gemini chain,
+when `GEMINI_API_KEY` is set, starts with `gemini-3.8-flash` and falls back through
 configured compatible Flash models if an endpoint is unavailable. Model IDs can
 be overridden with `NOVA_GEMINI_MODEL` and
 `NOVA_GEMINI_FALLBACK_MODELS`. The free tier exposes only selected models and

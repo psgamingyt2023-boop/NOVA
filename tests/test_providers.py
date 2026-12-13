@@ -7,15 +7,16 @@ from app.intelligence import providers
 
 def test_provider_routing_is_free_first_by_default(monkeypatch):
     monkeypatch.delenv("NOVA_ALLOW_PAID_PROVIDERS", raising=False)
-    assert providers.choose_provider("Please debug this Python code") == "gemini"
-    assert providers.choose_provider("What is the capital of India?") == "gemini"
+    # Groq's free plan is the shipped default; Gemini is an alternate.
+    assert providers.choose_provider("Please debug this Python code") == "groq"
+    assert providers.choose_provider("What is the capital of India?") == "groq"
 
 
 def test_provider_routing_can_use_paid_specialist_only_when_explicitly_enabled(monkeypatch):
     monkeypatch.setenv("NOVA_ALLOW_PAID_PROVIDERS", "true")
     monkeypatch.setattr(providers, "get_secret", lambda name: "configured" if name == "ANTHROPIC_API_KEY" else None)
     assert providers.choose_provider("Please debug this Python code") == "claude"
-    assert providers.choose_provider("What is the capital of India?") == "gemini"
+    assert providers.choose_provider("What is the capital of India?") == "groq"
 
 
 def test_gemini_model_fallback_chain_is_configurable(monkeypatch):
@@ -192,6 +193,7 @@ def test_provider_status_reports_cloud_and_local_independently(monkeypatch):
 
 def test_provider_router_falls_back_when_preferred_model_fails(monkeypatch):
     monkeypatch.delenv("NOVA_CLOUD_URL", raising=False)
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
     monkeypatch.delenv("NOVA_CLOUD_ACCESS_TOKEN", raising=False)
     monkeypatch.setenv("ANTHROPIC_API_KEY", "test-claude")
     monkeypatch.setenv("GEMINI_API_KEY", "test-gemini")
@@ -207,6 +209,7 @@ def test_provider_router_falls_back_when_preferred_model_fails(monkeypatch):
 
 def test_provider_router_falls_back_from_cloud_gateway(monkeypatch):
     monkeypatch.setenv("NOVA_CLOUD_URL", "https://nova.example.test")
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
     monkeypatch.setenv("NOVA_CLOUD_ACCESS_TOKEN", "x" * 48)
     monkeypatch.setenv("GEMINI_API_KEY", "test-gemini")
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
@@ -222,6 +225,7 @@ def test_provider_router_falls_back_from_cloud_gateway(monkeypatch):
 
 def test_provider_router_tries_free_gemini_fallback_models(monkeypatch):
     monkeypatch.delenv("NOVA_CLOUD_URL", raising=False)
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
     monkeypatch.delenv("NOVA_CLOUD_ACCESS_TOKEN", raising=False)
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     monkeypatch.setenv("GEMINI_API_KEY", "test-gemini")
@@ -388,13 +392,14 @@ def test_openai_responses_adapter_uses_secure_header_and_current_api(monkeypatch
 def test_openai_is_only_selected_when_paid_providers_are_explicitly_enabled(monkeypatch):
     monkeypatch.setattr(providers, "get_secret", lambda name: "configured" if name == "OPENAI_API_KEY" else None)
     monkeypatch.delenv("NOVA_ALLOW_PAID_PROVIDERS", raising=False)
-    assert providers.choose_provider("Please code a desktop app") == "gemini"
+    assert providers.choose_provider("Please code a desktop app") == "groq"
     monkeypatch.setenv("NOVA_ALLOW_PAID_PROVIDERS", "true")
     assert providers.choose_provider("Please code a desktop app") == "openai"
 
 
 def test_openai_failure_falls_back_to_free_gemini(monkeypatch):
     monkeypatch.delenv("NOVA_CLOUD_URL", raising=False)
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
     monkeypatch.delenv("NOVA_CLOUD_ACCESS_TOKEN", raising=False)
     monkeypatch.setenv("NOVA_ALLOW_PAID_PROVIDERS", "true")
     monkeypatch.setattr(

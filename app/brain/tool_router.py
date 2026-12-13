@@ -6,12 +6,15 @@ provider that supports native function calling, turns the provider's function
 calls into ModelResponse.tool_calls, and falls back to the existing engine for
 ordinary conversation.
 
-Only Gemini is wired, because it is the free default NOVA ships. The translation
-and parsing are provider-neutral in shape, so another native provider is one
+Two native providers are wired: Groq (OpenAI-compatible function calling, the
+free default NOVA ships) and Gemini (function declarations). The router picks
+Groq when GROQ_API_KEY is configured and Gemini otherwise. The translation and
+parsing are provider-neutral in shape, so another native provider is one
 transport function away.
 """
 from __future__ import annotations
 
+import json
 import uuid
 from typing import Any, Callable, Mapping, Sequence
 
@@ -20,6 +23,7 @@ from app.core.personality import SYSTEM_PERSONALITY
 from app.intelligence import providers
 
 GEMINI_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models/"
+GROQ_ENDPOINT = "https://api.groq.com/openai/v1/chat/completions"
 ACTION_HINTS = (
     "open", "launch", "start", "show me", "list", "focus", "switch", "close",
     "type", "press", "click", "run", "check", "what windows", "which windows",
@@ -124,22 +128,139 @@ def gemini_transport(messages: Sequence[Mapping[str, Any]],
     )
 
 
+def _openai_messages(messages: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """Translate NOVA's transcript into OpenAI-style chat messages."""
+    out: list[dict[str, Any]] = []
+    for message in messages:
+        role = message.get("role")
+        if role == "system":
+            continue
+        if role == "user":
+            out.append({"role": "user", "content": str(message.get("content", ""))[:12000]})
+        elif role == "assistant":
+            entry: dict[str, Any] = {
+                "role": "assistant",
+                "content": str(message.get("content") or "")[:12000],
+            }
+            calls = list(message.get("tool_calls") or [])
+            if calls:
+                entry["tool_calls"] = [
+                    {
+                        "id": str(call.get("id") or "call_" + uuid.uuid4().hex[:12]),
+                        "type": "function",
+                        "function": {
+                            "name": str(call.get("name", "")),
+                            "arguments": json.dumps(dict(call.get("arguments") or {})),
+                        },
+                    }
+                    for call in calls
+                ]
+            out.append(entry)
+        elif role == "tool":
+            out.append({
+                "role": "tool",
+                "tool_call_id": str(message.get("tool_call_id") or ""),
+                "content": str(message.get("content", ""))[:8000],
+            })
+    return out
+
+
+def _openai_tools(tools: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    specs = []
+    for tool in tools:
+        function: dict[str, Any] = {
+            "name": str(tool.get("name", "")),
+            "description": str(tool.get("description", "")),
+            "parameters": tool.get("parameters") or {"type": "object", "properties": {}},
+        }
+        specs.append({"type": "function", "function": function})
+    return specs
+
+
+def parse_openai_response(payload: Mapping[str, Any]) -> tuple[str, list[ToolCall]]:
+    """Return the assistant text and any tool calls from an OpenAI-shaped reply."""
+    choices = payload.get("choices") or []
+    if not choices:
+        return "", []
+    message = (choices[0] or {}).get("message") or {}
+    text = str(message.get("content") or "").strip()
+    calls: list[ToolCall] = []
+    for call in message.get("tool_calls") or []:
+        function = call.get("function") or {}
+        raw = function.get("arguments")
+        try:
+            arguments = json.loads(raw) if isinstance(raw, str) and raw.strip() else (raw or {})
+        except (TypeError, ValueError):
+            arguments = {}
+        if not isinstance(arguments, dict):
+            arguments = {"value": arguments}
+        calls.append(ToolCall(
+            call_id=str(call.get("id") or "call_" + uuid.uuid4().hex[:12]),
+            name=str(function.get("name", "")),
+            arguments=arguments,
+        ))
+    return text, calls
+
+
+def groq_transport(messages: Sequence[Mapping[str, Any]],
+                   tools: Sequence[Mapping[str, Any]],
+                   model: str) -> dict[str, Any]:
+    """One OpenAI-compatible chat call on Groq with function tools attached."""
+    key = providers.get_secret("GROQ_API_KEY")
+    if not key:
+        raise providers.ProviderNotConfigured("GROQ_API_KEY is not configured.")
+    payload: dict[str, Any] = {
+        "model": model,
+        "messages": [
+            {"role": "system", "content": SYSTEM_PERSONALITY},
+            *_openai_messages(messages),
+        ],
+        "tools": _openai_tools(tools),
+        "tool_choice": "auto",
+        "temperature": 0.3,
+        "max_completion_tokens": 1400,
+    }
+    # gpt-oss models reason before they answer; keep that cheap on a free tier.
+    if model.startswith("openai/gpt-oss"):
+        payload["reasoning_effort"] = "low"
+    return providers._post_json(
+        GROQ_ENDPOINT, {"Authorization": "Bearer " + key}, payload,
+    )
+
+
 class ToolCallingRouter:
     """Use native tool calling when it can help, and the existing engine otherwise."""
 
     def __init__(self, inner: Any = None, model: str | None = None,
-                 transport: Callable[..., dict[str, Any]] | None = None):
+                 transport: Callable[..., dict[str, Any]] | None = None,
+                 parser: Callable[[Mapping[str, Any]], tuple[str, list[ToolCall]]] | None = None,
+                 provider_name: str | None = None):
         if inner is None:
             from app.brain.provider_adapter import NOVAEngineRouter
             inner = NOVAEngineRouter()
         self.inner = inner
         self.model = model
-        self.transport = transport or gemini_transport
+        if transport is None:
+            # Groq is the shipped free default; Gemini stays as the alternate.
+            if providers.get_secret("GROQ_API_KEY"):
+                self.transport, self.parser, self.provider_name = (
+                    groq_transport, parse_openai_response, "groq")
+            else:
+                self.transport, self.parser, self.provider_name = (
+                    gemini_transport, parse_gemini_response, "gemini")
+        else:
+            self.transport = transport
+            self.parser = parser or parse_gemini_response
+            self.provider_name = provider_name or "gemini"
         self.last_provider = "nova"
         self.last_used_tools = False
 
     def _model(self) -> str:
-        return self.model or providers.DEFAULT_GEMINI_MODEL
+        if self.model:
+            return self.model
+        if self.provider_name == "groq":
+            return providers.DEFAULT_GROQ_MODEL
+        return providers.DEFAULT_GEMINI_MODEL
 
     @staticmethod
     def _needs_tools(messages: Sequence[Mapping[str, Any]]) -> bool:
@@ -161,13 +282,13 @@ class ToolCallingRouter:
         except (providers.ProviderNotConfigured, providers.ProviderRequestError):
             self.last_used_tools = False
             return self.inner.complete(role, messages, tools)
-        text, calls = parse_gemini_response(payload)
+        text, calls = self.parser(payload)
         if calls:
             self.last_used_tools = True
-            self.last_provider = "gemini-tools"
+            self.last_provider = self.provider_name + "-tools"
             return ModelResponse(text=text, tool_calls=tuple(calls))
         self.last_used_tools = False
         if text:
-            self.last_provider = "gemini"
+            self.last_provider = self.provider_name
             return ModelResponse(text=text)
         return self.inner.complete(role, messages, tools)
