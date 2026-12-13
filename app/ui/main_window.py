@@ -58,6 +58,9 @@ from app.coding.project_builder import create_project, is_project_build_request
 from app.coding.worker import CodeProjectWorker
 from app.coding.environment_worker import ProjectDependencyWorker
 from app.coding.app_builder_worker import AppBuilderWorker
+from app.platform.defender import defender_state, list_threats, remove_threat
+from app.platform.persistence_scan import Quarantine
+from app.platform.scan_worker import DefenderScanWorker, PcScanWorker
 from app.coding.harness_worker import CodeHarnessWorker
 from app.ui.code_stream import CodeStreamView
 from app.external import apps as external_apps
@@ -126,6 +129,10 @@ class MainWindow(QWidget):
         self.harness_worker = None
         self.harness_repo = ""
         self.build_worker = None
+        self.defender_worker = None
+        self.pcscan_worker = None
+        self.pcscan_report = None
+        self.pcscan_findings = []
         self.dependency_worker = None
         self.agent_supervisor = None
         self.agent_paused = False
@@ -2351,7 +2358,265 @@ class MainWindow(QWidget):
         self.diagnostics_view.setReadOnly(True)
         self.diagnostics_view.setPlaceholderText("Diagnostics are run only when you press the button.")
         layout.addWidget(self.diagnostics_view, 1)
+
+        layout.addWidget(QLabel("VIRUS SCAN · drives the Windows Defender already on this PC"))
+        scan_note = QLabel(
+            "This is a front end for Windows Defender, not a virus engine of its own. It "
+            "starts a real Defender scan, reads what Defender found, and puts it in plain "
+            "words. Nothing is removed unless you confirm that exact threat.")
+        scan_note.setObjectName("muted")
+        scan_note.setWordWrap(True)
+        layout.addWidget(scan_note)
+        scan_row = QHBoxLayout()
+        self.scan_status_label = QLabel("Defender status not checked yet.")
+        self.scan_status_label.setObjectName("muted")
+        self.scan_status_label.setWordWrap(True)
+        self.scan_quick_button = QPushButton("Quick scan")
+        self.scan_quick_button.clicked.connect(lambda: self.start_defender_scan("quick"))
+        self.scan_full_button = QPushButton("Full scan")
+        self.scan_full_button.clicked.connect(lambda: self.start_defender_scan("full"))
+        self.scan_stop_button = QPushButton("Stop scan")
+        self.scan_stop_button.setEnabled(False)
+        self.scan_stop_button.clicked.connect(self.stop_defender_scan)
+        self.scan_status_button = QPushButton("Check Defender")
+        self.scan_status_button.clicked.connect(self.refresh_defender_status)
+        scan_row.addWidget(self.scan_status_button)
+        scan_row.addWidget(self.scan_quick_button)
+        scan_row.addWidget(self.scan_full_button)
+        scan_row.addWidget(self.scan_stop_button)
+        layout.addLayout(scan_row)
+        layout.addWidget(self.scan_status_label)
+        self.scan_progress = QProgressBar()
+        self.scan_progress.setRange(0, 100)
+        self.scan_progress.setValue(0)
+        self.scan_progress.setTextVisible(True)
+        layout.addWidget(self.scan_progress)
+        self.threat_list = QListWidget()
+        self.threat_list.setMaximumHeight(120)
+        layout.addWidget(self.threat_list)
+        threat_row = QHBoxLayout()
+        self.threat_refresh_button = QPushButton("List threats")
+        self.threat_refresh_button.clicked.connect(self.refresh_threats)
+        self.threat_remove_button = QPushButton("Remove selected threat")
+        self.threat_remove_button.clicked.connect(self.remove_selected_threat)
+        threat_row.addWidget(self.threat_refresh_button)
+        threat_row.addWidget(self.threat_remove_button)
+        layout.addLayout(threat_row)
+
+        layout.addWidget(QLabel("SECOND OPINION · what is set to run, and what changed lately"))
+        pc_note = QLabel(
+            "Defender answers whether a file is a known virus. This answers different "
+            "questions: what starts with Windows, which scheduled tasks were created "
+            "recently, which executables and scripts changed in your folders, unsigned "
+            "binaries, new browser extensions, unusual listening ports and hosts-file "
+            "edits. It reports; it does not remove.")
+        pc_note.setObjectName("muted")
+        pc_note.setWordWrap(True)
+        layout.addWidget(pc_note)
+        pc_row = QHBoxLayout()
+        self.pcscan_button = QPushButton("Run PC check")
+        self.pcscan_button.clicked.connect(self.start_pc_scan)
+        self.pcscan_stop_button = QPushButton("Stop check")
+        self.pcscan_stop_button.setEnabled(False)
+        self.pcscan_stop_button.clicked.connect(self.stop_pc_scan)
+        self.pcscan_quarantine_button = QPushButton("Move selected file to quarantine")
+        self.pcscan_quarantine_button.setEnabled(False)
+        self.pcscan_quarantine_button.clicked.connect(self.quarantine_selected)
+        pc_row.addWidget(self.pcscan_button)
+        pc_row.addWidget(self.pcscan_stop_button)
+        pc_row.addWidget(self.pcscan_quarantine_button)
+        layout.addLayout(pc_row)
+        self.pcscan_list = QListWidget()
+        self.pcscan_list.setMaximumHeight(160)
+        self.pcscan_list.itemSelectionChanged.connect(
+            lambda: self.pcscan_quarantine_button.setEnabled(
+                bool(self.pcscan_list.selectedItems())))
+        layout.addWidget(self.pcscan_list)
+        self.pcscan_view = QPlainTextEdit()
+        self.pcscan_view.setReadOnly(True)
+        self.pcscan_view.setPlaceholderText("The full PC check report appears here.")
+        layout.addWidget(self.pcscan_view, 1)
         return page
+
+    # -- Defender ----------------------------------------------------------
+    def refresh_defender_status(self):
+        try:
+            state = defender_state()
+        except Exception as error:                          # noqa: BLE001
+            self.scan_status_label.setText("Defender did not answer: " + str(error)[:200])
+            return
+        self.scan_status_label.setText(state.render())
+        self._record_code_activity("Defender status checked · " + state.note[:120])
+
+    def start_defender_scan(self, kind):
+        if self.defender_worker and self.defender_worker.isRunning():
+            return
+        worker = DefenderScanWorker(kind, self)
+        self.defender_worker = worker
+        worker.event.connect(self.on_defender_event)
+        worker.finished_with.connect(self.on_defender_finished)
+        worker.finished.connect(lambda worker=worker: self._clear_defender_worker(worker))
+        self.scan_quick_button.setEnabled(False)
+        self.scan_full_button.setEnabled(False)
+        self.scan_stop_button.setEnabled(True)
+        self.scan_progress.setValue(0)
+        self.scan_status_label.setText("Windows Defender is scanning now.")
+        self._record_code_activity("Defender %s scan started" % kind)
+        worker.start()
+
+    def stop_defender_scan(self):
+        if self.defender_worker and self.defender_worker.isRunning():
+            self.defender_worker.cancel()
+            self.scan_stop_button.setEnabled(False)
+            self.scan_status_label.setText("Stopping the scan now...")
+            self._record_code_activity("Defender scan stop requested")
+
+    def on_defender_event(self, event):
+        stage = str(event.get("stage", ""))
+        detail = str(event.get("detail", "") or "")
+        progress = event.get("progress")
+        if isinstance(progress, int):
+            self.scan_progress.setValue(progress)
+        else:
+            self.scan_progress.setRange(0, 0)      # Defender does not report a percentage
+        if detail:
+            self.scan_status_label.setText(stage.title() + " · " + detail[:200])
+
+    def on_defender_finished(self, stage, message):
+        self.scan_progress.setRange(0, 100)
+        self.scan_progress.setValue(100 if stage == "done" else 0)
+        self.scan_status_label.setText(message or stage)
+        self._record_code_activity("Defender scan · " + stage)
+        if stage == "done":
+            self.refresh_threats()
+
+    def _clear_defender_worker(self, worker):
+        if self.defender_worker is worker:
+            self.defender_worker = None
+        self.scan_quick_button.setEnabled(True)
+        self.scan_full_button.setEnabled(True)
+        self.scan_stop_button.setEnabled(False)
+
+    def refresh_threats(self):
+        try:
+            rows = list_threats()
+        except Exception as error:                          # noqa: BLE001
+            self.scan_status_label.setText("Could not read the threat list: " + str(error)[:200])
+            return
+        self.threat_list.clear()
+        for row in rows:
+            item = QListWidgetItem(row.sentence())
+            item.setData(32, row)
+            self.threat_list.addItem(item)
+        if not rows:
+            self.scan_status_label.setText("Defender is not holding any threats right now.")
+
+    def remove_selected_threat(self):
+        items = self.threat_list.selectedItems()
+        if not items:
+            QMessageBox.information(self, "Choose a threat",
+                                    "Select the threat you want Defender to remove first.")
+            return
+        row = items[0].data(32)
+        answer = QMessageBox.warning(
+            self, "Remove this threat?",
+            "NOVA will ask Windows Defender to remove:\n\n%s\n%s\n\n"
+            "Only this one threat is removed." % (row.name, ", ".join(row.resources[:3])),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel)
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        result = remove_threat(row.threat_id)
+        self.scan_status_label.setText(result.get("detail", ""))
+        self._record_code_activity("Defender removal · " + str(result.get("detail", ""))[:160])
+        self.refresh_threats()
+
+    # -- the second opinion ------------------------------------------------
+    def _pcscan_audit_path(self):
+        base = Path(self.settings.value("paths/data_dir", str(Path.home() / "NOVA"), str))
+        return base / "audit" / "pcscan.jsonl"
+
+    def start_pc_scan(self):
+        if self.pcscan_worker and self.pcscan_worker.isRunning():
+            return
+        self.pcscan_list.clear()
+        self.pcscan_view.setPlainText("Checking one place at a time...")
+        worker = PcScanWorker(self._pcscan_audit_path(), self)
+        self.pcscan_worker = worker
+        worker.event.connect(self.on_pcscan_event)
+        worker.completed.connect(self.on_pcscan_completed)
+        worker.finished.connect(lambda worker=worker: self._clear_pcscan_worker(worker))
+        self.pcscan_button.setEnabled(False)
+        self.pcscan_stop_button.setEnabled(True)
+        self._record_code_activity("PC check started")
+        worker.start()
+
+    def stop_pc_scan(self):
+        if self.pcscan_worker and self.pcscan_worker.isRunning():
+            self.pcscan_worker.cancel()
+            self.pcscan_stop_button.setEnabled(False)
+            self.pcscan_view.appendPlainText("\nStopping after the current check...")
+
+    def on_pcscan_event(self, event):
+        stage = str(event.get("stage", ""))
+        detail = str(event.get("detail", "") or "")
+        if stage == "check":
+            self.pcscan_view.appendPlainText(
+                "Checking %s (%s of %s)" % (detail, event.get("step"), event.get("total")))
+        elif stage == "error":
+            self.pcscan_view.appendPlainText("Stopped: " + detail)
+
+    def on_pcscan_completed(self, report):
+        self.pcscan_report = report
+        self.pcscan_findings = list(report.findings)
+        self.pcscan_list.clear()
+        for finding in self.pcscan_findings:
+            item = QListWidgetItem(finding.line())
+            item.setData(32, finding)
+            self.pcscan_list.addItem(item)
+        self.pcscan_view.setPlainText(report.render())
+        self._record_code_activity(
+            "PC check finished · %d finding(s)" % len(self.pcscan_findings))
+
+    def _clear_pcscan_worker(self, worker):
+        if self.pcscan_worker is worker:
+            self.pcscan_worker = None
+        self.pcscan_button.setEnabled(True)
+        self.pcscan_stop_button.setEnabled(False)
+
+    def quarantine_selected(self):
+        items = self.pcscan_list.selectedItems()
+        if not items:
+            return
+        finding = items[0].data(32)
+        if not getattr(finding, "removable", False):
+            QMessageBox.information(
+                self, "Nothing to move",
+                "This finding is not a file NOVA can move. It is a setting, a task or a "
+                "port, and it is reported only.")
+            return
+        answer = QMessageBox.warning(
+            self, "Move this file?",
+            "NOVA will move this exact file into its quarantine folder, where you can "
+            "put it back:\n\n%s\n\nIt is not deleted." % finding.location,
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel)
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            entry = self._quarantine_store().add(finding.location)
+        except Exception as error:                          # noqa: BLE001
+            QMessageBox.warning(self, "Could not move it", str(error))
+            return
+        self.pcscan_view.appendPlainText(
+            "Moved to quarantine: %s (entry %s). You can put it back from the same folder."
+            % (finding.location, entry.entry_id))
+        self._record_code_activity("File quarantined · " + finding.location[:160])
+        self.on_pcscan_completed(self.pcscan_report) if self.pcscan_report else None
+
+    def _quarantine_store(self):
+        base = Path(self.settings.value("paths/data_dir", str(Path.home() / "NOVA"), str))
+        return Quarantine(base / "quarantine")
 
     def run_local_action(self, target):
         try:
