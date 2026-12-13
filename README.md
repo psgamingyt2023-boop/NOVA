@@ -5,6 +5,13 @@
 NOVA is a native Windows desktop assistant built with Python and PySide6.
 
 
+## Coding depth
+
+The coding harness maps the project's symbols and calls before it edits, shows a
+plan with the files, the impact and the expected test outcome, reviews its own
+diff for what a green suite misses, and remembers what this repo already refused.
+See [docs/CODING_DEPTH.md](docs/CODING_DEPTH.md).
+
 ## Personal memory
 
 NOVA keeps a structured, local record of people, preferences, what you are

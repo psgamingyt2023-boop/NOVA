@@ -115,4 +115,4 @@ def test_the_installer_upgrades_in_place_and_keeps_data():
 
 def test_the_installer_carries_the_current_version():
     text = ISS.read_text()
-    assert '#define AppVersion "0.3.' in text
+    assert '#define AppVersion "0.4.' in text

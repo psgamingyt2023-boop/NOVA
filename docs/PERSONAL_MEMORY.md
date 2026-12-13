@@ -23,6 +23,69 @@ Each row is one fact, with a kind, a subject, the date, and where it came from:
 keystrokes, screen contents or app usage, and no mood is ever inferred from
 behaviour. If a mood is ever recorded, it is because you said it.
 
+## Kinds of record
+
+| kind | what it is | example |
+| --- | --- | --- |
+| `person` | someone he mentioned, and what they are to him | `my sister Riya lives in Bangalore` |
+| `place` | home, school, work, a city that matters | `I live in Delhi` |
+| `preference` | something he likes, dislikes or prefers | `I love filter coffee` |
+| `commitment` | something he said he would do | `I have to submit the installer by Friday` |
+| `thread` | something he is carrying | `I'm working on the installer` |
+| `day` | a notable day, in his words | `today was rough` |
+| `self` | something he said about himself | `I'm 26 and I live in Delhi` |
+| `state` | how he says he is doing, and when he said it | `I'm exhausted today` |
+
+A `state` row is what he said. Nothing is inferred from behaviour, keystrokes or
+how long a window was open.
+
+## Capture is automatic
+
+Every turn is read, with no command and nothing to remember to do:
+
+- the pattern layer runs every time, for free, on the obvious things;
+- a small model pass runs only on a turn that clearly contains personal content
+  and only when the patterns found nothing;
+- noise is dropped: greetings, questions, "ok", "thanks";
+- the same person or preference is one row, updated with the new detail and the
+  new date, with a mention count, not a second row;
+- secrets never reach the store: keys, tokens, card numbers, OTPs and passwords
+  are scrubbed before anything is written.
+
+## Forgetting
+
+- `forget that` removes the most recent fact.
+- `forget about Riya` removes every row that mentions her, in any field.
+- The Memory tab deletes any single row, and "Forget everything" clears the store.
+
+All of it is a real `DELETE`, and the derived summary is rebuilt immediately, so
+nothing survives in the condensed profile either.
+
+## The condensed profile
+
+Rows are folded into a short profile per section (people, places, preferences,
+what he is carrying, how he has been). It is derived and rebuildable: the
+originals are never replaced by it, and deleting a row removes it from the
+summary too.
+
+## Permanence
+
+- The store lives at `%LOCALAPPDATA%\NOVA\NOVA\personal.sqlite3`.
+- "Backup folder" in the Memory tab picks a place for copies; "Back up memory"
+  writes one; "Restore from backup" puts one back, and refuses a file that is not
+  a NOVA memory backup.
+- Reinstalling or upgrading does not touch that folder, so a new build finds the
+  same records.
+- A database written by an older build is upgraded in place: new columns are
+  added, no row is lost.
+
+## What does not travel
+
+Family, feelings, health and money are marked personal or sensitive and never
+enter an ordinary prompt, even when he mentions the person by name. They inform
+NOVA's own care and they are visible in the Memory tab; they are not handed to a
+cloud model unless a turn explicitly asks about them.
+
 ## How private it is
 
 Every row has a sensitivity:

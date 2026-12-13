@@ -186,9 +186,40 @@ jobs:
           name: NOVA ${{ github.ref_name }}
           body: |
             Windows installer for NOVA, built by GitHub Actions on `windows-latest`
-            with Python 3.12, after the full test suite passed (517 tests).
+            with Python 3.12, after the full test suite passed (579 tests).
 
             **What changed in this build**
+
+            - **Coding that understands the project.** Before it edits, NOVA maps the
+              symbols and the calls between them and answers the question that matters:
+              what does changing this break, and which callers feel it. Python is parsed
+              exactly; other languages are read by pattern and say so.
+            - **A plan you can read first.** Files, why, what the change reaches, and what
+              the tests should say afterwards, in its own pane before anything is edited.
+            - **A self-review before "done".** After the tests pass it reads its own diff
+              for what a green suite misses: a debug print, a swallowed exception, a
+              secret in the source, a changed signature whose callers were not updated, a
+              skipped test. Every finding quotes a real line from the diff.
+            - **It remembers what a repo refused.** A failed edit or a failing test is
+              recorded in the project, and the next plan is told not to repeat it.
+            - **Multi-file changes are one operation**: one checkpoint, one review, one
+              summary, with the suite run at the end of the burst.
+            - **A deeper memory of your life.** People and their relationship to you,
+              places including home and school, commitments, what you are carrying, and
+              how you say you are doing. Capture is automatic on every turn, with no
+              command to remember. The same person or preference updates one row instead
+              of piling up, noise and questions are dropped, and secrets are scrubbed
+              before anything is stored.
+            - **A condensed profile** folded from the rows, rebuildable, never replacing
+              the originals.
+            - **Forget that really forgets.** "forget that" removes the last fact,
+              "forget about Riya" removes everything about her, and the derived summary
+              loses it too.
+            - **Memory that survives.** A backup folder, a copy on demand, and a restore
+              that refuses a file which is not a backup. Upgrades add columns without
+              losing a row.
+            - **A conversation that does not open cold.** NOVA starts with the thread you
+              left open, once, and the first turn carries a short context block.
 
             - **The wake word works.** "Hey NOVA" used to answer "Yes, sir?" and then
               hear nothing, because NOVA's own reply closed the listening window. The
@@ -241,10 +272,22 @@ jobs:
               floor denies never runs. That reduces the risk; it is a default-off, not a
               sandbox. Review a project's scripts before letting NOVA run them.
 
-            **Memory capture is pattern based.** It reads what you say for people,
-            preferences, things you are working on and notable days. It will miss things,
-            and it will occasionally store a whole sentence instead of the fact. The
-            Memory tab lists every row, and you can correct or delete any of it.
+            **Memory capture is pattern based first, model second.** It reads what you
+            say for people, places, preferences, commitments, what you are working on and
+            how you say you are doing. It will miss things, and it will occasionally store
+            a whole sentence instead of the fact. The Memory tab lists every row with its
+            source and date, and you can correct or delete any of it.
+
+            **Family, feelings, health and money do not leave the machine.** They are
+            marked personal or sensitive and never enter an ordinary prompt, even when you
+            mention the person by name. They are visible in the Memory tab and they inform
+            NOVA's own care; they are not handed to a cloud model unless a turn explicitly
+            asks about them.
+
+            **The code graph is exact for Python and pattern based elsewhere.** A method
+            called on an object in JavaScript, a dynamic import or a string-built function
+            name will not be resolved. The self-review is rule based, not a second model
+            reading the diff, so it will miss a design problem.
 
             **Install:** download `NOVA-Setup-x64.exe` and run it. It installs for the
             current user, no administrator password needed.
