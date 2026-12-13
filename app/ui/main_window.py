@@ -1,5 +1,6 @@
 import html
 import json
+import logging
 import os
 import time
 from pathlib import Path
@@ -16,8 +17,11 @@ from PySide6.QtWidgets import (
     QScrollArea, QToolButton,
 )
 
+from app.core.version import APP_VERSION
 from app.file_intelligence.indexer import search_index, list_files_by_extension
 from app.file_intelligence.worker import FileIndexWorker
+
+log = logging.getLogger("NOVA.ui")
 from app.file_intelligence.duplicate_worker import DuplicateWorker
 from app.intelligence.providers import provider_status
 from app.intelligence.cloud_deliveries import CloudDeliveryWorker
@@ -192,7 +196,7 @@ class MainWindow(QWidget):
         QTimer.singleShot(2200, self.check_cloud_deliveries)
         QTimer.singleShot(2600, self.show_health_check_once)
 
-    def _health_options(self):
+    def _health_options(self, healer=True):
         """What the first-run panel needs to look at. All local, all cheap."""
         from app.intelligence.providers import ping, provider_status
 
@@ -208,7 +212,7 @@ class MainWindow(QWidget):
         app_data = QStandardPaths.writableLocation(
             QStandardPaths.StandardLocation.AppLocalDataLocation
         )
-        return {
+        options = {
             "status": provider_status(),
             "ping": ping,
             "voice_model": voice_model,
@@ -216,7 +220,108 @@ class MainWindow(QWidget):
             "model_dir": self.voice_model_path,
             "memory_path": str(Path(app_data) / "memory.sqlite3"),
             "personal_path": str(Path(app_data) / "personal.sqlite3"),
+            "version": APP_VERSION,
+            "data_dir": str(app_data),
         }
+        if healer:
+            options["healer"] = self._build_healer()
+        return options
+
+    # -- self-repair, wired to the checks that can actually be repaired -----
+    def _build_healer(self):
+        """One repair per failing row, each reversible where it touches his data."""
+        from app.core.self_heal import (
+            SelfHealer, repair_memory, repair_microphone, repair_providers,
+            repair_speakers, repair_wake_model, windows_microphone_blocked,
+        )
+
+        def model_repair():
+            from app.intelligence.providers import ping_each
+
+            rows = ping_each()
+            if not rows:
+                return repair_providers([])
+            return repair_providers([
+                (label, (lambda label=label, detail=detail: (ok, detail)))
+                for label, ok, detail in rows
+            ])
+
+        def memory_repair():
+            from app.core.self_heal import Repair
+
+            options = self._health_options(healer=False)
+            backups = Path(self._data_dir()) / "backups"
+            repairs = []
+            for path in (options.get("memory_path"), options.get("personal_path")):
+                if path:
+                    repairs.append(repair_memory(path, backups))
+            if not repairs:
+                return Repair("Memory", False, False, "no memory file is configured")
+            fixed = any(item.fixed for item in repairs)
+            return Repair("Memory", True, fixed,
+                          "; ".join(item.line for item in repairs),
+                          [item for repair in repairs for item in repair.changed])
+
+        def wake_repair():
+            target = Path(self.voice_model_path) if self.voice_model_path else \
+                Path(self._data_dir()) / "voice" / MODEL_NAME
+            return repair_wake_model(target, self._fetch_wake_model,
+                                     self._enable_fallback_listener)
+
+        return SelfHealer({
+            "Model": model_repair,
+            "Microphone": lambda: repair_microphone(
+                self._reopen_microphone, privacy_blocked=windows_microphone_blocked),
+            "Wake word": wake_repair,
+            "Memory": memory_repair,
+            "Speakers": lambda: repair_speakers(self._enable_text_replies),
+        })
+
+    def _data_dir(self):
+        from PySide6.QtCore import QStandardPaths
+
+        return QStandardPaths.writableLocation(
+            QStandardPaths.StandardLocation.AppLocalDataLocation)
+
+    def _reopen_microphone(self):
+        """Open the input device for a moment. Success here is the whole repair."""
+        import sounddevice as sd
+
+        info = sd.query_devices(None, "input")
+        rate = int(float(info.get("default_samplerate") or 16000))
+        with sd.InputStream(channels=1, samplerate=rate):
+            sd.sleep(120)
+        return True, str(info.get("name") or "default input")
+
+    def _fetch_wake_model(self):
+        """Download the speech model, waiting for the existing downloader to finish."""
+        destination = Path(self.voice_model_path).parent if self.voice_model_path \
+            else Path(self._data_dir()) / "voice"
+        result = {}
+        worker = VoiceModelDownloadWorker(destination, None)
+        worker.completed.connect(lambda path: result.setdefault("path", str(path)))
+        worker.failed.connect(lambda message: result.setdefault("error", str(message)))
+        worker.start()
+        worker.wait(300000)
+        path = result.get("path")
+        if path and (Path(path) / "am").is_dir():
+            self.voice_model_path = path
+            self.settings.setValue("voice/model_path", path)
+            return True
+        log.warning("Wake model fetch did not finish: %s", result.get("error", "no answer"))
+        return False
+
+    def _enable_fallback_listener(self):
+        self.settings.setValue("voice/wake_fallback", True)
+        self.status.setText("Wake phrase model missing · using the fallback listener")
+
+    def _enable_text_replies(self):
+        self.settings.setValue("voice/speak_replies", False)
+        try:
+            self.speak_replies.setChecked(False)
+        except AttributeError:
+            pass
+        self.status.setText("No voice found · NOVA will write its replies")
 
     def show_health_check(self):
         dialog = HealthDialog(self._health_options(), self)

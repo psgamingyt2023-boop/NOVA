@@ -793,6 +793,55 @@ def stream_chat(prompt, history=None, on_delta=None):
 GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/models/"
 
 
+def ping_each(timeout=8):
+    """Ask every configured provider separately, and keep each answer.
+
+    ping() stops at the first hard rejection, which is right for the health check
+    but hides which of the others might have worked. This one returns one row per
+    provider so a repair can fall through and name every failure exactly.
+    """
+    import time
+
+    status = provider_status()
+    attempts = []
+    if status.get("groq_configured"):
+        attempts.append(("Groq", GROQ_BASE_URL, "GROQ_API_KEY",
+                         groq_model_candidates()[0], {}))
+    if status.get("gemini_configured"):
+        attempts.append(("Gemini", GEMINI_BASE_URL, "GEMINI_API_KEY",
+                         gemini_model_candidates()[0], {}))
+    if status.get("openrouter_configured"):
+        attempts.append(("OpenRouter", OPENROUTER_BASE_URL, "OPENROUTER_API_KEY",
+                         openrouter_model_candidates()[0],
+                         {"HTTP-Referer": "https://github.com/psgamingyt2023-boop/NOVA",
+                          "X-Title": "NOVA"}))
+    rows = []
+    for label, base, key_name, model, extra in attempts:
+        started = time.monotonic()
+        try:
+            if label == "Gemini":
+                _post_json(
+                    base + model + ":generateContent",
+                    {"x-goog-api-key": get_secret(key_name)},
+                    {"contents": [{"parts": [{"text": "Say ready."}]}],
+                     "generationConfig": {"maxOutputTokens": 8}},
+                    timeout=timeout,
+                )
+            else:
+                _post_json(
+                    base.rstrip("/") + "/chat/completions",
+                    {"Authorization": "Bearer " + get_secret(key_name), **extra},
+                    {"model": model, "max_tokens": 8,
+                     "messages": [{"role": "user", "content": "Say ready."}]},
+                    timeout=timeout,
+                )
+        except (ProviderNotConfigured, ProviderRequestError) as error:
+            rows.append((label, False, str(error)))
+            continue
+        rows.append((label, True, "answered in %.1fs" % (time.monotonic() - started)))
+    return rows
+
+
 def ping(timeout=8):
     """One tiny live call, for the first-run health check.
 
