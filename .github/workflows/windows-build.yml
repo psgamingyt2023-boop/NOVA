@@ -188,7 +188,26 @@ jobs:
             Windows installer for NOVA, built by GitHub Actions on `windows-latest`
             with Python 3.12, after the full test suite passed.
 
-            **What changed in this build (0.6.0)**
+            **What changed in this build (0.6.1)**
+
+            - **The self-test result is readable.** The PC tools tab holds five reports:
+              diagnostics, the threat list, the PC check findings, its full report and the
+              self-test. They shared the leftover height, so at the size the window opens
+              the self-test box was one line tall with a scrollbar inside it, which is a bad
+              way to read the one result you were asked for. Each report now keeps a
+              readable height and the tab scrolls to reach the rest.
+            - **NOVA's own window is tested now.** Every test in the suite reached the engine
+              behind a panel and none of them drew one, so a wrong widget name or a squeezed
+              panel could only be found after an install. The suite opens the real window
+              offscreen, draws all nine tabs, and fails if a tab draws nothing or a
+              first-run panel is below a readable height.
+            - **No boxes around the words on the first screen.** The hero panel's border was
+              set on the container, and Qt applies a container's rule to every widget inside
+              it, so the copy on the Assistant tab was drawn inside three thin rectangles.
+              The border is scoped to the panel now.
+            - **Scrollbars match the rest of the app** instead of the default grey.
+
+            **What changed in the 0.6.0 build**
 
             - **A self-test you can run yourself.** One button opens Notepad, waits for its
               window, types a line, reads the title back, captures the screen, reads the

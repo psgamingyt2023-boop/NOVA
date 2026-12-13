@@ -1,0 +1,137 @@
+"""NOVA's own window has to build and draw.
+
+Every other test in this suite reaches the engine behind a panel. None of them
+built the window itself, so a wrong widget name, a layout that raises, or a
+panel squeezed down to one line could only be found after an install, on the
+one machine nobody can inspect from here. These tests build the real window
+offscreen, draw every tab, and hold the first-run panels to a readable height.
+"""
+
+import os
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from PySide6.QtCore import QStandardPaths
+from PySide6.QtWidgets import QApplication
+
+from app.ui.main_window import MainWindow
+
+TABS = [
+    "Overview",
+    "Assistant",
+    "Code Studio",
+    "Files",
+    "PC tools",
+    "Automation",
+    "Cloud tasks",
+    "Memory",
+    "Settings",
+]
+
+# The size the window opens at, from MainWindow.__init__.
+OPEN_WIDTH = 1040
+OPEN_HEIGHT = 740
+
+
+def _open_window():
+    app = QApplication.instance() or QApplication([])
+    # Keep the window's databases and reports out of a real profile.
+    QStandardPaths.setTestModeEnabled(True)
+    window = MainWindow()
+    window.resize(OPEN_WIDTH, OPEN_HEIGHT)
+    window.show()
+    app.processEvents()
+    return app, window
+
+
+def test_every_tab_exists_and_draws_something():
+    app, window = _open_window()
+    try:
+        assert [window.tabs.tabText(i) for i in range(window.tabs.count())] == TABS
+        for index in range(window.tabs.count()):
+            window.tabs.setCurrentIndex(index)
+            app.processEvents()
+            image = window.grab().toImage()
+            assert not image.isNull(), window.tabs.tabText(index)
+            assert (image.width(), image.height()) == (OPEN_WIDTH, OPEN_HEIGHT)
+            shades = {
+                image.pixelColor(x, y).name()
+                for x in range(0, image.width(), 40)
+                for y in range(0, image.height(), 40)
+            }
+            # A tab that drew nothing but the background is one or two shades.
+            assert len(shades) > 4, window.tabs.tabText(index)
+    finally:
+        window.close()
+        app.processEvents()
+
+
+def test_the_self_test_panel_is_usable_without_resizing():
+    """The self-test is the first thing he runs; its report has to be readable.
+
+    The report is about eight lines. Before the PC tools tab scrolled, the
+    window's five reports shared the leftover height, so at the size the window
+    opens at the self-test box was one line tall with a scrollbar in it.
+    """
+    app, window = _open_window()
+    try:
+        window.tabs.setCurrentWidget(window.tools_tab)
+        app.processEvents()
+        for name in (
+            "selftest_button",
+            "selftest_view",
+            "scan_quick_button",
+            "scan_full_button",
+            "scan_status_button",
+            "pcscan_button",
+            "pcscan_view",
+        ):
+            assert getattr(window, name).isVisible(), name
+        assert window.selftest_button.text() == "Run self-test"
+        assert window.selftest_view.height() >= 150
+        assert window.pcscan_view.height() >= 130
+        assert window.diagnostics_view.height() >= 120
+    finally:
+        window.close()
+        app.processEvents()
+
+
+def test_the_tools_tab_scrolls_instead_of_squeezing():
+    from PySide6.QtWidgets import QScrollArea
+
+    app, window = _open_window()
+    try:
+        window.tabs.setCurrentWidget(window.tools_tab)
+        app.processEvents()
+        scroll = window.tools_tab.findChild(QScrollArea)
+        assert scroll is not None
+        assert scroll.widgetResizable()
+        assert scroll.widget() is not None
+        # The content keeps its natural height and the tab scrolls to reach it.
+        assert scroll.widget().height() >= scroll.viewport().height()
+    finally:
+        window.close()
+        app.processEvents()
+
+
+def test_the_hero_panel_does_not_border_its_own_copy():
+    """A stylesheet set on a container also lands on its children.
+
+    The hero set a 1px border on itself, and Qt drew that border around every
+    line of the copy inside it: three thin boxes across the first screen the
+    user sees. Scoping the rule to the panel by name is the fix, and this keeps
+    it scoped.
+    """
+    from PySide6.QtWidgets import QWidget
+
+    app, window = _open_window()
+    try:
+        window.tabs.setCurrentWidget(window.chat_tab)
+        app.processEvents()
+        hero = window.chat_tab.findChild(QWidget, "hero")
+        assert hero is not None
+        assert hero.styleSheet().lstrip().startswith("#hero"), hero.styleSheet()
+        assert "border: 1px solid" in hero.styleSheet()
+    finally:
+        window.close()
+        app.processEvents()

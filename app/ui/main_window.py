@@ -355,6 +355,15 @@ class MainWindow(QWidget):
             QListWidget, QTextBrowser { background: #08111F; border: 1px solid #1B2A40; border-radius: 10px; padding: 8px; }
             QProgressBar { background: #0D192B; border: 1px solid #213B60; border-radius: 6px; height: 10px; text-align: center; }
             QProgressBar::chunk { background: #348FE8; border-radius: 5px; }
+            QScrollBar:vertical { background: transparent; width: 10px; margin: 2px 2px 2px 0; }
+            QScrollBar::handle:vertical { background: #24446E; border-radius: 5px; min-height: 32px; }
+            QScrollBar::handle:vertical:hover { background: #2F5B8F; }
+            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
+            QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; }
+            QScrollBar:horizontal { background: transparent; height: 10px; margin: 0 2px 2px 2px; }
+            QScrollBar::handle:horizontal { background: #24446E; border-radius: 5px; min-width: 32px; }
+            QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0; }
+            QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal { background: transparent; }
             QCheckBox { spacing: 8px; }
         """)
         outer = QVBoxLayout(self)
@@ -449,18 +458,22 @@ class MainWindow(QWidget):
         page = QWidget()
         layout = QVBoxLayout(page)
         hero = NOVAHeroPanel()
-        hero.setStyleSheet("background: transparent; border: 1px solid #234574; border-radius: 20px;")
+        hero.setObjectName("hero")
+        # Scoped to the panel by name. A bare rule set on a container also lands on
+        # every child widget, which drew a 1px box around each line of the hero copy.
+        hero.setStyleSheet(
+            "#hero { background: transparent; border: 1px solid #234574; border-radius: 20px; }")
         hero_layout = QHBoxLayout(hero)
         hero_layout.setContentsMargins(24, 12, 24, 12)
         hero_layout.setSpacing(18)
         hero_copy = QVBoxLayout()
         hero_copy.setSpacing(8)
         hero_title = QLabel("DREAM IT.\nSPEAK IT.\nNOVA BUILDS IT.")
-        hero_title.setStyleSheet("background: transparent; color: #EAF7FF; font-size: 21px; font-weight: 700; letter-spacing: 2px;")
+        hero_title.setStyleSheet("background: transparent; border: none; color: #EAF7FF; font-size: 21px; font-weight: 700; letter-spacing: 2px;")
         hero_subtitle = QLabel("Your personal AI command centre")
-        hero_subtitle.setStyleSheet("background: transparent; color: #8CB9E8; font-size: 12px;")
+        hero_subtitle.setStyleSheet("background: transparent; border: none; color: #8CB9E8; font-size: 12px;")
         hero_hint = QLabel("Say  “Hey NOVA”  to begin")
-        hero_hint.setStyleSheet("background: transparent; color: #66E9FF; font-size: 12px; font-weight: 600;")
+        hero_hint.setStyleSheet("background: transparent; border: none; color: #66E9FF; font-size: 12px; font-weight: 600;")
         hero_copy.addStretch()
         hero_copy.addWidget(hero_title)
         hero_copy.addWidget(hero_subtitle)
@@ -2433,8 +2446,23 @@ class MainWindow(QWidget):
             QDesktopServices.openUrl(QUrl.fromLocalFile(path))
 
     def _build_tools_tab(self):
+        # Five reports share this tab: diagnostics, the threat list, the second
+        # opinion, its findings and the self-test. Stacked without a scroll area
+        # they each got a fifth of the window and every one of them came out one
+        # line tall, which made the self-test result unreadable at the size the
+        # window opens at. Each report keeps a readable height and the tab
+        # scrolls instead.
         page = QWidget()
-        layout = QVBoxLayout(page)
+        inner = QWidget()
+        layout = QVBoxLayout(inner)
+        layout.setContentsMargins(0, 0, 0, 0)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setWidget(inner)
+        page_layout = QVBoxLayout(page)
+        page_layout.setContentsMargins(0, 0, 0, 0)
+        page_layout.addWidget(scroll)
         title = QLabel("Windows quick actions")
         title.setFont(QFont("Segoe UI", 19, QFont.Weight.DemiBold))
         note = QLabel(
@@ -2462,8 +2490,9 @@ class MainWindow(QWidget):
         layout.addWidget(refresh)
         self.diagnostics_view = QPlainTextEdit()
         self.diagnostics_view.setReadOnly(True)
+        self.diagnostics_view.setMinimumHeight(140)
         self.diagnostics_view.setPlaceholderText("Diagnostics are run only when you press the button.")
-        layout.addWidget(self.diagnostics_view, 1)
+        layout.addWidget(self.diagnostics_view)
 
         layout.addWidget(QLabel("VIRUS SCAN · drives the Windows Defender already on this PC"))
         scan_note = QLabel(
@@ -2498,7 +2527,8 @@ class MainWindow(QWidget):
         self.scan_progress.setTextVisible(True)
         layout.addWidget(self.scan_progress)
         self.threat_list = QListWidget()
-        self.threat_list.setMaximumHeight(120)
+        self.threat_list.setMinimumHeight(110)
+        self.threat_list.setMaximumHeight(140)
         layout.addWidget(self.threat_list)
         threat_row = QHBoxLayout()
         self.threat_refresh_button = QPushButton("List threats")
@@ -2533,15 +2563,17 @@ class MainWindow(QWidget):
         pc_row.addWidget(self.pcscan_quarantine_button)
         layout.addLayout(pc_row)
         self.pcscan_list = QListWidget()
-        self.pcscan_list.setMaximumHeight(160)
+        self.pcscan_list.setMinimumHeight(110)
+        self.pcscan_list.setMaximumHeight(170)
         self.pcscan_list.itemSelectionChanged.connect(
             lambda: self.pcscan_quarantine_button.setEnabled(
                 bool(self.pcscan_list.selectedItems())))
         layout.addWidget(self.pcscan_list)
         self.pcscan_view = QPlainTextEdit()
         self.pcscan_view.setReadOnly(True)
+        self.pcscan_view.setMinimumHeight(150)
         self.pcscan_view.setPlaceholderText("The full PC check report appears here.")
-        layout.addWidget(self.pcscan_view, 1)
+        layout.addWidget(self.pcscan_view)
 
         layout.addWidget(QLabel("PC CONTROL SELF-TEST · proves the Windows layer in about ten seconds"))
         selftest_note = QLabel(
@@ -2560,10 +2592,11 @@ class MainWindow(QWidget):
         layout.addLayout(selftest_row)
         self.selftest_view = QPlainTextEdit()
         self.selftest_view.setReadOnly(True)
+        self.selftest_view.setMinimumHeight(170)
         self.selftest_view.setPlaceholderText(
             "Run the self-test after installing. It is the quickest way to know whether "
             "NOVA can really drive this PC.")
-        layout.addWidget(self.selftest_view, 1)
+        layout.addWidget(self.selftest_view)
         return page
 
     def run_pc_selftest(self):
