@@ -132,6 +132,19 @@ def test_a_desktop_app_is_unverified_not_done(tmp_path):
     assert "screen" in result.verified
 
 
+def test_a_plan_checked_over_http_is_started_even_if_it_calls_itself_python(tmp_path):
+    plan = json.dumps({"goal": "a small page", "stack": "python", "why": "flask",
+                       "files": [{"path": "main.py", "purpose": "server"}],
+                       "run_command": "python main.py",
+                       "verify": {"kind": "http", "target": "", "expect": ""},
+                       "dependencies": [], "steps": [], "limits": []})
+    replies = [plan, _files(WEB_OK)]
+    builder = AppBuilder(tmp_path, ask=lambda prompt: replies.pop(0), timeout=20)
+    result = builder.build("a small web page")
+    assert result.status == "ok", result.summary()
+    assert "rendered" in result.verified
+
+
 def test_stop_before_it_starts_does_nothing(tmp_path):
     stop = threading.Event()
     stop.set()

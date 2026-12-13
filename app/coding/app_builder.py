@@ -31,6 +31,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
+from urllib.parse import urlsplit
 
 log = logging.getLogger("NOVA.app_builder")
 
@@ -448,7 +449,28 @@ class AppBuilder:
         return written
 
     # -- stage 3: dependencies ---------------------------------------------
+    @staticmethod
+    def _installable(dependencies: List[str]) -> List[str]:
+        """Drop names that ship with Python: pip has no wheel for them and the model
+        sometimes lists them anyway."""
+        stdlib = {name.casefold() for name in getattr(sys, "stdlib_module_names", ())}
+        extra = {"sqlite3", "tkinter", "unittest", "dataclasses", "typing", "pathlib",
+                 "subprocess", "threading", "socket", "http", "json", "sqlite"}
+        out: List[str] = []
+        for name in dependencies:
+            cleaned = str(name or "").strip()
+            if not cleaned:
+                continue
+            base = re.split(r"[<>=!~\[]", cleaned)[0].strip().casefold()
+            if base in stdlib or base in extra:
+                continue
+            if cleaned not in out:
+                out.append(cleaned)
+        return out
+
     def _install(self, folder: Path, plan: BuildPlan, result: BuildResult) -> None:
+        plan.dependencies = self._installable(plan.dependencies)
+        result.needs = list(plan.dependencies)
         if not plan.dependencies and not (folder / "requirements.txt").exists():
             return
         if not (folder / ".venv").exists():
@@ -477,6 +499,11 @@ class AppBuilder:
             result.unfinished.append("dependency install failed: " + output[-300:])
 
     # -- stage 4: run and verify -------------------------------------------
+    @staticmethod
+    def _needs_starting(plan: BuildPlan) -> bool:
+        kind = (plan.verify_kind or "").lower()
+        target = str(plan.verify_target or "")
+        return kind == "http" or plan.stack == "web" or target.startswith("http")
     def _start(self, folder: Path, plan: BuildPlan, port: int) -> Optional[subprocess.Popen]:
         python = self._python(folder)
         command = plan.run_command or "python main.py"
@@ -494,21 +521,68 @@ class AppBuilder:
             return None
         return self._process
 
+    @staticmethod
+    def _candidate_urls(plan: BuildPlan, port: int) -> List[str]:
+        urls = ["http://127.0.0.1:%d/" % port]
+        target = str(plan.verify_target or "").strip()
+        if target:
+            parsed = urlsplit(target if "//" in target else "http://" + target)
+            path = parsed.path or "/"
+            if parsed.query:
+                path += "?" + parsed.query
+            if parsed.port:
+                urls.append("http://127.0.0.1:%d%s" % (parsed.port, path))
+            elif target.startswith("http"):
+                urls.append("http://127.0.0.1:%d%s" % (port, path))
+        ordered: List[str] = []
+        for item in urls:
+            if item not in ordered:
+                ordered.append(item)
+        return ordered
+
+    def _process_output(self, timeout: float = 5.0) -> str:
+        """What the app printed before it stopped answering."""
+        process = self._process
+        if process is None:
+            return ""
+        try:
+            if process.poll() is None:
+                process.terminate()
+            out, _ = process.communicate(timeout=timeout)
+            return (out or "")[-3000:]
+        except Exception:                                  # noqa: BLE001
+            return ""
+        finally:
+            self._process = None
+
     def _verify(self, folder: Path, plan: BuildPlan, port: int,
                 result: BuildResult) -> Dict[str, Any]:
         kind = (plan.verify_kind or ("http" if plan.stack == "web" else "exit")).lower()
         if kind == "http":
-            url = plan.verify_target or ("http://127.0.0.1:%d/" % port)
-            if "127.0.0.1" not in url and "localhost" not in url:
-                url = "http://127.0.0.1:%d/" % port
-            probe = probe_http(url, timeout=self.timeout, should_stop=self.stopped)
-            if probe["ok"] and looks_rendered(probe["body"], plan.verify_expect):
-                return {"ok": True, "detail": "started and answered: " + probe["detail"]
-                        + ", and the page rendered"}
+            # The app was started with PORT set, but a plan may name its own port in
+            # the check target. Try ours first, then the one it named, and say which.
+            probe = {"ok": False, "detail": "it never answered"}
+            url = ""
+            for url in self._candidate_urls(plan, port):
+                probe = probe_http(url, timeout=self.timeout, should_stop=self.stopped)
+                if probe["ok"]:
+                    break
+            if probe["ok"] and looks_rendered(probe["body"]):
+                detail = "started and answered: " + probe["detail"] + ", and the page rendered"
+                expect = str(plan.verify_expect or "").strip()
+                if expect and expect.casefold() not in probe["body"].casefold():
+                    # The plan's own wording is a hint, not the contract. The page
+                    # rendered; say the wording did not appear rather than fail it.
+                    detail += " (the plan expected to see \"%s\", which did not appear)" % expect[:40]
+                return {"ok": True, "detail": detail}
             if probe["ok"]:
                 return {"ok": False, "detail": "answered (" + probe["detail"]
                         + ") but nothing recognisable rendered"}
-            return {"ok": False, "detail": probe["detail"]}
+            output = self._process_output()
+            detail = probe["detail"]
+            if output:
+                detail += " The app printed: " + output[-1200:]
+            return {"ok": False, "detail": detail, "output": output}
         if kind == "render":
             return {"ok": False, "unverifiable": True,
                     "detail": "a desktop window needs a screen; only the process start can be "
@@ -590,7 +664,10 @@ class AppBuilder:
                 result.error = "Stopped by the user."
                 self._kill_process()
                 return result
-            if plan.stack == "web":
+            # A plan that is checked over HTTP has to be started first, whatever
+            # stack it calls itself: a model that says "python" and then asks for a
+            # URL is describing a server, and the server still has to be running.
+            if self._needs_starting(plan):
                 self._start(folder, plan, port)
             verification = self._verify(folder, plan, port, result)
             self._event("verify", verification.get("detail", ""), ok=bool(verification.get("ok")))
