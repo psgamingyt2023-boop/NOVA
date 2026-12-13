@@ -380,3 +380,41 @@ def test_a_fix_the_model_would_not_commit_to_changes_nothing(tmp_path):
     finally:
         window.close()
         app.processEvents()
+
+
+def test_the_morning_brief_is_sent_when_there_is_something_and_never_when_empty(monkeypatch):
+    from app.ui import main_window as main_window_module
+
+    app, window = _open_window()
+    try:
+        # Nothing anywhere: no calendar source, nothing in the log, nothing open.
+        monkeypatch.setattr(main_window_module, "open_threads", lambda store, limit=3: [])
+        monkeypatch.setattr(window.audit, "recent", lambda count=50: [])
+        assert window._maybe_send_morning_brief(force=True) == ""
+
+        monkeypatch.setattr(
+            main_window_module, "open_threads",
+            lambda store, limit=3: [{"content": "finish the installer check tonight"}])
+        text = window._maybe_send_morning_brief(force=True)
+        assert "Morning, Sir." in text
+        assert "installer check" in text
+        assert "Morning, Sir." in window.chat_view.toPlainText()
+    finally:
+        window.close()
+        app.processEvents()
+
+
+def test_the_brief_command_says_plainly_when_there_is_nothing_to_say(monkeypatch):
+    from app.ui import main_window as main_window_module
+
+    app, window = _open_window()
+    try:
+        monkeypatch.setattr(main_window_module, "open_threads", lambda store, limit=3: [])
+        monkeypatch.setattr(window.audit, "recent", lambda count=50: [])
+        window.chat_input.setText("/brief")
+        window.send_chat()
+        app.processEvents()
+        assert "Nothing to brief" in window.chat_view.toPlainText()
+    finally:
+        window.close()
+        app.processEvents()

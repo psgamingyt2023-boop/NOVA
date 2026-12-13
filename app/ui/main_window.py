@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
     QScrollArea, QToolButton,
 )
 
+from app.core.brief import build_morning_brief, read_calendar
 from app.core.checkpoints import CheckpointStore, set_default_store
 from app.core.version import APP_VERSION
 from app.file_intelligence.indexer import search_index, list_files_by_extension
@@ -232,6 +233,13 @@ class MainWindow(QWidget):
         self.cloud_delivery_timer.start()
         QTimer.singleShot(2200, self.check_cloud_deliveries)
         QTimer.singleShot(2600, self.show_health_check_once)
+        # The morning brief: checked a few seconds after the window is up, then
+        # every ten minutes, so an app left open overnight still gets one.
+        self._brief_timer = QTimer(self)
+        self._brief_timer.setInterval(10 * 60 * 1000)
+        self._brief_timer.timeout.connect(self._maybe_send_morning_brief)
+        self._brief_timer.start()
+        QTimer.singleShot(4000, self._maybe_send_morning_brief)
 
     def _health_options(self, healer=True):
         """What the first-run panel needs to look at. All local, all cheap."""
@@ -977,6 +985,90 @@ class MainWindow(QWidget):
         self.cloud_permission_button.setVisible(True)
         return True
 
+    # -- morning brief -----------------------------------------------------
+    def _build_brief_text(self, now=None):
+        """Today's calendar, what NOVA did overnight, what is still open."""
+        now = now or datetime.now()
+        source = self.settings.value("calendar/ics_source", "", str) or ""
+        try:
+            events = read_calendar(source) if source else []
+        except Exception:                                      # noqa: BLE001
+            events = []
+        try:
+            actions = self.audit.recent(80)
+        except Exception:                                      # noqa: BLE001
+            actions = []
+        try:
+            threads = open_threads(self.personal_memory, limit=3)
+        except Exception:                                      # noqa: BLE001
+            threads = []
+        return build_morning_brief(events=events, actions=actions, threads=threads, now=now)
+
+    def _maybe_send_morning_brief(self, force=False):
+        """Send it once a day, in the morning window, and never when it is empty."""
+        if not force and not self.settings.value("assistant/brief_enabled", True, bool):
+            return ""
+        now = datetime.now()
+        try:
+            hour = int(self.settings.value("assistant/brief_hour", 8) or 8)
+        except (TypeError, ValueError):
+            hour = 8
+        today = now.date().isoformat()
+        if not force:
+            if not (hour <= now.hour <= hour + 4):
+                return ""
+            if self.settings.value("assistant/brief_sent", "", str) == today:
+                return ""
+        text = self._build_brief_text(now)
+        if not text:
+            return ""
+        self._append_chat("NOVA", text)
+        self.status.setText("Morning brief.")
+        if not force:
+            self.settings.setValue("assistant/brief_sent", today)
+            self.audit.record("brief", "morning brief", "allow", "auto")
+        return text
+
+    def handle_brief_command(self, prompt):
+        """ /brief, /brief source <file or https feed>, /brief on|off, /brief hour 7 """
+        parts = prompt.strip().split(maxsplit=2)
+        action = parts[1].casefold() if len(parts) > 1 else ""
+        self._append_chat("Sir", prompt)
+        if action == "source":
+            if len(parts) < 3 or not parts[2].strip():
+                self._append_chat("NOVA", "Give me a calendar file or an https calendar feed: "
+                                           "/brief source C:\\path\\calendar.ics")
+            else:
+                self._change_setting("calendar/ics_source", parts[2].strip())
+                events = read_calendar(parts[2].strip())
+                if events:
+                    self._append_chat("NOVA", f"Calendar connected. {len(events)} event(s) on it today.")
+                else:
+                    self._append_chat(
+                        "NOVA",
+                        "Saved it, but I could not read any event for today from that source. "
+                        "It has to be an iCalendar (.ics) file or feed.",
+                    )
+        elif action in {"off", "on"}:
+            self._change_setting("assistant/brief_enabled", action == "on")
+            self._append_chat("NOVA", f"Morning brief is {action}.")
+        elif action == "hour":
+            if len(parts) > 2 and parts[2].strip().isdigit():
+                hour = max(0, min(23, int(parts[2].strip())))
+                self._change_setting("assistant/brief_hour", hour)
+                self._append_chat("NOVA", f"Morning brief will come at {hour:02d}:00.")
+            else:
+                self._append_chat("NOVA", "Give me an hour from 0 to 23: /brief hour 7")
+        else:
+            text = self._maybe_send_morning_brief(force=True)
+            if not text:
+                self._append_chat(
+                    "NOVA",
+                    "Nothing to brief: no calendar source connected, nothing in the log from "
+                    "overnight, and nothing open. I will not send an empty one.",
+                )
+        self.chat_input.clear()
+
     # -- undo --------------------------------------------------------------
     def _restore_setting(self, checkpoint):
         """Put a setting back. The only reversal that needs the app to do it."""
@@ -1292,6 +1384,9 @@ class MainWindow(QWidget):
         normalized_prompt = " ".join(prompt.lower().split())
         if normalized_prompt.startswith("/repo"):
             self.handle_repository_command(prompt)
+            return
+        if normalized_prompt.startswith("/brief"):
+            self.handle_brief_command(prompt)
             return
         if normalized_prompt.startswith("/undo"):
             self.handle_undo_command(prompt)
