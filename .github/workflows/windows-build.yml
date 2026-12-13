@@ -188,6 +188,17 @@ jobs:
             Windows installer for NOVA, built by GitHub Actions on `windows-latest`
             with Python 3.12, after the full test suite passed.
 
+            **What changed in this build (0.6.3)**
+
+            - **The build no longer hangs on the runner.** The render suite opens the real
+              window several times, and 900 ms after each one the first-run voice prompt
+              and the health check pop a question box. With nobody there to answer, that
+              box blocks forever, which is why the 0.6.2 job sat on its test step for half
+              an hour. Those two deferred prompts now skip when the suite asks them to,
+              with the reason written down, and the module dumps its stack if it ever
+              blocks again. Nothing else about the window changed, and nothing was
+              loosened: the same tests draw the same tabs and assert the same things.
+
             **What changed in this build (0.6.2)**
 
             - **A first screen that says something.** NOVA used to open on a greeting in an

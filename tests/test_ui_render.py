@@ -7,9 +7,18 @@ one machine nobody can inspect from here. These tests build the real window
 offscreen, draw every tab, and hold the first-run panels to a readable height.
 """
 
+import faulthandler
 import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+# A window that is drawn here never gets an answer to a modal question, and a
+# modal nobody can answer blocks the run for as long as the job lives. The
+# first-run voice prompt and the health check are the two that ask; the window
+# itself is built and drawn exactly as it is for a person.
+os.environ.setdefault("NOVA_SKIP_DEFERRED_STARTUP", "1")
+
+# If anything in this module does block, say where instead of dying silently.
+faulthandler.dump_traceback_later(120, repeat=True)
 
 from PySide6.QtCore import QStandardPaths
 from PySide6.QtWidgets import QApplication
@@ -217,6 +226,24 @@ def test_every_tab_survives_the_smallest_window():
             image = window.grab().toImage()
             assert not image.isNull(), window.tabs.tabText(index)
             assert (image.width(), image.height()) == (800, 600)
+    finally:
+        window.close()
+        app.processEvents()
+
+
+def test_the_deferred_first_run_prompts_are_skipped_here():
+    """A modal question with nobody to answer blocks a headless run forever.
+
+    The voice setup and the health check each open one, 900 ms and 2.6 s after the
+    window is built. On a fast machine the suite finishes with a window before
+    either fires; on the Windows runner it did not, and the job sat on its test
+    step for half an hour. This is the gate that stops that, checked so it cannot
+    be dropped silently.
+    """
+    app, window = _open_window()
+    try:
+        assert os.environ.get("NOVA_SKIP_DEFERRED_STARTUP") == "1"
+        assert not hasattr(window, "cloud_delivery_timer")
     finally:
         window.close()
         app.processEvents()

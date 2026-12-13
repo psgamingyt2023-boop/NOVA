@@ -190,6 +190,19 @@ class MainWindow(QWidget):
                 + str(self.memory_store.recovered_from),
             )
         # Google/Firebase identity login is not required for NOVA desktop use.
+        self._schedule_deferred_startup()
+
+    def _schedule_deferred_startup(self):
+        """First-run prompts and voice warm-up, a second or two after the window is up.
+
+        Skipped when NOVA_SKIP_DEFERRED_STARTUP=1, which the render suite sets. The
+        voice setup and the health check each open a modal question box, and a modal
+        with nobody to answer it blocks a headless run for as long as the job lives.
+        Nothing about the window itself is skipped here, only the timers that would
+        pop a dialog or start audio behind it.
+        """
+        if os.environ.get("NOVA_SKIP_DEFERRED_STARTUP", "") == "1":
+            return
         QTimer.singleShot(900, self.initialize_voice_setup)
         QTimer.singleShot(1200, self.preload_speech_voice)
         self.cloud_delivery_timer = QTimer(self)
