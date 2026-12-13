@@ -14,7 +14,9 @@ from app.platform.persistence_scan import (
 
 
 # -- Defender ----------------------------------------------------------------
-def test_defender_on_another_os_says_so_plainly():
+def test_defender_on_another_os_says_so_plainly(monkeypatch):
+    """The sentence is for a machine that is not Windows, so say that is the machine."""
+    monkeypatch.setattr(defender, "is_windows", lambda: False)
     state = defender.defender_state()
     assert state.available is False
     assert "not Windows" in state.note
@@ -87,7 +89,9 @@ def test_scan_history_is_readable():
     assert history[0]["handled"] == "yes"
 
 
-def test_a_scan_refuses_to_start_without_defender():
+def test_a_scan_refuses_to_start_without_defender(monkeypatch):
+    """Never start a real Defender scan from a unit test, on any machine."""
+    monkeypatch.setattr(defender, "is_windows", lambda: False)
     scan = defender.DefenderScan()
     assert scan.start("quick") is False
     assert "not Windows" in scan.error
