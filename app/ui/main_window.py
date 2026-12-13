@@ -57,6 +57,7 @@ from app.agent.task_supervisor import TaskSupervisor
 from app.coding.project_builder import create_project, is_project_build_request
 from app.coding.worker import CodeProjectWorker
 from app.coding.environment_worker import ProjectDependencyWorker
+from app.coding.app_builder_worker import AppBuilderWorker
 from app.coding.harness_worker import CodeHarnessWorker
 from app.ui.code_stream import CodeStreamView
 from app.external import apps as external_apps
@@ -124,6 +125,7 @@ class MainWindow(QWidget):
         self.code_project_worker = None
         self.harness_worker = None
         self.harness_repo = ""
+        self.build_worker = None
         self.dependency_worker = None
         self.agent_supervisor = None
         self.agent_paused = False
@@ -670,6 +672,12 @@ class MainWindow(QWidget):
             self.status.setText("Language preference saved · " + language_command)
             if self.speak_replies.isChecked():
                 self.speak(message)
+            return
+        build_request = self._app_build_request(prompt)
+        if build_request:
+            self._append_chat("Sir", prompt)
+            self.chat_input.clear()
+            self.start_app_build(build_request)
             return
         if normalized_prompt.startswith(("remember that ", "remember ", "save memory ")):
             if normalized_prompt.startswith("remember that "):
@@ -1295,6 +1303,34 @@ class MainWindow(QWidget):
         harness_row.addWidget(self.harness_stop_button)
         harness_row.addWidget(self.harness_progress, 1)
         layout.addLayout(harness_row)
+        layout.addWidget(QLabel("BUILD A NEW APP FROM A DESCRIPTION · not done until it runs"))
+        build_note = QLabel(
+            "NOVA writes a real folder, installs what it needs into that folder's own "
+            "environment, starts it, and checks that it answers. A web app or a Python "
+            "app can be proved here. A desktop window can only be partly checked without "
+            "a screen, and anything needing a paid service is refused with the reason.")
+        build_note.setObjectName("muted")
+        build_note.setWordWrap(True)
+        layout.addWidget(build_note)
+        self.build_input = QLineEdit()
+        self.build_input.setPlaceholderText(
+            "Example: a small web page that keeps my notes and shows them back")
+        self.build_input.returnPressed.connect(self.start_app_build)
+        layout.addWidget(self.build_input)
+        build_row = QHBoxLayout()
+        self.build_start_button = QPushButton("Build it")
+        self.build_start_button.clicked.connect(self.start_app_build)
+        self.build_stop_button = QPushButton("Stop build")
+        self.build_stop_button.setEnabled(False)
+        self.build_stop_button.clicked.connect(self.stop_app_build)
+        self.build_progress = QProgressBar()
+        self.build_progress.setRange(0, 100)
+        self.build_progress.setValue(0)
+        self.build_progress.setTextVisible(True)
+        build_row.addWidget(self.build_start_button)
+        build_row.addWidget(self.build_stop_button)
+        build_row.addWidget(self.build_progress, 1)
+        layout.addLayout(build_row)
         layout.addWidget(QLabel("LIVE CODE · the model's output as it arrives, the diff that lands, the commands that ran"))
         self.code_stream = CodeStreamView()
         self.code_stream.setMinimumHeight(320)
@@ -1671,6 +1707,119 @@ class MainWindow(QWidget):
         self._record_code_activity("Coding task stopped or failed · " + str(message)[:180])
         self._set_orb_state("error")
         QMessageBox.warning(self, "NOVA Code Studio", message)
+
+    # -- building a new app from a description -----------------------------
+    APP_BUILD_PATTERNS = (
+        "build me an app", "build an app", "build a website", "build me a website",
+        "make me an app", "make an app", "make a website", "create an app",
+        "create a website", "write me an app", "app banao", "website banao",
+    )
+
+    def _app_build_request(self, prompt):
+        """A plain description becomes a build, the same way it would be spoken."""
+        text = " ".join(str(prompt or "").split())
+        lowered = text.lower()
+        for pattern in self.APP_BUILD_PATTERNS:
+            if pattern in lowered:
+                return text
+        return ""
+
+    def _build_workspace(self):
+        base = Path.home() / "NOVA apps"
+        base.mkdir(parents=True, exist_ok=True)
+        return str(base)
+
+    def start_app_build(self, description=None):
+        if self.build_worker and self.build_worker.isRunning():
+            return
+        text = str(description if description is not None else self.build_input.text()).strip()
+        if len(text) < 8:
+            QMessageBox.information(
+                self, "Describe the app",
+                "Sir, describe the app in a sentence or two and NOVA will build it.")
+            return
+        self.tabs.setCurrentWidget(self.code_tab)
+        worker = AppBuilderWorker(self._build_workspace(), text, self)
+        self.build_worker = worker
+        worker.event.connect(self.on_build_event)
+        worker.completed.connect(self.on_build_completed)
+        worker.failed.connect(self.on_build_failed)
+        worker.finished.connect(lambda worker=worker: self._clear_build_worker(worker))
+        self.build_start_button.setEnabled(False)
+        self.build_stop_button.setEnabled(True)
+        self.build_progress.setValue(2)
+        self.code_project_status.setText("Planning · the stack and the files, before anything is written")
+        self.code_stream.reset(text)
+        self._record_code_activity("App build started · " + text[:120])
+        self._set_orb_state("working")
+        worker.start()
+
+    def stop_app_build(self):
+        if self.build_worker and self.build_worker.isRunning():
+            self.build_worker.cancel()
+            self.code_stream.stop()
+            self.build_stop_button.setEnabled(False)
+            self.code_project_status.setText("Stopping now...")
+            self._record_code_activity("Stop requested · the running app process is killed now")
+
+    def on_build_event(self, event):
+        stage = str(event.get("stage", ""))
+        detail = str(event.get("detail", "") or "")
+        path = str(event.get("path", "") or "")
+        if stage == "plan" and detail:
+            self.code_stream.show_plan(detail)
+            self.build_progress.setValue(15)
+        elif stage in ("file", "edit") and path:
+            content = str(event.get("content", "") or "")
+            action = "created" if stage == "file" else str(event.get("action") or "updated")
+            added = len(content.splitlines())
+            self.code_stream.land_edit(path, action, "", content, added if action == "created" else 0,
+                                       added if action == "updated" else 0)
+            self.build_progress.setValue(min(45, self.build_progress.value() + 6))
+        elif stage == "command":
+            self.code_stream.add_activity("Running · " + detail[:200])
+            self.code_stream.add_output("$ " + detail)
+            self.build_progress.setValue(max(self.build_progress.value(), 55))
+        elif stage == "output":
+            self.code_stream.add_output(detail)
+        elif stage == "verify":
+            ok = bool(event.get("ok"))
+            self.code_stream.add_activity(("Check passed · " if ok else "Check failed · ") + detail[:200])
+            self.build_progress.setValue(80 if not ok else 95)
+        elif stage == "map":
+            self.code_stream.add_activity(detail)
+        elif stage == "result":
+            self.build_progress.setValue(100)
+        if detail:
+            self.code_project_status.setText((stage.title() + " · " + detail)[:300])
+
+    def on_build_completed(self, result):
+        status = str(getattr(result, "status", "failed"))
+        self.code_project_preview.setPlainText(result.summary())
+        headline = {
+            "ok": "Done · it was started, it answered, and the check passed.",
+            "unverified": "Built and started · this machine cannot prove the window works.",
+            "failed": "Not done · it does not run yet. The output above says why.",
+            "blocked": "Stopped.",
+        }.get(status, status)
+        self.code_project_status.setText(headline)
+        self.code_stream.finish(headline)
+        self._record_code_activity("App build finished · " + status)
+        self._set_orb_state("idle" if status in ("ok", "unverified") else "error")
+        if status == "ok" and self.speak_replies.isChecked():
+            self.speak("Done, Sir. It runs, and the check passed.")
+
+    def on_build_failed(self, message):
+        self.code_project_status.setText("Build error · " + str(message)[:200])
+        self._record_code_activity("App build error · " + str(message)[:200])
+        self._set_orb_state("error")
+        QMessageBox.warning(self, "NOVA app builder", str(message))
+
+    def _clear_build_worker(self, worker):
+        if self.build_worker is worker:
+            self.build_worker = None
+        self.build_start_button.setEnabled(True)
+        self.build_stop_button.setEnabled(False)
 
     # -- verified coding harness -------------------------------------------
     def choose_harness_folder(self):
