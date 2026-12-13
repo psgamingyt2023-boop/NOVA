@@ -186,7 +186,7 @@ jobs:
           name: NOVA ${{ github.ref_name }}
           body: |
             Windows installer for NOVA, built by GitHub Actions on `windows-latest`
-            with Python 3.12, after the full test suite passed (633 tests).
+            with Python 3.12, after the full test suite passed.
 
             **What changed in this build (0.5.0)**
 
