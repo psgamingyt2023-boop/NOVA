@@ -64,13 +64,16 @@ def test_every_tab_exists_and_draws_something():
             image = window.grab().toImage()
             assert not image.isNull(), window.tabs.tabText(index)
             assert (image.width(), image.height()) == (OPEN_WIDTH, OPEN_HEIGHT)
+            # A dense grid: every 12 px, so the sample actually reaches text and
+            # borders. At 40 px a flat tab on a different font renderer came back
+            # with four colours, which said nothing about whether it had drawn.
             shades = {
                 image.pixelColor(x, y).name()
-                for x in range(0, image.width(), 40)
-                for y in range(0, image.height(), 40)
+                for x in range(0, image.width(), 12)
+                for y in range(0, image.height(), 12)
             }
             # A tab that drew nothing but the background is one or two shades.
-            assert len(shades) > 4, window.tabs.tabText(index)
+            assert len(shades) > 20, (window.tabs.tabText(index), len(shades))
     finally:
         window.close()
         app.processEvents()
