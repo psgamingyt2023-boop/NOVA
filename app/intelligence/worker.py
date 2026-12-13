@@ -2,7 +2,9 @@ from PySide6.QtCore import QThread, Signal
 from threading import Event
 
 from app.brain import BrainRequest, NOVABrain
+from app.brain.desktop_tools import build_desktop_registry
 from app.brain.provider_adapter import NOVAEngineRouter
+from app.brain.tool_router import ToolCallingRouter
 
 
 class AIRequestWorker(QThread):
@@ -26,8 +28,15 @@ class AIRequestWorker(QThread):
         try:
             if self._cancelled.is_set():
                 return
-            router = NOVAEngineRouter(history=self.history)
-            self.brain = NOVABrain(router)
+            # Tool calling is layered on top of the existing engine: ordinary chat
+            # still goes through NOVAEngine, and only action-shaped requests reach
+            # the provider that can return tool calls. The chat path registers the
+            # read-only desktop tools; anything that changes the PC stays in the
+            # reviewed desktop task flow until approval is wired into this window.
+            router = ToolCallingRouter(NOVAEngineRouter(history=self.history))
+            self.brain = NOVABrain(
+                router, tools=build_desktop_registry(include_actions=False)
+            )
             result = self.brain.respond(
                 BrainRequest(
                     self.prompt,
@@ -36,6 +45,15 @@ class AIRequestWorker(QThread):
                 )
             )
             if self._cancelled.is_set():
+                return
+            if result.status == "approval_required":
+                names = ", ".join(
+                    call.name for call in result.pending_approvals
+                ) or "an action"
+                self.failed.emit(
+                    "NOVA needs your approval before it can continue: " + names
+                    + ". Use the desktop task tab for reviewed actions."
+                )
                 return
             if result.status != "completed":
                 self.failed.emit(result.text or "NOVA could not complete the request.")
