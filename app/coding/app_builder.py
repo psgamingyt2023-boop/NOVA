@@ -332,7 +332,8 @@ class AppBuilder:
                  on_event: Optional[Callable[[Dict[str, Any]], None]] = None,
                  approve: Optional[Callable[[str, str], bool]] = None,
                  stop_event: Optional[threading.Event] = None,
-                 timeout: float = START_TIMEOUT) -> None:
+                 timeout: float = START_TIMEOUT,
+                 desktop: Optional[Any] = None) -> None:
         self.workspace = Path(workspace).expanduser()
         self.workspace.mkdir(parents=True, exist_ok=True)
         self._ask = ask
@@ -341,6 +342,7 @@ class AppBuilder:
         self._stop = stop_event or threading.Event()
         self.timeout = float(timeout)
         self._process: Optional[subprocess.Popen] = None
+        self._desktop = desktop
 
     def _event(self, stage: str, detail: str = "", **extra: Any) -> None:
         payload = {"stage": stage, "detail": str(detail)[:4000], **extra}
@@ -503,7 +505,9 @@ class AppBuilder:
     def _needs_starting(plan: BuildPlan) -> bool:
         kind = (plan.verify_kind or "").lower()
         target = str(plan.verify_target or "")
-        return kind == "http" or plan.stack == "web" or target.startswith("http")
+        # A window has to be opened before it can be looked at, exactly like a server.
+        return kind in ("http", "render") or plan.stack in ("web", "desktop") \
+            or target.startswith("http")
     def _start(self, folder: Path, plan: BuildPlan, port: int) -> Optional[subprocess.Popen]:
         python = self._python(folder)
         command = plan.run_command or "python main.py"
@@ -539,6 +543,75 @@ class AppBuilder:
             if item not in ordered:
                 ordered.append(item)
         return ordered
+
+    # -- verifying a window, not just a process ----------------------------
+    def _desktop_adapter(self) -> Any:
+        if self._desktop is None:
+            from app.platform.pc_selftest import WindowsDesktop
+
+            self._desktop = WindowsDesktop()
+        return self._desktop
+
+    @staticmethod
+    def _window_needle(plan: BuildPlan) -> str:
+        """What the window is likely to be called, so it can be found."""
+        for candidate in (plan.verify_expect, plan.goal):
+            text = " ".join(str(candidate or "").split())
+            if text and len(text) <= 40:
+                return text
+        return "python"
+
+    def _verify_window(self, plan: BuildPlan, result: BuildResult) -> Dict[str, Any]:
+        """Find the window the app opened and check that it drew something."""
+        from pathlib import Path as _Path
+
+        try:
+            desktop = self._desktop_adapter()
+        except Exception as error:                         # noqa: BLE001
+            return {"ok": False, "unverifiable": True,
+                    "detail": "the window cannot be inspected on this machine (%s)" % error}
+        needle = self._window_needle(plan)
+        wait = max(6.0, min(self.timeout, 30.0))
+        try:
+            title = desktop.find_window(needle, wait)
+        except Exception as error:                         # noqa: BLE001
+            return {"ok": False, "unverifiable": True,
+                    "detail": ("the app was started but no window matching %r appeared within "
+                               "%.0f seconds (%s)" % (needle, wait, str(error)[:160]))}
+        result.commands.append("found window: " + title)
+        self._event("verify", "window appeared: " + title, ok=True)
+        try:
+            desktop.activate(title)
+        except Exception:                                  # noqa: BLE001
+            pass
+        contents = ""
+        try:
+            contents = str(desktop.read_window_text(title) or "")
+        except Exception:                                  # noqa: BLE001
+            contents = ""
+        lowered = contents.casefold()
+        for marker in ("traceback (most recent call last)", "unhandled exception",
+                       "has stopped working", "application error"):
+            if marker in lowered:
+                return {"ok": False,
+                        "detail": "the window showed an error instead of the app: " + marker}
+        shot_path = _Path(result.folder or ".") / "window-check.png"
+        try:
+            shot = desktop.screenshot(shot_path)
+        except Exception as error:                         # noqa: BLE001
+            return {"ok": False, "detail": "the window appeared but could not be captured (%s)"
+                    % str(error)[:160]}
+        try:
+            from app.platform.pc_selftest import _blank_image
+
+            blank = _blank_image(shot.get("image"))
+        except Exception:                                  # noqa: BLE001
+            blank = False
+        if blank:
+            return {"ok": False, "detail": "the window appeared but drew nothing recognisable"}
+        return {"ok": True,
+                "detail": "window %r appeared and drew something; screenshot %s"
+                          % (title, shot.get("path", ""))}
 
     def _process_output(self, timeout: float = 5.0) -> str:
         """What the app printed before it stopped answering."""
@@ -584,9 +657,7 @@ class AppBuilder:
                 detail += " The app printed: " + output[-1200:]
             return {"ok": False, "detail": detail, "output": output}
         if kind == "render":
-            return {"ok": False, "unverifiable": True,
-                    "detail": "a desktop window needs a screen; only the process start can be "
-                              "checked here"}
+            return self._verify_window(plan, result)
         command = plan.verify_target or plan.run_command or "python main.py"
         python = self._python(folder)
         if command.startswith("python "):

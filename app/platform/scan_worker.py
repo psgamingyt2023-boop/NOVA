@@ -7,6 +7,7 @@ from pathlib import Path
 from PySide6.QtCore import QThread, Signal
 
 from app.platform.defender import DefenderScan
+from app.platform.pc_selftest import PcSelfTest
 from app.platform.persistence_scan import PcScan
 
 
@@ -57,3 +58,21 @@ class PcScanWorker(QThread):
             self.event.emit({"stage": "error", "detail": str(error)[:400]})
             return
         self.completed.emit(report)
+
+
+class SelfTestWorker(QThread):
+    """Run the Windows control self-test off the UI thread."""
+
+    done = Signal(object)                 # SelfTestReport
+
+    def __init__(self, screenshot_dir=None, parent=None):
+        super().__init__(parent)
+        self.screenshot_dir = Path(screenshot_dir) if screenshot_dir else None
+
+    def run(self):
+        try:
+            report = PcSelfTest(screenshot_dir=self.screenshot_dir).run()
+        except Exception as error:                        # noqa: BLE001
+            self.done.emit(error)
+            return
+        self.done.emit(report)

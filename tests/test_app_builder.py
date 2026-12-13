@@ -124,12 +124,86 @@ def test_a_paid_service_is_named_and_left_unfinished(tmp_path):
     assert any("stripe" in item.lower() for item in result.unfinished)
 
 
-def test_a_desktop_app_is_unverified_not_done(tmp_path):
+class _Image:
+    def __init__(self, values=None):
+        self._values = values if values is not None else list(range(0, 200, 3))
+
+    def convert(self, mode):
+        return self
+
+    def resize(self, size):
+        return self
+
+    def getdata(self):
+        return list(self._values)
+
+
+class _Desktop:
+    """A stand-in for the window layer, so each outcome can be tested anywhere."""
+
+    def __init__(self, title="Notes", text="My notes app is running", image=None,
+                 appears=True):
+        self.title = title
+        self.text = text
+        self.image = image if image is not None else _Image()
+        self.appears = appears
+
+    def find_window(self, needle, timeout=None):
+        if not self.appears:
+            raise LookupError("no visible window matched")
+        return self.title
+
+    def activate(self, title):
+        return "focused " + title
+
+    def read_window_text(self, title):
+        return self.text
+
+    def screenshot(self, path):
+        return {"path": str(path), "size": (1280, 720), "image": self.image}
+
+
+def test_a_desktop_window_that_renders_is_verified(tmp_path):
     replies = [_plan(stack="desktop", kind="render", target=""), _files(HELLO)]
-    builder = AppBuilder(tmp_path, ask=lambda prompt: replies.pop(0))
+    builder = AppBuilder(tmp_path, ask=lambda prompt: replies.pop(0), desktop=_Desktop())
+    result = builder.build("a desktop window app")
+    assert result.status == "ok", result.summary()
+    assert "drew something" in result.verified
+    assert "window-check.png" in result.verified
+
+
+def test_a_window_that_never_appears_stays_unverified(tmp_path):
+    replies = [_plan(stack="desktop", kind="render", target=""), _files(HELLO)]
+    builder = AppBuilder(tmp_path, ask=lambda prompt: replies.pop(0),
+                         desktop=_Desktop(appears=False))
     result = builder.build("a desktop window app")
     assert result.status == "unverified"
-    assert "screen" in result.verified
+    assert "no window" in result.verified
+
+
+def test_a_window_showing_an_error_is_not_done(tmp_path):
+    replies = [_plan(stack="desktop", kind="render", target=""), _files(HELLO),
+               "no patch", "no patch", "no patch"]
+    desktop = _Desktop(text="Traceback (most recent call last): ValueError")
+    events = []
+    builder = AppBuilder(tmp_path, ask=lambda prompt: replies.pop(0), desktop=desktop,
+                         on_event=events.append)
+    result = builder.build("a desktop window app")
+    assert result.status == "failed"
+    checks = [item["detail"] for item in events if item.get("stage") == "verify"]
+    assert any("showed an error" in detail for detail in checks)
+
+
+def test_a_blank_window_is_not_done(tmp_path):
+    replies = [_plan(stack="desktop", kind="render", target=""), _files(HELLO),
+               "no patch", "no patch", "no patch"]
+    events = []
+    builder = AppBuilder(tmp_path, ask=lambda prompt: replies.pop(0),
+                         desktop=_Desktop(image=_Image([9] * 100)), on_event=events.append)
+    result = builder.build("a desktop window app")
+    assert result.status == "failed"
+    checks = [item["detail"] for item in events if item.get("stage") == "verify"]
+    assert any("drew nothing" in detail for detail in checks)
 
 
 def test_a_plan_checked_over_http_is_started_even_if_it_calls_itself_python(tmp_path):

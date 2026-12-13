@@ -64,7 +64,7 @@ from app.coding.environment_worker import ProjectDependencyWorker
 from app.coding.app_builder_worker import AppBuilderWorker
 from app.platform.defender import defender_state, list_threats, remove_threat
 from app.platform.persistence_scan import Quarantine
-from app.platform.scan_worker import DefenderScanWorker, PcScanWorker
+from app.platform.scan_worker import DefenderScanWorker, PcScanWorker, SelfTestWorker
 from app.coding.harness_worker import CodeHarnessWorker
 from app.ui.code_stream import CodeStreamView
 from app.external import apps as external_apps
@@ -137,6 +137,7 @@ class MainWindow(QWidget):
         self.pcscan_worker = None
         self.pcscan_report = None
         self.pcscan_findings = []
+        self.selftest_worker = None
         self.dependency_worker = None
         self.agent_supervisor = None
         self.agent_paused = False
@@ -2541,7 +2542,55 @@ class MainWindow(QWidget):
         self.pcscan_view.setReadOnly(True)
         self.pcscan_view.setPlaceholderText("The full PC check report appears here.")
         layout.addWidget(self.pcscan_view, 1)
+
+        layout.addWidget(QLabel("PC CONTROL SELF-TEST · proves the Windows layer in about ten seconds"))
+        selftest_note = QLabel(
+            "Opens Notepad, waits for its window, types a short line, reads the title back, "
+            "captures the screen, reads the text out of the window, then closes Notepad "
+            "without saving. Each step is reported green, or with the exact call that failed "
+            "and the Windows error it returned. Nothing on your PC is changed.")
+        selftest_note.setObjectName("muted")
+        selftest_note.setWordWrap(True)
+        layout.addWidget(selftest_note)
+        selftest_row = QHBoxLayout()
+        self.selftest_button = QPushButton("Run self-test")
+        self.selftest_button.clicked.connect(self.run_pc_selftest)
+        selftest_row.addWidget(self.selftest_button)
+        selftest_row.addStretch()
+        layout.addLayout(selftest_row)
+        self.selftest_view = QPlainTextEdit()
+        self.selftest_view.setReadOnly(True)
+        self.selftest_view.setPlaceholderText(
+            "Run the self-test after installing. It is the quickest way to know whether "
+            "NOVA can really drive this PC.")
+        layout.addWidget(self.selftest_view, 1)
         return page
+
+    def run_pc_selftest(self):
+        if self.selftest_worker and self.selftest_worker.isRunning():
+            return
+        self.selftest_view.setPlainText("Running...")
+        self.selftest_button.setEnabled(False)
+        worker = SelfTestWorker(Path(self._data_dir()) / "selftest", self)
+        self.selftest_worker = worker
+        worker.done.connect(self.on_selftest_done)
+        worker.finished.connect(lambda worker=worker: self._clear_selftest_worker(worker))
+        self._record_code_activity("PC control self-test started")
+        worker.start()
+
+    def on_selftest_done(self, report):
+        if isinstance(report, Exception):
+            self.selftest_view.setPlainText("The self-test could not run: " + str(report))
+            return
+        self.selftest_view.setPlainText(report.render())
+        self._record_code_activity(
+            "PC control self-test · " + ("all steps passed" if report.ok
+                                         else "one step failed: " + report.first_failure().name))
+
+    def _clear_selftest_worker(self, worker):
+        if self.selftest_worker is worker:
+            self.selftest_worker = None
+        self.selftest_button.setEnabled(True)
 
     # -- Defender ----------------------------------------------------------
     def refresh_defender_status(self):
