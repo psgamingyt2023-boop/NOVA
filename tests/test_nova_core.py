@@ -26,7 +26,9 @@ def test_complex_request_is_orchestrated_by_nova_core():
     provider, answer = engine.respond("Explain how DNS works", [{"role": "user", "content": "Earlier"}])
     assert provider == "engine-a"
     assert answer == "A useful answer, Sir."
-    assert "NOVA CORE CONTROL" in calls[0][0]
+    # The specialist directive is the shared persona plus the specialist note.
+    assert "Nova never lies about what it did." in calls[0][0]
+    assert "specialist work" in calls[0][0]
     assert calls[0][1][0]["content"] == "Earlier"
 
 

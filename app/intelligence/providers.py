@@ -14,6 +14,7 @@ from urllib.request import Request, urlopen
 
 from app.core.personality import SYSTEM_PERSONALITY
 from app.core.credentials import get_secret
+from app.core.resilience import summarize_failures
 
 
 class ProviderNotConfigured(RuntimeError):
@@ -187,10 +188,16 @@ def choose_provider(prompt):
     return "groq"
 
 
+# Groq sits behind Cloudflare, which answers a request with no User-Agent with
+# HTTP 403 "error code: 1010". Verified against the live endpoint on 12 Dec 2026:
+# urllib's default agent is refused, an ordinary one is served.
+USER_AGENT = "NOVA/3.0 (Windows desktop assistant)"
+
+
 def _post_json(url, headers, payload, timeout=35):
     data = json.dumps(payload).encode("utf-8")
     request = Request(url, data=data, headers={
-        **headers, "Content-Type": "application/json"
+        **headers, "Content-Type": "application/json", "User-Agent": USER_AGENT,
     }, method="POST")
     try:
         with urlopen(request, timeout=timeout) as response:
@@ -335,22 +342,37 @@ def ask_openai_compatible(base_url, api_key, model, prompt, history=None, extra_
     """One request against any OpenAI-shaped chat-completions endpoint."""
     if not api_key:
         raise ProviderNotConfigured("No API key is configured for this provider.")
+    payload = {
+        "model": model,
+        "messages": _openai_compatible_messages(prompt, history),
+        "max_tokens": 4096 if _is_coding_prompt(prompt) else 1400,
+        "temperature": 0.35 if _is_coding_prompt(prompt) else 0.6,
+    }
+    # gpt-oss models reason before they answer, and on Groq that reasoning is
+    # billed against max_tokens. Measured on the live endpoint: a 64-token budget
+    # was spent entirely on reasoning and the answer came back empty with
+    # finish_reason "length". Keep the thinking short and the budget generous.
+    if "gpt-oss" in str(model).casefold():
+        payload["reasoning_effort"] = "low"
+        payload["max_tokens"] = max(int(payload["max_tokens"]), 1200)
     result = _post_json(
         base_url.rstrip("/") + "/chat/completions",
         {"Authorization": f"Bearer {api_key}", **(extra_headers or {})},
-        {
-            "model": model,
-            "messages": _openai_compatible_messages(prompt, history),
-            "max_tokens": 4096 if _is_coding_prompt(prompt) else 1400,
-            "temperature": 0.35 if _is_coding_prompt(prompt) else 0.6,
-        },
+        payload,
     )
     choices = result.get("choices") or []
     if not choices:
         raise ProviderRequestError("The provider returned no response. Try again.")
-    message = choices[0].get("message") or {}
+    choice = choices[0] or {}
+    message = choice.get("message") or {}
     text = str(message.get("content") or "").strip()
     if not text:
+        finish = str(choice.get("finish_reason") or "")
+        usage = result.get("usage") or {}
+        if finish == "length" or usage.get("completion_tokens_details"):
+            raise ProviderRequestError(
+                "The model used its whole token budget thinking and returned no "
+                "answer. Try again, or raise the budget.")
         raise ProviderRequestError("The provider returned an empty response.")
     return text
 
@@ -613,3 +635,264 @@ def ask_ai(prompt, history=None):
         "would rather use no account at all, run a local llama.cpp server and set "
         "NOVA_ENABLE_LOCAL_LLAMA=true; it is free and offline but slower and weaker."
     )
+
+
+def _http_error_message(error):
+    """One honest line about a failed provider call, without a traceback."""
+    detail = ""
+    try:
+        raw = error.read(4000).decode("utf-8", "replace")
+        try:
+            payload = json.loads(raw)
+            detail = str(
+                (payload.get("error") or {}).get("message")
+                if isinstance(payload.get("error"), dict)
+                else payload.get("error") or payload.get("message") or ""
+            )
+        except json.JSONDecodeError:
+            detail = raw
+    except Exception:                                          # noqa: BLE001
+        detail = ""
+    detail = " ".join(str(detail).split())[:300]
+    suffix = (" " + detail) if detail else ""
+    if error.code == 429:
+        return "Free-tier rate limit hit (HTTP 429). Wait a few seconds and ask again." + suffix
+    if error.code in (401, 403):
+        return "That API key was rejected (HTTP %s). Check it in Settings." % error.code + suffix
+    if error.code == 404:
+        return "The provider does not have that model (HTTP 404)." + suffix
+    if int(error.code) >= 500:
+        return "The provider had a server problem (HTTP %s)." % error.code + suffix
+    return "The provider refused the request (HTTP %s)." % error.code + suffix
+
+
+def stream_openai_compatible(base_url, api_key, model, prompt, history=None,
+                             extra_headers=None, on_delta=None, timeout=90):
+    """Stream one OpenAI-shaped chat completion, calling on_delta per token.
+
+    Streaming is the whole point of the fast path: the first words reach the UI
+    in a few hundred milliseconds instead of after the entire answer is written.
+    """
+    if not api_key:
+        raise ProviderNotConfigured("No API key is configured for this provider.")
+    coding = _is_coding_prompt(prompt)
+    payload = {
+        "model": model,
+        "messages": _openai_compatible_messages(prompt, history),
+        "max_tokens": 4096 if coding else 1200,
+        "temperature": 0.35 if coding else 0.7,
+        "stream": True,
+    }
+    if "gpt-oss" in str(model).casefold():
+        payload["reasoning_effort"] = "low"
+        payload["max_tokens"] = max(int(payload["max_tokens"]), 1200)
+    request = Request(
+        base_url.rstrip("/") + "/chat/completions",
+        data=json.dumps(payload).encode("utf-8"),
+        headers={
+            "Authorization": "Bearer " + api_key,
+            "Content-Type": "application/json",
+            "Accept": "text/event-stream",
+            **(extra_headers or {}),
+        },
+        method="POST",
+    )
+    parts = []
+    try:
+        with urlopen(request, timeout=timeout) as response:
+            for raw_line in response:
+                line = raw_line.decode("utf-8", errors="replace").strip()
+                if not line.startswith("data:"):
+                    continue
+                data = line[5:].strip()
+                if data == "[DONE]":
+                    break
+                try:
+                    event = json.loads(data)
+                except json.JSONDecodeError:
+                    continue
+                choices = event.get("choices") or []
+                if not choices:
+                    continue
+                piece = (choices[0].get("delta") or {}).get("content")
+                if piece:
+                    parts.append(piece)
+                    if on_delta is not None:
+                        on_delta(piece)
+    except HTTPError as error:
+        raise ProviderRequestError(_http_error_message(error)) from error
+    except (URLError, TimeoutError, OSError) as error:
+        raise ProviderRequestError(
+            "NOVA could not reach the model provider: " + str(error)
+        ) from error
+    text = "".join(parts).strip()
+    if not text:
+        raise ProviderRequestError("The provider returned an empty response.")
+    return text
+
+
+def stream_chat(prompt, history=None, on_delta=None):
+    """The ordinary conversational turn: one call, streamed, no fan-out.
+
+    Order is by measured latency, and every provider that is not configured is
+    skipped rather than attempted. Failures are collected so the user gets one
+    sentence that says what actually went wrong.
+    """
+    status = provider_status()
+    failures = []
+
+    if status.get("groq_configured"):
+        for model in groq_model_candidates():
+            try:
+                return "groq", stream_openai_compatible(
+                    GROQ_BASE_URL, get_secret("GROQ_API_KEY"), model,
+                    prompt, history, on_delta=on_delta,
+                )
+            except (ProviderNotConfigured, ProviderRequestError) as error:
+                failures.append("groq (%s): %s" % (model, error))
+
+    if status.get("openrouter_configured"):
+        for model in openrouter_model_candidates():
+            try:
+                return "openrouter", stream_openai_compatible(
+                    OPENROUTER_BASE_URL, get_secret("OPENROUTER_API_KEY"), model,
+                    prompt, history, on_delta=on_delta,
+                    extra_headers={
+                        "HTTP-Referer": "https://github.com/psgamingyt2023-boop/NOVA",
+                        "X-Title": "NOVA",
+                    },
+                )
+            except (ProviderNotConfigured, ProviderRequestError) as error:
+                failures.append("openrouter (%s): %s" % (model, error))
+
+    if status.get("gemini_configured"):
+        # Gemini has no cheap token stream here, so it answers in one piece and
+        # the whole answer is handed to the UI at once.
+        for model in gemini_model_candidates(prompt):
+            try:
+                text = ask_gemini(prompt, history=history, model=model)
+                if on_delta is not None and text:
+                    on_delta(text)
+                return "gemini", text
+            except (ProviderNotConfigured, ProviderRequestError) as error:
+                failures.append("gemini (%s): %s" % (model, error))
+
+    try:
+        provider, text = ask_ai(prompt, history=history)
+        if on_delta is not None and text:
+            on_delta(text)
+        return provider, text
+    except (ProviderNotConfigured, ProviderRequestError) as error:
+        failures.append(str(error))
+
+    raise ProviderRequestError(
+        summarize_failures(failures) or "No AI engine is configured."
+    )
+
+
+GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/models/"
+
+
+def ping_each(timeout=8):
+    """Ask every configured provider separately, and keep each answer.
+
+    ping() stops at the first hard rejection, which is right for the health check
+    but hides which of the others might have worked. This one returns one row per
+    provider so a repair can fall through and name every failure exactly.
+    """
+    import time
+
+    status = provider_status()
+    attempts = []
+    if status.get("groq_configured"):
+        attempts.append(("Groq", GROQ_BASE_URL, "GROQ_API_KEY",
+                         groq_model_candidates()[0], {}))
+    if status.get("gemini_configured"):
+        attempts.append(("Gemini", GEMINI_BASE_URL, "GEMINI_API_KEY",
+                         gemini_model_candidates()[0], {}))
+    if status.get("openrouter_configured"):
+        attempts.append(("OpenRouter", OPENROUTER_BASE_URL, "OPENROUTER_API_KEY",
+                         openrouter_model_candidates()[0],
+                         {"HTTP-Referer": "https://github.com/psgamingyt2023-boop/NOVA",
+                          "X-Title": "NOVA"}))
+    rows = []
+    for label, base, key_name, model, extra in attempts:
+        started = time.monotonic()
+        try:
+            if label == "Gemini":
+                _post_json(
+                    base + model + ":generateContent",
+                    {"x-goog-api-key": get_secret(key_name)},
+                    {"contents": [{"parts": [{"text": "Say ready."}]}],
+                     "generationConfig": {"maxOutputTokens": 8}},
+                    timeout=timeout,
+                )
+            else:
+                _post_json(
+                    base.rstrip("/") + "/chat/completions",
+                    {"Authorization": "Bearer " + get_secret(key_name), **extra},
+                    {"model": model, "max_tokens": 8,
+                     "messages": [{"role": "user", "content": "Say ready."}]},
+                    timeout=timeout,
+                )
+        except (ProviderNotConfigured, ProviderRequestError) as error:
+            rows.append((label, False, str(error)))
+            continue
+        rows.append((label, True, "answered in %.1fs" % (time.monotonic() - started)))
+    return rows
+
+
+def ping(timeout=8):
+    """One tiny live call, for the first-run health check.
+
+    Returns (ok, detail). It costs a handful of tokens and answers the two
+    questions a person actually has: is the key accepted, and can NOVA reach the
+    provider at all.
+    """
+    import time
+
+    status = provider_status()
+    attempts = []
+    if status.get("groq_configured"):
+        attempts.append(("Groq", GROQ_BASE_URL, "GROQ_API_KEY",
+                         groq_model_candidates()[0], {}))
+    if status.get("gemini_configured"):
+        attempts.append(("Gemini", GEMINI_BASE_URL, "GEMINI_API_KEY",
+                         gemini_model_candidates()[0], {}))
+    if status.get("openrouter_configured"):
+        attempts.append(("OpenRouter", OPENROUTER_BASE_URL, "OPENROUTER_API_KEY",
+                         openrouter_model_candidates()[0],
+                         {"HTTP-Referer": "https://github.com/psgamingyt2023-boop/NOVA",
+                          "X-Title": "NOVA"}))
+    if not attempts:
+        return False, "No key is configured, so there is nothing to reach."
+
+    for label, base, key_name, model, extra in attempts:
+        started = time.monotonic()
+        try:
+            if label == "Gemini":
+                _post_json(
+                    base + model + ":generateContent",
+                    {"x-goog-api-key": get_secret(key_name)},
+                    {"contents": [{"parts": [{"text": "Say ready."}]}],
+                     "generationConfig": {"maxOutputTokens": 8}},
+                    timeout=timeout,
+                )
+            else:
+                _post_json(
+                    base.rstrip("/") + "/chat/completions",
+                    {"Authorization": "Bearer " + get_secret(key_name), **extra},
+                    {"model": model, "max_tokens": 8,
+                     "messages": [{"role": "user", "content": "Say ready."}]},
+                    timeout=timeout,
+                )
+        except (ProviderNotConfigured, ProviderRequestError) as error:
+            message = str(error)
+            if "HTTP 401" in message or "HTTP 403" in message:
+                return False, label + " rejected the key. Check it in Settings."
+            if "HTTP 429" in message:
+                return True, label + " answered, but is rate limited right now."
+            continue
+        elapsed = time.monotonic() - started
+        return True, "%s answered in %.1fs." % (label, elapsed)
+    return False, "The key did not work against any configured provider."

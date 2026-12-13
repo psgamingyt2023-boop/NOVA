@@ -1,0 +1,208 @@
+# The next version of .github/workflows/windows-build.yml.
+#
+# It is held here, not applied, because the GitHub token NOVA uses has no
+# "Workflows" permission: pushing a change under .github/workflows/ is refused with
+# "refusing to allow a Personal Access Token to create or update workflow ...
+# without `workflow` scope", and dispatching a run is refused with 403.
+#
+# To apply it, either give the token Workflows: Read and write (fine-grained) or
+# the `workflow` scope (classic), then:
+#
+#   cp docs/ci/windows-build.next.yml .github/workflows/windows-build.yml
+#   git add .github/workflows/windows-build.yml
+#   git commit -m "ci: run the suite, upload the installer, publish a release on v* tags"
+#   git push
+#
+# What it adds over the current file: the test suite runs before the build, the
+# installer is uploaded as a workflow artifact, a v* tag publishes a real release
+# with the installer attached, and signtool runs only when the signing secrets
+# exist.
+
+name: Windows build
+
+on:
+  push:
+    branches: [main, nova-ensemble, nova-external-apps, nova-spoken-and-proactive]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: nova-windows-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test-and-build:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-build.txt
+            requirements-content.txt
+            requirements-voice.txt
+
+      - name: Install runtime and build dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt -r requirements-build.txt pytest
+          python -m pip install -r cloud/requirements.txt
+
+      - name: Run the test suite
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python -m pytest -q --ignore=cloud
+
+      - name: Bundle verified offline male Piper voice
+        shell: pwsh
+        run: |
+          @'
+          import hashlib
+          import json
+          import urllib.request
+          from pathlib import Path
+
+          target = Path("app/assets/voices")
+          target.mkdir(parents=True, exist_ok=True)
+          base = "https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/joe/medium/"
+          files = {
+              "en_US-joe-medium.onnx": (
+                  "en_US-joe-medium.onnx",
+                  "abf4b998e34045cbd00eaf050de2de620f81ded6eb8b85a24b022a1c2b3f08d2",
+                  100 * 1024 * 1024,
+              ),
+              "en_US-joe-medium.onnx.json": ("en_US-joe-medium.onnx.json", None, 100 * 1024),
+              "en_US-joe-medium.MODEL_CARD": ("MODEL_CARD", None, 20 * 1024),
+          }
+          for output_name, (remote_name, expected_sha, max_bytes) in files.items():
+              destination = target / output_name
+              request = urllib.request.Request(
+                  base + remote_name,
+                  headers={"User-Agent": "NOVA-Windows-Build/1.0"},
+              )
+              temporary = destination.with_suffix(destination.suffix + ".part")
+              digest = hashlib.sha256()
+              total = 0
+              with urllib.request.urlopen(request, timeout=60) as response, temporary.open("wb") as output:
+                  while True:
+                      chunk = response.read(1024 * 1024)
+                      if not chunk:
+                          break
+                      total += len(chunk)
+                      if total > max_bytes:
+                          raise RuntimeError(f"{remote_name} exceeded its size limit")
+                      digest.update(chunk)
+                      output.write(chunk)
+              actual_sha = digest.hexdigest()
+              if expected_sha and actual_sha != expected_sha:
+                  temporary.unlink(missing_ok=True)
+                  raise RuntimeError(f"SHA-256 mismatch for {remote_name}: {actual_sha}")
+              temporary.replace(destination)
+              print(f"Bundled {output_name}: {total} bytes · sha256 {actual_sha}")
+          '@ | python -
+
+      - name: Write the build-time configuration
+        shell: pwsh
+        env:
+          NOVA_FIREBASE_API_KEY: ${{ vars.NOVA_FIREBASE_API_KEY }}
+          NOVA_FIREBASE_PROJECT_ID: ${{ vars.NOVA_FIREBASE_PROJECT_ID }}
+          NOVA_GOOGLE_CLIENT_ID: ${{ vars.NOVA_GOOGLE_CLIENT_ID }}
+        run: |
+          @'
+          import json
+          import os
+          from pathlib import Path
+
+          values = {
+              "FIREBASE_API_KEY": os.environ.get("NOVA_FIREBASE_API_KEY", "").strip(),
+              "FIREBASE_PROJECT_ID": os.environ.get("NOVA_FIREBASE_PROJECT_ID", "").strip(),
+              "GOOGLE_CLIENT_ID": os.environ.get("NOVA_GOOGLE_CLIENT_ID", "").strip(),
+          }
+          Path("app/core/_build_config.py").write_text(
+              "\n".join(f"{name} = {json.dumps(value)}" for name, value in values.items()) + "\n",
+              encoding="utf-8",
+          )
+          '@ | python -
+
+      - name: Build the application
+        run: python -m PyInstaller --noconfirm NOVA.spec
+
+      - name: Install Inno Setup
+        run: choco install innosetup --yes --no-progress
+
+      - name: Build the Windows installer
+        shell: pwsh
+        run: |
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "installer\NOVA.iss"
+          Get-Item dist-installer\NOVA-Setup-x64.exe | Format-List Name, Length
+
+      - name: Decode the signing certificate
+        if: ${{ secrets.WINDOWS_SIGNING_PFX_BASE64 != '' }}
+        shell: pwsh
+        run: |
+          $bytes = [Convert]::FromBase64String("${{ secrets.WINDOWS_SIGNING_PFX_BASE64 }}")
+          [IO.File]::WriteAllBytes("$env:RUNNER_TEMP\nova-signing.pfx", $bytes)
+          Write-Host "Certificate decoded. It is deleted after signing."
+
+      - name: Sign the installer
+        if: ${{ secrets.WINDOWS_SIGNING_PFX_BASE64 != '' }}
+        shell: pwsh
+        run: |
+          $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Recurse -Filter signtool.exe |
+            Where-Object { $_.FullName -like "*\x64\*" } | Select-Object -First 1
+          if (-not $signtool) { throw "signtool.exe was not found on this runner." }
+          & $signtool.FullName sign /f "$env:RUNNER_TEMP\nova-signing.pfx" `
+            /p "${{ secrets.WINDOWS_SIGNING_PFX_PASSWORD }}" `
+            /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 `
+            dist-installer\NOVA-Setup-x64.exe
+          if ($LASTEXITCODE -ne 0) { throw "signtool failed with exit code $LASTEXITCODE" }
+          & $signtool.FullName verify /pa dist-installer\NOVA-Setup-x64.exe
+          Remove-Item "$env:RUNNER_TEMP\nova-signing.pfx" -Force
+
+      - name: Note that the installer is unsigned
+        if: ${{ secrets.WINDOWS_SIGNING_PFX_BASE64 == '' }}
+        shell: pwsh
+        run: |
+          Write-Host "::warning::No signing certificate configured. Windows SmartScreen will warn once on first run: More info, then Run anyway."
+
+      - name: Upload the installer as a workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: NOVA-Setup-x64
+          path: dist-installer/NOVA-Setup-x64.exe
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish the installer on a GitHub release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: NOVA ${{ github.ref_name }}
+          body: |
+            Windows installer for NOVA, built by GitHub Actions on `windows-latest`
+            with Python 3.12, after the full test suite passed.
+
+            **Install:** download `NOVA-Setup-x64.exe` and run it. It installs for the
+            current user, no administrator password needed.
+
+            **SmartScreen:** this build is not code-signed, so Windows will warn once.
+            Choose **More info**, then **Run anyway**. Signing needs a paid certificate
+            authority certificate; see the signing section of the README.
+          files: dist-installer/NOVA-Setup-x64.exe
+          fail_on_unmatched_files: true
+          draft: false
+          prerelease: false
+          make_latest: true

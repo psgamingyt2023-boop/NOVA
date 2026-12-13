@@ -1,5 +1,5 @@
 #define AppName "NOVA"
-#define AppVersion "0.1.0"
+#define AppVersion "0.6.0"
 #define AppPublisher "NOVA"
 
 [Setup]
@@ -14,10 +14,13 @@ ArchitecturesInstallIn64BitMode=x64
 OutputDir=..\dist-installer
 OutputBaseFilename=NOVA-Setup-x64
 UninstallDisplayIcon={app}\NOVA.exe
+SetupIconFile=..\app\assets\nova.ico
 WizardStyle=modern
 Compression=lzma2
 SolidCompression=yes
 CloseApplications=yes
+UsePreviousAppDir=yes
+UsePreviousTasks=yes
 RestartApplications=no
 
 [Tasks]
