@@ -174,6 +174,9 @@ def create_project(spec, projects_dir):
         destination = root / f"{spec.name}-{suffix}"
         suffix += 1
     staging = Path(tempfile.mkdtemp(prefix=".nova-stage-", dir=str(root)))
+    from app.core.checkpoints import default_store
+
+    store = default_store()
     try:
         for relative, content in spec.files:
             target = staging.joinpath(*PurePosixPath(relative).parts)
@@ -183,6 +186,8 @@ def create_project(spec, projects_dir):
                 raise ProjectSpecError("A generated file path resolved to a symbolic link.")
             target.write_text(content, encoding="utf-8", newline="")
         os.replace(str(staging), str(destination))
+        if store is not None:
+            store.tree_created(destination, f"created the project {destination.name}")
     except Exception:
         shutil.rmtree(staging, ignore_errors=True)
         raise

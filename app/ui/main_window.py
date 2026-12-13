@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
     QScrollArea, QToolButton,
 )
 
+from app.core.checkpoints import CheckpointStore, set_default_store
 from app.core.version import APP_VERSION
 from app.file_intelligence.indexer import search_index, list_files_by_extension
 from app.file_intelligence.worker import FileIndexWorker
@@ -107,6 +108,11 @@ class MainWindow(QWidget):
         # The record of everything NOVA does on its own, and the dial that keeps it
         # quiet. Both live in the app data folder so the user can open them.
         self.audit = AuditLog(default_audit_dir())
+        # Every change that can be put back, in one place the Undo button reads.
+        self.checkpoints = CheckpointStore(self.app_data_dir / "checkpoints.sqlite3")
+        set_default_store(self.checkpoints)
+        self.checkpoints.register_handler("setting", self._restore_setting)
+        self._pending_undo = None
         # The engine reads the ensemble mode from the environment; seed it from settings.
         os.environ["NOVA_ENSEMBLE_MODE"] = str(
             self.settings.value("intelligence/ensemble", "hard") or "hard")
@@ -510,6 +516,9 @@ class MainWindow(QWidget):
         self.overview_selftest_button = QPushButton("Run the PC self-test")
         self.overview_selftest_button.clicked.connect(self._selftest_from_overview)
         start.addWidget(self.overview_selftest_button)
+        self.overview_undo_button = QPushButton("Undo last action")
+        self.overview_undo_button.clicked.connect(self.undo_last_action)
+        start.addWidget(self.overview_undo_button)
         start.addStretch()
         content.addLayout(start)
 
@@ -699,7 +708,7 @@ class MainWindow(QWidget):
 
         row = QHBoxLayout()
         self.chat_input = QLineEdit()
-        self.chat_input.setPlaceholderText("Message NOVA, or paste a screenshot to have me read it...")
+        self.chat_input.setPlaceholderText("Message NOVA, or paste a screenshot...")
         self.chat_input.returnPressed.connect(self.send_chat)
         # Ctrl+V with an image on the clipboard means "look at this", not "paste text".
         self.chat_input.installEventFilter(self)
@@ -882,7 +891,7 @@ class MainWindow(QWidget):
         except RuntimeError as error:
             QMessageBox.warning(self, "Secure storage unavailable", str(error))
             return
-        self.settings.setValue("privacy/cloud_ai_consent", True)
+        self._change_setting("privacy/cloud_ai_consent", True)
         self.cloud_permission_button.setVisible(True)
         self.provider_label.setText("Groq cloud brain connected · automatic replies")
         self.groq_setup_button.setVisible(False)
@@ -915,7 +924,7 @@ class MainWindow(QWidget):
         except RuntimeError as error:
             QMessageBox.warning(self, "Secure storage unavailable", str(error))
             return
-        self.settings.setValue("privacy/cloud_ai_consent", True)
+        self._change_setting("privacy/cloud_ai_consent", True)
         self.cloud_permission_button.setVisible(True)
         self.provider_label.setText("Gemini cloud brain connected · automatic replies")
         self.gemini_setup_button.setVisible(False)
@@ -929,7 +938,7 @@ class MainWindow(QWidget):
         )
 
     def revoke_cloud_consent(self):
-        self.settings.setValue("privacy/cloud_ai_consent", False)
+        self._change_setting("privacy/cloud_ai_consent", False)
         self.cloud_permission_button.setVisible(False)
         self.status.setText("Automatic cloud AI permission disabled.")
 
@@ -961,9 +970,76 @@ class MainWindow(QWidget):
         )
         if answer != QMessageBox.StandardButton.Yes:
             return False
-        self.settings.setValue("privacy/cloud_ai_consent", True)
+        self._change_setting("privacy/cloud_ai_consent", True)
         self.cloud_permission_button.setVisible(True)
         return True
+
+    # -- undo --------------------------------------------------------------
+    def _restore_setting(self, checkpoint):
+        """Put a setting back. The only reversal that needs the app to do it."""
+        key = str(checkpoint.payload.get("key") or checkpoint.target)
+        old = checkpoint.payload.get("old")
+        self.settings.setValue(key, old)
+        self.settings.sync()
+        return f"Put {key} back to {old}."
+
+    def _change_setting(self, key, value):
+        """Change one setting and keep what it was, so undo can put it back."""
+        old = self.settings.value(key, None)
+        self.checkpoints.setting_changed(key, old, value)
+        self.settings.setValue(key, value)
+
+    def undo_last_action(self, confirm=True):
+        """Reverse the last thing NOVA did, after saying what that was."""
+        checkpoint = self.checkpoints.last_undoable()
+        if checkpoint is None:
+            self._append_chat("NOVA", "Sir, there is nothing to undo.")
+            self.status.setText("Nothing to undo.")
+            return False
+        line = self.checkpoints.describe(checkpoint)
+        if not checkpoint.reversible:
+            self._append_chat("NOVA", line)
+            self.status.setText("That one cannot be undone.")
+            return False
+        if confirm and QMessageBox.question(
+            self, "Undo the last action",
+            line + "\n\nUndo it?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        ) != QMessageBox.StandardButton.Yes:
+            self.status.setText("Left it alone.")
+            return False
+        done, message = self.checkpoints.undo(checkpoint)
+        self._append_chat("NOVA", message)
+        self.status.setText("Undone." if done else "Could not undo that.")
+        self.audit.record("undo", checkpoint.target, "allow" if done else "deny", "undo")
+        self._refresh_overview()
+        return done
+
+    def handle_undo_command(self, prompt):
+        """Say what would be undone, then do it on a second /undo."""
+        parts = prompt.strip().split()
+        checkpoint = self.checkpoints.last_undoable()
+        if checkpoint is None:
+            self._append_chat("Sir", prompt)
+            self._append_chat("NOVA", "Sir, there is nothing to undo.")
+            self.chat_input.clear()
+            return
+        if len(parts) > 1 and parts[1].casefold() in {"yes", "confirm", "do"}:
+            self._append_chat("Sir", prompt)
+            done, message = self.checkpoints.undo(checkpoint)
+            self._append_chat("NOVA", message)
+            self.status.setText("Undone." if done else "Could not undo that.")
+            self.audit.record("undo", checkpoint.target, "allow" if done else "deny", "undo")
+            self._refresh_overview()
+            self.chat_input.clear()
+            return
+        self._pending_undo = checkpoint.id
+        self._append_chat("Sir", prompt)
+        self._append_chat("NOVA", self.checkpoints.describe(checkpoint)
+                          + "  Say /undo yes to put it back.")
+        self.chat_input.clear()
+        self.status.setText("Waiting for you to confirm the undo.")
 
     # -- screenshots -------------------------------------------------------
     def eventFilter(self, watched, event):
@@ -1096,10 +1172,13 @@ class MainWindow(QWidget):
         if normalized_prompt.startswith("/repo"):
             self.handle_repository_command(prompt)
             return
+        if normalized_prompt.startswith("/undo"):
+            self.handle_undo_command(prompt)
+            return
         language_command = detect_language_command(normalized_prompt)
         if language_command:
             self.language_mode = language_command
-            self.settings.setValue("conversation/language", language_command)
+            self._change_setting("conversation/language", language_command)
             message = (
                 "Theek hai Sir, ab se English mein baat karunga."
                 if language_command == "english"
@@ -1495,7 +1574,7 @@ class MainWindow(QWidget):
 
     def _on_ensemble_mode_changed(self, index):
         choice = str(self.ensemble_mode.currentData() or "hard")
-        self.settings.setValue("intelligence/ensemble", choice)
+        self._change_setting("intelligence/ensemble", choice)
         os.environ["NOVA_ENSEMBLE_MODE"] = choice
         self.status.setText(f"Ensemble mode: {choice}")
 
@@ -1992,7 +2071,7 @@ class MainWindow(QWidget):
 
     def _on_multi_ai_toggled(self, state):
         if not state:
-            self.settings.setValue("external/multi_ai_collaboration", False)
+            self._change_setting("external/multi_ai_collaboration", False)
             self._record_code_activity("Multi-AI collaboration disabled")
             return
         answer = QMessageBox.question(
@@ -2009,9 +2088,9 @@ class MainWindow(QWidget):
             self.multi_ai_enabled.blockSignals(True)
             self.multi_ai_enabled.setChecked(False)
             self.multi_ai_enabled.blockSignals(False)
-            self.settings.setValue("external/multi_ai_collaboration", False)
+            self._change_setting("external/multi_ai_collaboration", False)
             return
-        self.settings.setValue("external/multi_ai_collaboration", True)
+        self._change_setting("external/multi_ai_collaboration", True)
         self._record_code_activity(
             "Multi-AI collaboration enabled by user · unsupported, may break without notice")
 
@@ -3587,7 +3666,7 @@ class MainWindow(QWidget):
     def _on_proactive_mode_changed(self):
         mode = str(self.proactive_mode.currentData() or "rarely")
         self.proactive.set_mode(mode)
-        self.settings.setValue("assistant/proactive_mode", mode)
+        self._change_setting("assistant/proactive_mode", mode)
         self.status.setText("Proactive conversation: " + mode)
 
     def _snooze_proactive(self):
@@ -3752,7 +3831,7 @@ class MainWindow(QWidget):
         self.speak_replies = QCheckBox("Speak replies aloud")
         self.speak_replies.setChecked(self.settings.value("voice/speak_replies", True, bool))
         self.speak_replies.toggled.connect(
-            lambda enabled: self.settings.setValue("voice/speak_replies", enabled)
+            lambda enabled: self._change_setting("voice/speak_replies", enabled)
         )
         layout.addWidget(self.speak_replies)
 
@@ -3813,7 +3892,7 @@ class MainWindow(QWidget):
             "where you can correct or delete any entry."
         )
         self.personal_memory_enabled.toggled.connect(
-            lambda checked: self.settings.setValue("memory/personal_enabled", bool(checked))
+            lambda checked: self._change_setting("memory/personal_enabled", bool(checked))
         )
         layout.addWidget(self.personal_memory_enabled)
 
@@ -4010,7 +4089,7 @@ class MainWindow(QWidget):
 
     def _on_care_mode_changed(self, _index=None):
         choice = str(self.care_mode.currentData() or "rarely")
-        self.settings.setValue("assistant/care_mode", choice)
+        self._change_setting("assistant/care_mode", choice)
         self.care.set_mode(choice)
         self.status.setText("Care check-ins: " + choice)
 

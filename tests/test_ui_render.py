@@ -272,3 +272,43 @@ def test_the_window_takes_a_dropped_screenshot(monkeypatch):
     finally:
         window.close()
         app.processEvents()
+
+
+def test_the_undo_button_puts_back_the_last_file_nova_wrote(tmp_path):
+    app, window = _open_window()
+    try:
+        target = tmp_path / "note.txt"
+        target.write_text("before", encoding="utf-8")
+        with window.checkpoints.file_write(target, "wrote note.txt"):
+            target.write_text("after", encoding="utf-8")
+        assert window.overview_undo_button.text() == "Undo last action"
+        assert window.undo_last_action(confirm=False) is True
+        assert target.read_text(encoding="utf-8") == "before"
+    finally:
+        window.close()
+        app.processEvents()
+
+
+def test_the_undo_command_says_what_it_would_undo_before_doing_it(tmp_path):
+    app, window = _open_window()
+    try:
+        target = tmp_path / "note.txt"
+        target.write_text("before", encoding="utf-8")
+        with window.checkpoints.file_write(target, "wrote note.txt"):
+            target.write_text("after", encoding="utf-8")
+
+        window.chat_input.setText("/undo")
+        window.send_chat()
+        app.processEvents()
+        text = window.chat_view.toPlainText()
+        assert "wrote note.txt" in text
+        assert "/undo yes" in text
+        assert target.read_text(encoding="utf-8") == "after", "it undid before asking"
+
+        window.chat_input.setText("/undo yes")
+        window.send_chat()
+        app.processEvents()
+        assert target.read_text(encoding="utf-8") == "before"
+    finally:
+        window.close()
+        app.processEvents()

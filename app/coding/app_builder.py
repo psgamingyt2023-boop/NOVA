@@ -448,6 +448,16 @@ class AppBuilder:
             written.append(relative)
             self._event("file", relative, path=relative, action="created",
                         content=content[:20000])
+        if written:
+            from app.core.checkpoints import default_store
+
+            store = default_store()
+            if store is not None:
+                store.files_created(
+                    [str(folder / item) for item in written],
+                    f"created {len(written)} file" + ("" if len(written) == 1 else "s")
+                    + f" in {folder.name}",
+                )
         return written
 
     # -- stage 3: dependencies ---------------------------------------------
@@ -687,7 +697,15 @@ class AppBuilder:
         text = target.read_text(encoding="utf-8", errors="replace")
         if patch["find"] not in text:
             return False
-        target.write_text(text.replace(patch["find"], patch["replace"], 1), encoding="utf-8")
+        from app.core.checkpoints import default_store
+
+        store = default_store()
+        updated = text.replace(patch["find"], patch["replace"], 1)
+        if store is not None:
+            with store.file_write(target, f"edited {target.name}"):
+                target.write_text(updated, encoding="utf-8")
+        else:
+            target.write_text(updated, encoding="utf-8")
         self._event("edit", patch["path"] + " · " + patch.get("why", ""), path=patch["path"],
                     action="updated", content=target.read_text(encoding="utf-8")[:20000])
         return True
