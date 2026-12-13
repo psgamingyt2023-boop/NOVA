@@ -75,6 +75,8 @@ from app.external.brief import parse_brief
 from app.external.driver import select_driver
 from app.external.guard import ApprovalDenied, ExternalAction, ExternalGuard
 from app.external.multi_ai import WARNING as MULTI_AI_WARNING
+from app.repositories.knowledge import RepositoryKnowledge
+from app.repositories.worker import RepositoryIndexWorker
 
 
 class MainWindow(QWidget):
@@ -89,7 +91,8 @@ class MainWindow(QWidget):
         self.settings = QSettings("NOVA", "NOVA")
         self.language_mode = self.settings.value("conversation/language", "hinglish", str) or "hinglish"
         app_data = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppLocalDataLocation)
-        self.memory_store = MemoryStore(Path(app_data) / "memory.sqlite3")
+        self.app_data_dir = Path(app_data)
+        self.memory_store = MemoryStore(self.app_data_dir / "memory.sqlite3")
         # The personal record: people, preferences, threads, days. Structured,
         # local, editable, and excluded from prompts by category.
         self.personal_memory = PersonalMemory(Path(app_data) / "personal.sqlite3")
@@ -104,6 +107,7 @@ class MainWindow(QWidget):
         os.environ["NOVA_ENSEMBLE_MODE"] = str(
             self.settings.value("intelligence/ensemble", "hard") or "hard")
         self.answer_bridge = VoiceAnswerBridge(self)
+        self.repo_worker = None
         self.proactive = ProactiveEngine(
             ProactiveSettings(
                 mode=self.settings.value("assistant/proactive_mode", "rarely", str) or "rarely",
@@ -916,8 +920,9 @@ class MainWindow(QWidget):
     def _ensure_cloud_consent(self):
         """Ask once before chat context is sent to a configured external AI provider."""
         status = provider_status()
-        if not (status["cloud_configured"] or status["claude_configured"]
-                or status["groq_configured"] or status["gemini_configured"]):
+        if not any(status.get(key) for key in (
+                "cloud_configured", "claude_configured", "groq_configured",
+                "gemini_configured", "openai_configured")):
             self._append_chat(
                 "NOVA",
                 "Sir, cloud AI is not connected yet. The desktop no longer needs a separate "
@@ -949,6 +954,9 @@ class MainWindow(QWidget):
         if not prompt or (self.ai_worker and self.ai_worker.isRunning()) or (self.agent_planning_worker and self.agent_planning_worker.isRunning()) or (self.agent_execution_worker and self.agent_execution_worker.isRunning()) or (self.code_project_worker and self.code_project_worker.isRunning()):
             return
         normalized_prompt = " ".join(prompt.lower().split())
+        if normalized_prompt.startswith("/repo"):
+            self.handle_repository_command(prompt)
+            return
         language_command = detect_language_command(normalized_prompt)
         if language_command:
             self.language_mode = language_command
@@ -1133,7 +1141,13 @@ class MainWindow(QWidget):
             self.code_project_input.setPlainText(prompt)
             self.start_code_project()
             return
-        if not self._ensure_cloud_consent():
+        # Local chat must work without a cloud account. If cloud providers are configured,
+        # preserve the explicit consent gate before any automatic cloud fallback is possible.
+        provider_state = provider_status()
+        cloud_ready = any(provider_state.get(key) for key in (
+            "cloud_configured", "claude_configured", "gemini_configured", "openai_configured"
+        ))
+        if (cloud_ready or not provider_state["ollama_model_available"]) and not self._ensure_cloud_consent():
             return
         self.chat_input.clear()
         self._append_chat("Sir", prompt)
@@ -1163,6 +1177,17 @@ class MainWindow(QWidget):
         if self._session_context:
             memory_context = (memory_context + "\n\n" + self._session_context).strip()
             self._session_context = ""
+        # Reference material from public repositories he pointed NOVA at. Only read
+        # when a repository has actually been indexed, and always labelled untrusted.
+        repo_context = ""
+        repository_index = self.app_data_dir / "repository_knowledge.sqlite3"
+        if repository_index.exists():
+            try:
+                repo_context = RepositoryKnowledge(repository_index).search_context(prompt)
+            except Exception:                              # noqa: BLE001
+                repo_context = ""
+        if repo_context:
+            memory_context = (memory_context + "\n\n" + repo_context).strip()
         request_prompt = language_instruction(self.language_mode) + "\n\n" + prompt + ("\n\n" + memory_context if memory_context else "")
         # Two paths, chosen before any network call. A plain question takes one
         # streamed request and starts printing words in a few hundred
@@ -1181,6 +1206,95 @@ class MainWindow(QWidget):
             self.fast_worker.failed.connect(self.on_fast_failed)
             self.fast_worker.finished.connect(self.on_fast_finished)
             self.fast_worker.start()
+
+
+    def handle_repository_command(self, prompt):
+        """Manage public GitHub repository references from NOVA chat."""
+        parts = prompt.strip().split(maxsplit=2)
+        if len(parts) < 2 or parts[1].casefold() == "help":
+            message = (
+                "Repository knowledge commands:\n"
+                "/repo add https://github.com/owner/repository\n"
+                "/repo list\n"
+                "/repo remove owner/repository\n\n"
+                "NOVA indexes bounded text/source files as reference material. "
+                "It never executes downloaded repository code."
+            )
+            self._append_chat("Sir", prompt)
+            self._append_chat("NOVA", message)
+            self.chat_input.clear()
+            return
+        action = parts[1].casefold()
+        index = RepositoryKnowledge(self.app_data_dir / "repository_knowledge.sqlite3")
+        if action == "add":
+            if len(parts) < 3:
+                QMessageBox.information(self, "Add repository", "Use /repo add https://github.com/owner/repository")
+                return
+            if self.repo_worker and self.repo_worker.isRunning():
+                QMessageBox.information(self, "Repository indexing", "Sir, one repository is already being indexed.")
+                return
+            url = parts[2].strip()
+            self._append_chat("Sir", prompt)
+            self._append_chat("NOVA", "Sir, indexing the public repository in the background. Its code will be reference material only.")
+            self.chat_input.clear()
+            self.repo_worker = RepositoryIndexWorker(
+                url, self.app_data_dir / "repository_knowledge.sqlite3", self
+            )
+            self.repo_worker.completed.connect(self.on_repository_indexed)
+            self.repo_worker.failed.connect(self.on_repository_index_failed)
+            self.repo_worker.progress.connect(
+                lambda current, total: self.status.setText(
+                    f"Indexing GitHub repository · {current}/{total} files"
+                )
+            )
+            self.status.setText("Connecting to GitHub repository...")
+            self.repo_worker.start()
+            return
+        if action == "list":
+            repositories = index.list_repositories()
+            if repositories:
+                message = "Indexed repositories:\n" + "\n".join(
+                    f"• {item['full_name']} · {item['indexed_files']} files · {item['default_branch']}"
+                    for item in repositories
+                )
+            else:
+                message = "No GitHub repositories are indexed yet. Use /repo add https://github.com/owner/repository."
+            self._append_chat("Sir", prompt)
+            self._append_chat("NOVA", message)
+            self.chat_input.clear()
+            self.status.setText("Repository library checked.")
+            return
+        if action == "remove":
+            if len(parts) < 3:
+                QMessageBox.information(self, "Remove repository", "Use /repo remove owner/repository")
+                return
+            full_name = parts[2].strip()
+            if QMessageBox.question(
+                self, "Remove repository knowledge",
+                f"Sir, remove the indexed reference for {full_name}? This does not delete any online repository.",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+                QMessageBox.StandardButton.Cancel,
+            ) == QMessageBox.StandardButton.Yes:
+                removed = index.remove_repository(full_name)
+                self.status.setText("Repository reference removed." if removed else "Repository was not indexed.")
+            self.chat_input.clear()
+            return
+        QMessageBox.information(self, "Repository commands", "Use /repo add, /repo list, /repo remove, or /repo help.")
+
+    def on_repository_indexed(self, result):
+        message = (
+            f"Sir, indexed {result['full_name']} successfully. "
+            f"{result['indexed_files']} text/source files are now searchable by NOVA. "
+            "The repository code was not executed."
+        )
+        if result.get("tree_truncated"):
+            message += " GitHub marked the file tree as truncated, so this is a bounded partial index."
+        self._append_chat("NOVA", message)
+        self.status.setText(f"Repository ready · {result['full_name']}")
+
+    def on_repository_index_failed(self, error):
+        self._append_chat("NOVA", f"Sir, repository indexing failed: {error}")
+        self.status.setText("Repository indexing failed.")
 
     def open_browser_ai_council(self):
         """Open signed-in AI websites without collecting credentials or automating logins."""
