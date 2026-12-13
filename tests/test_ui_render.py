@@ -247,3 +247,28 @@ def test_the_deferred_first_run_prompts_are_skipped_here():
     finally:
         window.close()
         app.processEvents()
+
+
+def test_the_window_takes_a_dropped_screenshot(monkeypatch):
+    """Drop or paste a picture and NOVA reads it, or says why it cannot."""
+    # Same answer on a machine that happens to have a vision key.
+    from app.intelligence import vision
+
+    monkeypatch.setattr(vision, "get_secret", lambda name: None)
+    app, window = _open_window()
+    try:
+        assert window.acceptDrops(), "the window refuses dropped files"
+        from PySide6.QtGui import QImage
+
+        image = QImage(60, 40, QImage.Format.Format_RGB32)
+        image.fill(0)
+        window.read_screenshot_image(image, "pasted")
+        app.processEvents()
+        text = window.chat_view.toPlainText()
+        assert "screenshot" in text.casefold()
+        # With no vision key connected it must say so, not pretend to look.
+        assert "needs a key that can see images" in text
+        assert window.screenshot_worker is None
+    finally:
+        window.close()
+        app.processEvents()

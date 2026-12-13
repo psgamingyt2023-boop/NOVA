@@ -6,6 +6,7 @@ from app.brain.desktop_tools import build_desktop_registry
 from app.brain.provider_adapter import NOVAEngineRouter
 from app.brain.tool_router import ToolCallingRouter
 from app.intelligence.providers import stream_chat
+from app.intelligence.vision import read_screenshot
 
 
 class AIRequestWorker(QThread):
@@ -104,3 +105,22 @@ class FastChatWorker(QThread):
         except Exception as error:                              # noqa: BLE001
             if not self._cancelled.is_set():
                 self.failed.emit(str(error))
+
+
+class ScreenshotReadWorker(QThread):
+    """Read one screenshot off the UI thread and hand back the answer."""
+
+    completed = Signal(object)
+    failed = Signal(str)
+
+    def __init__(self, image_bytes, mime="image/png", question="", parent=None):
+        super().__init__(parent)
+        self.image_bytes = image_bytes
+        self.mime = mime
+        self.question = question
+
+    def run(self):
+        try:
+            self.completed.emit(read_screenshot(self.image_bytes, self.mime, self.question))
+        except Exception as error:                             # noqa: BLE001
+            self.failed.emit(f"{type(error).__name__}: {error}")

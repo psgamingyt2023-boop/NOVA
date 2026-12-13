@@ -7,8 +7,12 @@ from pathlib import Path
 
 from datetime import datetime, timedelta
 
-from PySide6.QtCore import Qt, QUrl, QStandardPaths, QSettings, Signal, QTimer, QDateTime
-from PySide6.QtGui import QDesktopServices, QFont, QPixmap, QIcon, QPainter, QTextCursor
+from PySide6.QtCore import (
+    Qt, QUrl, QStandardPaths, QSettings, Signal, QTimer, QDateTime, QEvent, QBuffer, QIODevice,
+)
+from PySide6.QtGui import (
+    QDesktopServices, QFont, QPixmap, QIcon, QPainter, QTextCursor, QImage, QKeySequence,
+)
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
     QApplication, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton,
@@ -37,7 +41,7 @@ from app.core.language import detect_language_command, language_instruction, loc
 from app.core.credentials import delete_secret, get_secret, set_secret
 from app.core.build_config import get_firebase_config
 from app.core.firebase_auth_worker import FirebaseAuthWorker
-from app.intelligence.worker import AIRequestWorker, FastChatWorker
+from app.intelligence.worker import AIRequestWorker, FastChatWorker, ScreenshotReadWorker
 from app.brain.tool_router import looks_actionable
 from app.intelligence.ensemble import is_hard
 from app.core.resilience import (
@@ -108,6 +112,8 @@ class MainWindow(QWidget):
             self.settings.value("intelligence/ensemble", "hard") or "hard")
         self.answer_bridge = VoiceAnswerBridge(self)
         self.repo_worker = None
+        self.screenshot_worker = None
+        self.last_screenshot = None
         self.proactive = ProactiveEngine(
             ProactiveSettings(
                 mode=self.settings.value("assistant/proactive_mode", "rarely", str) or "rarely",
@@ -166,6 +172,8 @@ class MainWindow(QWidget):
         self._cloud_delivery_prompt_active = False
         self.cloud_projects_dir = Path(app_data) / "Projects"
         self._build_ui()
+        # A screenshot can be dropped anywhere on the window, not only on the chat box.
+        self.setAcceptDrops(True)
         self._set_orb_state("idle")
         self._restore_chat()
         self._session_context = ""
@@ -691,15 +699,23 @@ class MainWindow(QWidget):
 
         row = QHBoxLayout()
         self.chat_input = QLineEdit()
-        self.chat_input.setPlaceholderText("Message NOVA or try 'open notepad'...")
+        self.chat_input.setPlaceholderText("Message NOVA, or paste a screenshot to have me read it...")
         self.chat_input.returnPressed.connect(self.send_chat)
+        # Ctrl+V with an image on the clipboard means "look at this", not "paste text".
+        self.chat_input.installEventFilter(self)
+        self.chat_input.setAcceptDrops(True)
         self.send_button = QPushButton("Send")
         self.send_button.clicked.connect(self.send_chat)
         self.stop_ai_button = QPushButton("Stop")
         self.stop_ai_button.setEnabled(False)
         self.stop_ai_button.clicked.connect(self.stop_current_work)
+        self.screenshot_button = QPushButton("Screenshot")
+        self.screenshot_button.setToolTip(
+            "Drop a screenshot on the window, paste one with Ctrl+V, or pick a file here.")
+        self.screenshot_button.clicked.connect(self.pick_screenshot)
         row.addWidget(self.chat_input, 1)
         row.addWidget(self.send_button)
+        row.addWidget(self.screenshot_button)
         row.addWidget(self.stop_ai_button)
         layout.addLayout(row)
         return page
@@ -948,6 +964,129 @@ class MainWindow(QWidget):
         self.settings.setValue("privacy/cloud_ai_consent", True)
         self.cloud_permission_button.setVisible(True)
         return True
+
+    # -- screenshots -------------------------------------------------------
+    def eventFilter(self, watched, event):
+        """A pasted picture in the chat box is a screenshot to read, not text."""
+        if watched is getattr(self, "chat_input", None) and event.type() == QEvent.Type.KeyPress:
+            is_paste = event.matches(QKeySequence.StandardKey.Paste) or (
+                event.key() == Qt.Key.Key_V
+                and event.modifiers() & Qt.KeyboardModifier.ControlModifier
+            )
+            if is_paste:
+                image = QApplication.clipboard().image()
+                if not image.isNull():
+                    self.read_screenshot_image(image, "pasted")
+                    return True
+        return super().eventFilter(watched, event)
+
+    def _image_from_mime(self, mime):
+        if mime is None:
+            return QImage()
+        if mime.hasImage():
+            image = QImage(mime.imageData())
+            if not image.isNull():
+                return image
+        for url in mime.urls():
+            path = url.toLocalFile()
+            if path and Path(path).suffix.casefold() in {".png", ".jpg", ".jpeg", ".bmp", ".webp", ".gif"}:
+                image = QImage(path)
+                if not image.isNull():
+                    return image
+        return QImage()
+
+    def dragEnterEvent(self, event):
+        if not self._image_from_mime(event.mimeData()).isNull():
+            event.acceptProposedAction()
+            return
+        super().dragEnterEvent(event)
+
+    def dropEvent(self, event):
+        image = self._image_from_mime(event.mimeData())
+        if not image.isNull():
+            event.acceptProposedAction()
+            self.read_screenshot_image(image, "dropped")
+            return
+        super().dropEvent(event)
+
+    def pick_screenshot(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Read a screenshot", "",
+            "Images (*.png *.jpg *.jpeg *.bmp *.webp)")
+        if not path:
+            return
+        image = QImage(path)
+        if image.isNull():
+            self._append_chat("NOVA", "Sir, that file did not open as an image.")
+            return
+        self.read_screenshot_image(image, "opened")
+
+    def _screenshot_bytes(self, image):
+        """PNG bytes for the provider, shrunk to something a screenshot needs."""
+        if image.isNull():
+            return b"", 0, 0
+        longest = max(image.width(), image.height())
+        if longest > 1600:
+            image = image.scaled(
+                1600, 1600,
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            )
+        buffer = QBuffer()
+        buffer.open(QIODevice.OpenModeFlag.WriteOnly)
+        image.save(buffer, "PNG")
+        return bytes(buffer.data()), image.width(), image.height()
+
+    def read_screenshot_image(self, image, source="dropped"):
+        """Send one screenshot to a vision provider and answer in the chat."""
+        from app.intelligence.vision import vision_provider
+
+        data, width, height = self._screenshot_bytes(image)
+        if not data:
+            self._append_chat("NOVA", "Sir, that image came through empty. Take the screenshot again?")
+            return
+        provider = vision_provider()
+        if not provider:
+            self._append_chat(
+                "NOVA",
+                "Sir, reading a screenshot needs a key that can see images. A free Gemini key "
+                "works, and so does an Anthropic or OpenAI one. Add it in Settings and send the "
+                "picture again.",
+            )
+            self.status.setText("Screenshot needs a vision key.")
+            return
+        if not self._ensure_cloud_consent():
+            return
+        if self.screenshot_worker and self.screenshot_worker.isRunning():
+            self._append_chat("NOVA", "Sir, I am still reading the last screenshot.")
+            return
+        self.tabs.setCurrentWidget(self.chat_tab)
+        self._append_chat("Sir", f"[{source} screenshot, {width}x{height}]")
+        self._append_chat("NOVA", f"Sir, reading it with {provider}.")
+        self.status.setText(f"Reading screenshot with {provider}...")
+        self.screenshot_worker = ScreenshotReadWorker(data, "image/png", parent=self)
+        self.screenshot_worker.completed.connect(self.on_screenshot_read)
+        self.screenshot_worker.failed.connect(self.on_screenshot_failed)
+        self.screenshot_worker.start()
+
+    def on_screenshot_read(self, result):
+        from app.intelligence.vision import one_line
+
+        result = dict(result or {})
+        self.last_screenshot = result
+        self._append_chat("NOVA", one_line(result))
+        named = [part for part in ((result.get("file") or "").strip(),
+                                   (result.get("project") or "").strip()) if part]
+        if named:
+            self._append_chat("NOVA", "The screen names " + ", ".join(named) + ".")
+        fix = (result.get("fix") or "").strip()
+        if fix:
+            self._append_chat("NOVA", "Smallest fix: " + fix)
+        self.status.setText("Screenshot read.")
+
+    def on_screenshot_failed(self, message):
+        self._append_chat("NOVA", "Sir, I could not read that screenshot: " + str(message))
+        self.status.setText("Screenshot could not be read.")
 
     def send_chat(self):
         prompt = self.chat_input.text().strip()
