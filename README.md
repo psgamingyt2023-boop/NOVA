@@ -32,6 +32,13 @@ with signature status, new browser extensions, unusual listeners, hosts-file edi
 It reports, and removes only a file you confirm, into a reversible quarantine. This
 is not an antivirus of its own. See [docs/PC_SCAN.md](docs/PC_SCAN.md).
 
+## A self-test you can run yourself
+
+One button opens Notepad, types a line, reads the window back, captures the screen
+and closes Notepad without saving, then reports every step green or the exact call
+that failed with the Windows error. About ten seconds, and it is the first thing to
+run after installing. See [docs/SELF_TEST.md](docs/SELF_TEST.md).
+
 ## The check panel repairs itself
 
 A broken config is rebuilt from defaults while keeping every working value, a

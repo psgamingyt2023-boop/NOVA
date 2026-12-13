@@ -188,7 +188,22 @@ jobs:
             Windows installer for NOVA, built by GitHub Actions on `windows-latest`
             with Python 3.12, after the full test suite passed.
 
-            **What changed in this build (0.5.0)**
+            **What changed in this build (0.6.0)**
+
+            - **A self-test you can run yourself.** One button opens Notepad, waits for its
+              window, types a line, reads the title back, captures the screen, reads the
+              text out of the window and closes Notepad without saving. Every step comes
+              back green, or with the exact call that failed and the Windows error it
+              returned. It takes about ten seconds, and it turns "unverified on your
+              machine" into an answer you can get on your machine.
+            - **Desktop apps that can be proved.** A build that opens a window is no longer
+              written off as unverified: NOVA finds the window, reads it, refuses an error
+              dialog or a blank window, and keeps a screenshot as the evidence. When no
+              window appears it says so, with the reason.
+            - **Main is current.** The five stacked branches are merged in order, so a fresh
+              clone has everything without a chain of pull requests.
+
+            **What changed in the 0.5.0 build**
 
             - **Build an app from a sentence.** Say what you want and NOVA shows the plan
               first (stack, files, how it will be checked), then writes a real folder,
