@@ -12,6 +12,37 @@ plan with the files, the impact and the expected test outcome, reviews its own
 diff for what a green suite misses, and remembers what this repo already refused.
 See [docs/CODING_DEPTH.md](docs/CODING_DEPTH.md).
 
+## Build an app from a sentence
+
+Say what you want. NOVA shows the plan first: the stack, the files, the command
+that starts it, and how it will be checked. Then it writes a real folder, installs
+dependencies into that folder's own environment, starts it, and checks that
+something actually rendered. If it fails it fixes and checks again, three rounds,
+then says what is still broken. A desktop window comes back "unverified" because a
+window needs a screen, and a plan that needs a paid service is refused with the
+reason. Stop kills the running app process. See [docs/APP_BUILDING.md](docs/APP_BUILDING.md).
+
+## Virus scan and the second opinion
+
+NOVA drives the Windows Defender already on the PC: quick and full scans, threat
+list, history, in plain words, and it says so plainly when Defender is off or
+another antivirus has taken over. It also checks what Defender does not: start-up
+entries, recently created scheduled tasks, executables and scripts changed lately
+with signature status, new browser extensions, unusual listeners, hosts-file edits.
+It reports, and removes only a file you confirm, into a reversible quarantine. This
+is not an antivirus of its own. See [docs/PC_SCAN.md](docs/PC_SCAN.md).
+
+## The check panel repairs itself
+
+A broken config is rebuilt from defaults while keeping every working value, a
+corrupt memory file is set aside and rebuilt with whatever could be recovered, a
+rejected key falls through to the next provider with each error named, the
+microphone is reopened and the exact Windows privacy setting named if that is the
+block, and the wake model is fetched or the fallback listener switched on. Rows go
+green without a click. What cannot be repaired becomes one diagnostic report file
+with the version, OS build, check results and last errors with credentials
+scrubbed. See [docs/SELF_REPAIR.md](docs/SELF_REPAIR.md).
+
 ## Personal memory
 
 NOVA keeps a structured, local record of people, preferences, what you are

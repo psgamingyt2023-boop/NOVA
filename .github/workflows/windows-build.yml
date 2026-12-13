@@ -186,9 +186,36 @@ jobs:
           name: NOVA ${{ github.ref_name }}
           body: |
             Windows installer for NOVA, built by GitHub Actions on `windows-latest`
-            with Python 3.12, after the full test suite passed (579 tests).
+            with Python 3.12, after the full test suite passed (633 tests).
 
-            **What changed in this build**
+            **What changed in this build (0.5.0)**
+
+            - **Build an app from a sentence.** Say what you want and NOVA shows the plan
+              first (stack, files, how it will be checked), then writes a real folder,
+              installs what it needs into that folder's own environment, starts it, and
+              checks that something actually rendered. If it fails, it fixes and checks
+              again, three rounds, then tells you what is still broken. A desktop window
+              is reported as unverified rather than done, and anything needing a paid
+              service is refused with the reason. Stop kills the running app process.
+            - **A virus scan that is honest about what it is.** NOVA drives the Windows
+              Defender already on the PC: quick and full scans, threat list, history, in
+              plain words, and it says so when Defender is off or another antivirus has
+              taken over. On top of that it checks what Defender does not: start-up
+              entries, recently created scheduled tasks, executables and scripts changed
+              lately with signature status, new browser extensions, unusual listeners and
+              hosts-file edits. It reports; it removes only a file you confirm, into a
+              reversible quarantine.
+            - **The check panel repairs itself.** A broken config is rebuilt from defaults
+              while keeping every working value, a corrupt memory file is set aside and
+              rebuilt with what could be recovered, a rejected key falls through to the
+              next provider with every error named, the microphone is reopened and the
+              exact Windows privacy setting named if that is the block, and the wake model
+              is fetched or the fallback listener switched on. Rows go green on their own.
+            - **One file to send when nothing can be repaired.** The diagnostic report
+              carries the version, OS build, check results, repairs and last errors with
+              credentials scrubbed, so the next round is a fix instead of a guess.
+
+            **What changed in the 0.4.0 build**
 
             - **Coding that understands the project.** Before it edits, NOVA maps the
               symbols and the calls between them and answers the question that matters:
