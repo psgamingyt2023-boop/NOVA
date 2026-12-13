@@ -65,6 +65,7 @@ from app.platform.diagnostics import get_system_report
 from app.platform.desktop_automation import (parse_automation_command, open_website, type_into_active_window, send_hotkey, click_screen, capture_screen, list_visible_windows, activate_window)
 from app.voice.listener import VoiceListener
 from app.voice.model_download import VoiceModelDownloadWorker, MODEL_NAME
+from app.voice.elevenlabs import elevenlabs_configured
 from app.voice.speaker import SpeechWorker, VoiceWarmupWorker
 from app.ui.orb_window import OrbCanvas
 from app.ui.theme import EmptyList, NOVAHeroPanel
@@ -4257,12 +4258,17 @@ class MainWindow(QWidget):
         self.voice_preference = QComboBox()
         self.voice_preference.addItem("Piper · male · offline", "piper")
         self.voice_preference.addItem("Windows male voice", "masculine")
+        if elevenlabs_configured():
+            self.voice_preference.addItem("ElevenLabs · cloud", "elevenlabs")
         saved_voice = self.settings.value("voice/output_preference", "piper", str)
         if not self.settings.value("voice/piper_default_migrated", False, bool):
             saved_voice = "piper"
             self.settings.setValue("voice/output_preference", saved_voice)
             self.settings.setValue("voice/piper_default_migrated", True)
-        if saved_voice not in ("piper", "masculine"):
+        allowed_voices = ["piper", "masculine"]
+        if elevenlabs_configured():
+            allowed_voices.append("elevenlabs")
+        if saved_voice not in allowed_voices:
             saved_voice = "piper"
             self.settings.setValue("voice/output_preference", saved_voice)
         saved_index = self.voice_preference.findData(saved_voice)
@@ -4280,6 +4286,13 @@ class MainWindow(QWidget):
         )
         voice_row.addWidget(test_voice)
         layout.addLayout(voice_row)
+        if not elevenlabs_configured():
+            cloud_note = QLabel(
+                "An ElevenLabs key adds a cloud voice to this list. Without one NOVA "
+                "speaks with the offline voice and never calls the cloud.")
+            cloud_note.setObjectName("muted")
+            cloud_note.setWordWrap(True)
+            layout.addWidget(cloud_note)
         self.voice_status = QLabel("Offline voice · off until you enable it")
         self.voice_status.setObjectName("muted")
         layout.addWidget(self.voice_status)

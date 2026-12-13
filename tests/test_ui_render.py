@@ -457,3 +457,18 @@ def test_the_study_command_adds_and_plans_from_chat():
     finally:
         window.close()
         app.processEvents()
+
+
+def test_the_cloud_voice_only_appears_when_a_key_is_there(monkeypatch):
+    from app.ui import main_window as main_window_module
+
+    monkeypatch.setattr(main_window_module, "elevenlabs_configured", lambda: False)
+    app, window = _open_window()
+    try:
+        choices = [window.voice_preference.itemData(i)
+                   for i in range(window.voice_preference.count())]
+        assert "elevenlabs" not in choices
+        assert "piper" in choices and "masculine" in choices
+    finally:
+        window.close()
+        app.processEvents()

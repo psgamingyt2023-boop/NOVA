@@ -111,7 +111,27 @@ class SpeechWorker(QThread):
         if not self.text:
             return
         try:
-            if self.voice_preference == "piper":
+            if self.voice_preference == "elevenlabs":
+                # Optional cloud voice. Without a key, or if the call fails, this
+                # falls back to exactly the offline path it used before.
+                try:
+                    self._speak_elevenlabs()
+                except Exception as cloud_error:
+                    if self._stop_requested.is_set():
+                        return
+                    try:
+                        self._speak_piper()
+                    except Exception as piper_error:
+                        try:
+                            self._speak_windows_male()
+                        except Exception as fallback_error:
+                            raise RuntimeError(
+                                "ElevenLabs speech failed: " + str(cloud_error)[:200]
+                                + ". Offline Piper failed: " + str(piper_error)[:200]
+                                + ". Windows male fallback also failed: "
+                                + str(fallback_error)[:200]
+                            ) from fallback_error
+            elif self.voice_preference == "piper":
                 try:
                     self._speak_piper()
                 except Exception as piper_error:
@@ -130,6 +150,19 @@ class SpeechWorker(QThread):
                 self._speak_windows_male()
         except Exception as error:
             self.failed.emit(str(error)[:700])
+
+    def _speak_elevenlabs(self):
+        import numpy as np
+        import sounddevice as sd
+
+        from app.voice.elevenlabs import synthesize
+
+        audio = synthesize(self.text)
+        if self._stop_requested.is_set() or not audio:
+            return
+        samples = np.frombuffer(audio, dtype=np.int16)
+        if samples.size:
+            sd.play(samples, samplerate=16000, blocking=True)
 
     def _speak_piper(self):
         import numpy as np

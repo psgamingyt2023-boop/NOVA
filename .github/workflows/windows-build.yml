@@ -188,6 +188,29 @@ jobs:
             Windows installer for NOVA, built by GitHub Actions on `windows-latest`
             with Python 3.12, after the full test suite passed.
 
+            **What changed in this build (0.7.0)**
+
+            - **Screenshots.** Drop one on the window, paste it into the chat with Ctrl+V, or
+              use the Screenshot button. NOVA reads it with a vision key you have connected,
+              says what is wrong in one line, and names the file and project the screen shows.
+              If it can find that file in your project, it works out the change, shows you the
+              diff, and writes it only when you say yes. The version from before is kept.
+            - **Undo.** One button on the Overview tab and `/undo` in chat put back the last
+              thing NOVA did: a file it wrote, a file it deleted, files or a project it
+              created, a setting it changed. It says what it is about to undo first, and it
+              refuses rather than half-undoing a command that has already run.
+            - **Repository knowledge (PR #5).** `/repo add https://github.com/owner/repo` indexes
+              a public repository as bounded reference material: source files only, secret and
+              .env names excluded, size caps, and a line in the prompt that repository text is
+              reference and never an instruction. Nothing downloaded is ever run.
+            - **Morning brief.** One message in the morning: what is on today from an iCalendar
+              file or feed, what NOVA did while you were away, and what is still open. It is
+              never sent empty. `/brief` shows it on demand.
+            - **Study.** A small Study tab: add what you have to learn with the date it is due,
+              and NOVA builds a revision plan from your own list, earliest deadline first.
+            - **ElevenLabs voice, optional.** Add a key and it appears in the voice list next to
+              the offline voices. Without a key nothing changes and the cloud is never called.
+
             **What changed in this build (0.6.3)**
 
             - **The build no longer hangs on the runner.** The render suite opens the real
