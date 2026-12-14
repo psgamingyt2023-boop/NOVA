@@ -8,10 +8,12 @@ from PySide6.QtWidgets import QApplication
 from app.ui.orb_window import OrbCanvas
 
 
-def test_orb_animation_targets_120hz_with_precise_timer():
+def test_orb_animation_follows_the_screen_and_stays_precise():
+    """A frame per refresh: 8 ms on a 120 Hz panel, 16 on an ordinary 60 Hz one."""
     app = QApplication.instance() or QApplication([])
     canvas = OrbCanvas()
-    assert canvas.timer.interval() == 8
+    assert 8 <= canvas.timer.interval() <= 20
+    assert canvas.timer.interval() == canvas._frame_interval()
     assert canvas.timer.timerType() == Qt.TimerType.PreciseTimer
     canvas.start_animation()
     assert canvas.timer.isActive()
