@@ -53,6 +53,7 @@ from app.intelligence.ensemble import is_hard
 from app.core.resilience import (
     clip_text, friendly_provider_error, friendly_speech_error,
 )
+from app.core.learned_profile import PersonaStore
 from app.core.personal_memory import PersonalMemory
 from app.core.study import StudyStore, build_plan
 from app.core.care import CareEngine, MODES as CARE_MODES
@@ -127,6 +128,9 @@ class MainWindow(QWidget):
             self.settings.value("intelligence/ensemble", "hard") or "hard")
         self.answer_bridge = VoiceAnswerBridge(self)
         self.study = StudyStore(self.app_data_dir / "study.sqlite3")
+        # How he talks, learned from his own messages, and the lines that match
+        # what he is asking about now.
+        self.persona = PersonaStore(self.app_data_dir / "persona.sqlite3")
         self.repo_worker = None
         self.screenshot_worker = None
         self.screenshot_fix_worker = None
@@ -724,16 +728,24 @@ class MainWindow(QWidget):
         self.provider_label = QLabel(provider_message)
         self.provider_label.setObjectName("muted")
         layout.addWidget(self.provider_label)
+        # Two full-width "add a key" buttons used to sit here, which made a
+        # no-key-needed app look like it could not work without one. One compact
+        # line takes you to the place where either is set up.
         self.groq_setup_button = QPushButton("Connect free Groq API key (default)")
         self.groq_setup_button.clicked.connect(self.configure_groq_key)
-        self.groq_setup_button.setVisible(
-            not provider["groq_configured"] and not provider.get("local_brain_ready"))
-        layout.addWidget(self.groq_setup_button)
+        self.groq_setup_button.setVisible(False)
         self.gemini_setup_button = QPushButton("Connect free-tier Gemini AI (alternate)")
         self.gemini_setup_button.clicked.connect(self.configure_gemini_key)
-        self.gemini_setup_button.setVisible(
-            not provider["gemini_configured"] and not provider.get("local_brain_ready"))
-        layout.addWidget(self.gemini_setup_button)
+        self.gemini_setup_button.setVisible(False)
+        setup_row = QHBoxLayout()
+        self.brain_setup_button = QPushButton("Set up NOVA's brain")
+        self.brain_setup_button.setToolTip(
+            "Install the offline brain (no key), or add a cloud key if you want one.")
+        self.brain_setup_button.clicked.connect(
+            lambda: self.tabs.setCurrentWidget(self.settings_tab))
+        setup_row.addWidget(self.brain_setup_button)
+        setup_row.addStretch()
+        layout.addLayout(setup_row)
         self.cloud_permission_button = QPushButton("Disable cloud AI permission")
         self.cloud_permission_button.clicked.connect(self.revoke_cloud_consent)
         self.cloud_permission_button.setVisible(
@@ -1950,6 +1962,10 @@ class MainWindow(QWidget):
         self._append_chat("Sir", prompt)
         self.chat_history.append({"role": "user", "content": prompt})
         self._save_chat()
+        try:
+            self.persona.observe("user", prompt)
+        except Exception:                                      # noqa: BLE001
+            pass
         self.send_button.setEnabled(False)
         self.stop_ai_button.setEnabled(True)
         self.chat_input.setEnabled(False)
@@ -1974,6 +1990,19 @@ class MainWindow(QWidget):
         if self._session_context:
             memory_context = (memory_context + "\n\n" + self._session_context).strip()
             self._session_context = ""
+        # Who he is, from his own messages, and what he said before that matches
+        # this question. Small on purpose: a few lines, not a biography.
+        try:
+            persona_block = self.persona.system_block()
+            recalled = self.persona.recall(prompt, limit=3)
+        except Exception:                                      # noqa: BLE001
+            persona_block, recalled = "", []
+        if persona_block:
+            memory_context = (persona_block + "\n\n" + memory_context).strip()
+        if recalled:
+            memory_context = (memory_context
+                              + "\n\nThings he said before that match this:\n"
+                              + "\n".join("- " + line for line in recalled)).strip()
         # Reference material from public repositories he pointed NOVA at. Only read
         # when a repository has actually been indexed, and always labelled untrusted.
         repo_context = ""
@@ -2183,6 +2212,10 @@ class MainWindow(QWidget):
         self.chat_history.append({"role": "assistant", "content": answer})
         self.chat_history = self.chat_history[-12:]
         self._save_chat()
+        try:
+            self.persona.observe("assistant", answer)
+        except Exception:                                      # noqa: BLE001
+            pass
         self.status.setText("Ready · NOVA Core response")
         self.orb_status_label.setText("READY · RESPONSE COMPLETE")
         self._set_orb_state("idle")
@@ -2232,6 +2265,10 @@ class MainWindow(QWidget):
         self.chat_history.append({"role": "assistant", "content": answer})
         self.chat_history = self.chat_history[-12:]
         self._save_chat()
+        try:
+            self.persona.observe("assistant", answer)
+        except Exception:                                      # noqa: BLE001
+            pass
         self.status.setText("Ready · answered by " + str(provider or "NOVA"))
         self.orb_status_label.setText("READY · RESPONSE COMPLETE")
         self._set_orb_state("idle")

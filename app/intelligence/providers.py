@@ -644,13 +644,23 @@ def ask_ai(prompt, history=None):
         except (ProviderNotConfigured, ProviderRequestError) as error:
             failures.append("Local llama.cpp: " + str(error))
 
+    # Coding and hard turns come here, and this is the one place a cloud model is
+    # worth having. NOVA's own small model is the fallback rather than nothing at
+    # all, and the answer is labelled so it is clear which one wrote it.
+    if status.get("local_brain_ready"):
+        try:
+            return "NOVA Local", ask_local_brain(prompt, history)
+        except (ProviderNotConfigured, RuntimeError, OSError, ValueError) as error:
+            failures.append("NOVA Local: " + str(error))
+
     if failures:
         raise ProviderRequestError(
             "All available AI engines were unavailable. " + " | ".join(failures)
         )
 
     raise ProviderNotConfigured(
-        "NOVA has no AI engine configured. Add one free key to .env: GROQ_API_KEY "
+        "NOVA has no AI engine configured. Install the offline brain in Settings, or "
+        "add one free key to .env: GROQ_API_KEY "
         "(default, from console.groq.com/keys), GEMINI_API_KEY or "
         "OPENROUTER_API_KEY. Every free tier needs a free account but no card. If you "
         "would rather use no account at all, run a local llama.cpp server and set "

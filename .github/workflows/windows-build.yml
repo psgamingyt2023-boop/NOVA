@@ -188,6 +188,34 @@ jobs:
             Windows installer for NOVA, built by GitHub Actions on `windows-latest`
             with Python 3.12, after the full test suite passed.
 
+            **What changed in this build (0.9.0)**
+
+            - **NOVA answers out loud again.** It spoke "Haan?" when the wake word fired, the
+              answer arrived while that was still playing, and the answer was thrown away
+              instead of spoken. Speech is a queue with a watchdog now: the reply waits its
+              turn, a newer answer replaces an unheard one, and a stuck voice cannot silence
+              the app. A local command's confirmation is spoken too.
+            - **A new orb.** An atom: a bright nucleus inside three tilted orbits, each with an
+              arc travelling round it and an electron on it. Idle, listening, thinking and
+              speaking each move and colour differently. One frame per screen refresh, no blur
+              filters, measured at 0.29 ms a frame.
+            - **NOVA's own brain, no key.** A quantised Qwen2.5 instruct model (1.5B, or 3B if
+              you want the bigger one) runs on the CPU through llama.cpp, on loopback. One
+              download from Settings, checksummed, and then conversation needs no key and
+              nothing leaves the machine. Cloud keys are optional and sit under their own
+              heading. The app says plainly what a small local model can and cannot do.
+            - **A personality learned from him.** Every message is stored and a profile is built
+              from his own words: how long his sentences are, how much Hinglish, which words he
+              repeats, when he is at the machine. That profile and the past lines that match the
+              current question go into the prompt. Nothing is scripted, and a profile with
+              nothing in it stays empty.
+            - Coding still goes to a cloud model when a key is present, because that is where a
+              cloud model earns its place; the local brain is the fallback and the answer says
+              which one wrote it.
+            - The two full-width "add a key" buttons are gone from the chat screen; one compact
+              button takes you to the setup, and the hero's decorative arcs are gone so the atom
+              stands on its own.
+
             **What changed in this build (0.8.0)**
 
             - **A Diagnostics tab.** One button tries every live path once and prints a pass or a

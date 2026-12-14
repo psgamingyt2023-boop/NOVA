@@ -11,8 +11,8 @@ class NOVAHeroPanel(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setMinimumHeight(184)
-        self.setMaximumHeight(230)
+        self.setMinimumHeight(150)
+        self.setMaximumHeight(196)
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.phase = 0.0
         self.timer = QTimer(self)
@@ -56,12 +56,8 @@ class NOVAHeroPanel(QWidget):
             painter.setBrush(glow)
             painter.drawEllipse(QRectF(cx - w * .45, cy - h, w * .9, h * 2))
 
-        painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.setPen(QPen(QColor(78, 190, 255, 45), 1.2))
-        for index in range(3):
-            inset = 22 + index * 16
-            rect = QRectF(inset, inset * .45, max(1, w - inset * 2), h - inset * .9)
-            painter.drawArc(rect, int((self.phase * 22 + index * 80) * 16), 118 * 16)
+        # The three sweeping arcs that used to live here are gone: the orb is an
+        # atom with its own orbits now, and two sets of rings read as clutter.
 
         stars = (
             (0.08, .22), (.16, .76), (.27, .16), (.39, .82), (.51, .12),
