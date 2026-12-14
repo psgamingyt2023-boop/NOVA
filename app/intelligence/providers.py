@@ -145,6 +145,26 @@ def _firebase_session_configured():
     )
 
 
+def local_brain_ready():
+    """Is NOVA's own brain on disk and runnable? No key, no account, no network."""
+    try:
+        from app.intelligence import local_brain
+
+        return bool(local_brain.installed_model() and local_brain.server_installed())
+    except Exception:                                          # noqa: BLE001
+        return False
+
+
+def ask_local_brain(prompt, history=None):
+    """One answer from the model on this PC. Raises when it is not installed."""
+    from app.intelligence import local_brain
+
+    brain = local_brain.shared_brain()
+    if not brain.available:
+        raise ProviderNotConfigured("The offline brain is not installed yet.")
+    return brain.chat(prompt, history=history)
+
+
 def provider_status():
     cloud_auth_configured = (
         len(os.getenv("NOVA_CLOUD_ACCESS_TOKEN", "").strip()) >= 32
@@ -167,6 +187,7 @@ def provider_status():
         "gemini_configured": bool(get_secret("GEMINI_API_KEY")),
         "groq_configured": bool(get_secret("GROQ_API_KEY")),
         "openrouter_configured": bool(get_secret("OPENROUTER_API_KEY")),
+        "local_brain_ready": local_brain_ready(),
         "openrouter_model_configured": bool(openrouter_model_candidates()),
     }
 
@@ -740,6 +761,18 @@ def stream_chat(prompt, history=None, on_delta=None):
     """
     status = provider_status()
     failures = []
+
+    # Local first. If the model is on this PC, that is what answers a
+    # conversation: no key, no account, nothing leaving the machine. The cloud
+    # providers stay for what a small local model is bad at.
+    if status.get("local_brain_ready") and not os.getenv("NOVA_PREFER_CLOUD", "").strip():
+        try:
+            text = ask_local_brain(prompt, history=history)
+            if on_delta is not None and text:
+                on_delta(text)
+            return "NOVA Local", text
+        except (ProviderNotConfigured, RuntimeError, OSError, ValueError) as error:
+            failures.append("NOVA Local: " + str(error))
 
     if status.get("groq_configured"):
         for model in groq_model_candidates():
