@@ -607,3 +607,62 @@ def test_a_long_fix_line_wraps_instead_of_running_off_the_edge():
     finally:
         window.close()
         app.processEvents()
+
+
+def test_the_brain_section_offers_one_download_and_says_what_it_costs():
+    app, window = _open_window()
+    try:
+        text = window.brain_status.text()
+        assert "one-time download" in text or "no key" in text
+        assert window.brain_install_button.text().startswith("Install the offline brain")
+        assert "GB" in window.brain_install_button.text()
+        assert window.brain_progress.isHidden()
+    finally:
+        window.close()
+        app.processEvents()
+
+
+def test_installing_the_brain_is_one_click_and_off_the_ui_thread(monkeypatch):
+    from app.ui import main_window as main_window_module
+
+    class _Signal:
+        def connect(self, *args, **kwargs):
+            pass
+
+    class FakeWorker:
+        completed = _Signal()
+        failed = _Signal()
+        progress = _Signal()
+
+        def __init__(self, model_key="fast", base=None, parent=None):
+            self.model_key = model_key
+            FakeWorker.requested = model_key
+
+        def isRunning(self):
+            return False
+
+        def start(self):
+            FakeWorker.started = True
+
+    monkeypatch.setattr(main_window_module, "BrainInstallWorker", FakeWorker)
+    app, window = _open_window()
+    try:
+        assert window.install_local_brain("fast") is True
+        assert FakeWorker.requested == "fast"
+        assert FakeWorker.started
+        assert "Downloading" in window.brain_status.text()
+        assert not window.brain_progress.isHidden()
+    finally:
+        window.close()
+        app.processEvents()
+
+
+def test_the_diagnostics_include_novas_own_brain():
+    from app.core import health
+
+    check = health.check_local_brain(False, "")
+    assert not check.ok
+    assert "Settings" in check.action
+    assert "1 GB" in check.action
+    ready = health.check_local_brain(True, "NOVA Fast · on this CPU.")
+    assert ready.ok

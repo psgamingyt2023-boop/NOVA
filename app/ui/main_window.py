@@ -60,6 +60,7 @@ from app.core.memory_extract import capture_in_background
 from app.core.session_context import (
     context_block, followup_thread_id, opening_line, open_threads,
 )
+from app.ui.brain_worker import BrainInstallWorker
 from app.ui.diagnostics_worker import DiagnosticsWorker
 from app.ui.health_dialog import HealthDialog
 from app.platform.windows_actions import open_allowed_target, parse_local_command
@@ -130,6 +131,7 @@ class MainWindow(QWidget):
         self.screenshot_worker = None
         self.screenshot_fix_worker = None
         self.diagnostics_worker = None
+        self.brain_install_worker = None
         # Speech is a queue with a watchdog, so one stuck voice cannot silence the app.
         self._speech_queue = []
         self._speech_deadline = 0.0
@@ -707,7 +709,9 @@ class MainWindow(QWidget):
             "Ask me anything, sir. Type below, or say “Hey NOVA” if the microphone is on.")
         layout.addWidget(self.chat_view, 1)
         provider = provider_status()
-        if provider["groq_configured"]:
+        if provider.get("local_brain_ready"):
+            provider_message = "NOVA'S OWN BRAIN · LOCAL · NO KEY NEEDED"
+        elif provider["groq_configured"]:
             provider_message = "FREE CLOUD BRAIN READY · GROQ"
         elif provider["gemini_configured"]:
             provider_message = "FREE CLOUD BRAIN READY · GEMINI"
@@ -716,17 +720,19 @@ class MainWindow(QWidget):
         elif provider["local_llama_enabled"] and provider["local_llama_available"]:
             provider_message = "OFFLINE BRAIN READY · " + provider["local_llama_model"]
         else:
-            provider_message = "ONE FREE KEY NEEDED · NO CARD"
+            provider_message = "NO BRAIN YET · INSTALL THE OFFLINE ONE IN SETTINGS"
         self.provider_label = QLabel(provider_message)
         self.provider_label.setObjectName("muted")
         layout.addWidget(self.provider_label)
         self.groq_setup_button = QPushButton("Connect free Groq API key (default)")
         self.groq_setup_button.clicked.connect(self.configure_groq_key)
-        self.groq_setup_button.setVisible(not provider["groq_configured"])
+        self.groq_setup_button.setVisible(
+            not provider["groq_configured"] and not provider.get("local_brain_ready"))
         layout.addWidget(self.groq_setup_button)
         self.gemini_setup_button = QPushButton("Connect free-tier Gemini AI (alternate)")
         self.gemini_setup_button.clicked.connect(self.configure_gemini_key)
-        self.gemini_setup_button.setVisible(not provider["gemini_configured"])
+        self.gemini_setup_button.setVisible(
+            not provider["gemini_configured"] and not provider.get("local_brain_ready"))
         layout.addWidget(self.gemini_setup_button)
         self.cloud_permission_button = QPushButton("Disable cloud AI permission")
         self.cloud_permission_button.clicked.connect(self.revoke_cloud_consent)
@@ -4322,6 +4328,92 @@ class MainWindow(QWidget):
         label.setStyleSheet("color: #8CB9E8; font-weight: 600; padding-top: 6px;")
         return label
 
+    # -- NOVA's own brain --------------------------------------------------
+    def _build_brain_section(self, layout):
+        from app.intelligence import local_brain
+
+        heading = QLabel("NOVA'S OWN BRAIN")
+        heading.setObjectName("heading")
+        layout.addWidget(heading)
+        self.brain_status = QLabel(local_brain.status_line())
+        self.brain_status.setObjectName("muted")
+        self.brain_status.setWordWrap(True)
+        layout.addWidget(self.brain_status)
+
+        row = QHBoxLayout()
+        fast = local_brain.MODELS["fast"]
+        smart = local_brain.MODELS["smart"]
+        self.brain_install_button = QPushButton(
+            "Install the offline brain · " + fast.gigabytes)
+        self.brain_install_button.setToolTip(
+            fast.note + ". One download, then no key is ever needed to talk.")
+        self.brain_install_button.clicked.connect(lambda: self.install_local_brain("fast"))
+        self.brain_install_button.setVisible(not local_brain.installed_model())
+        bigger = QPushButton("Use the bigger one · " + smart.gigabytes)
+        bigger.setToolTip(smart.note)
+        bigger.clicked.connect(lambda: self.install_local_brain("smart"))
+        bigger.setVisible(local_brain.installed_model() is not None)
+        row.addWidget(self.brain_install_button)
+        row.addWidget(bigger)
+        row.addStretch()
+        layout.addLayout(row)
+        self.brain_progress = QProgressBar()
+        self.brain_progress.setVisible(False)
+        layout.addWidget(self.brain_progress)
+
+    def install_local_brain(self, model_key="fast"):
+        from app.intelligence import local_brain
+
+        if self.brain_install_worker is not None and self.brain_install_worker.isRunning():
+            return None
+        model = local_brain.MODELS.get(model_key) or local_brain.MODELS["fast"]
+        self.brain_progress.setVisible(True)
+        self.brain_progress.setRange(0, 0)
+        self.brain_status.setText(
+            "Downloading " + model.label + ", " + model.gigabytes
+            + ". This is the only time NOVA needs the internet for its own brain.")
+        self.brain_install_button.setEnabled(False)
+        self.brain_install_worker = BrainInstallWorker(model_key, None, self)
+        self.brain_install_worker.progress.connect(self.on_brain_progress)
+        self.brain_install_worker.completed.connect(self.on_brain_installed)
+        self.brain_install_worker.failed.connect(self.on_brain_install_failed)
+        self.brain_install_worker.start()
+        return True
+
+    def on_brain_progress(self, done, total):
+        if total > 0:
+            self.brain_progress.setRange(0, total)
+            self.brain_progress.setValue(done)
+            self.brain_status.setText(
+                "Downloading · %d%% of %s" % (
+                    int(100 * done / total), "%.1f GB" % (total / (1024 ** 3))))
+        else:
+            self.brain_progress.setRange(0, 0)
+            self.brain_status.setText("Starting the download...")
+
+    def on_brain_installed(self, label):
+        from app.intelligence import local_brain
+
+        self.brain_progress.setVisible(False)
+        self.brain_install_button.setEnabled(True)
+        self.brain_status.setText(local_brain.status_line())
+        self._append_chat(
+            "NOVA",
+            label + " is installed. From now on I answer with my own brain, on this PC, "
+            "with no key and nothing leaving the machine. It is a small model: good for "
+            "conversation, and it will not reason like a cloud one.",
+        )
+        self.status.setText("Offline brain ready.")
+        self._refresh_overview()
+
+    def on_brain_install_failed(self, message):
+        from app.intelligence import local_brain
+
+        self.brain_progress.setVisible(False)
+        self.brain_install_button.setEnabled(True)
+        self.brain_status.setText("The download did not finish: " + str(message))
+        self._append_chat("NOVA", "Sir, the offline brain did not install: " + str(message))
+
     def _build_settings_tab(self):
         """One page for the things a person actually changes.
 
@@ -4340,7 +4432,9 @@ class MainWindow(QWidget):
 
         layout.addWidget(self._section("Brain"))
         status = provider_status()
-        if status.get("groq_configured"):
+        if status.get("local_brain_ready"):
+            provider_message = "NOVA's own brain · on this PC · no key"
+        elif status.get("groq_configured"):
             provider_message = "Groq · connected · free tier"
         elif status.get("gemini_configured"):
             provider_message = "Gemini · connected · free tier"
@@ -4349,10 +4443,14 @@ class MainWindow(QWidget):
         elif status.get("local_llama_enabled") and status.get("local_llama_available"):
             provider_message = "Local llama.cpp · offline"
         else:
-            provider_message = "No AI key yet · add a free one, no card needed"
+            provider_message = ("No brain yet · install the offline one below, or add a key")
         self.settings_provider_label = QLabel(provider_message)
         self.settings_provider_label.setObjectName("muted")
         layout.addWidget(self.settings_provider_label)
+        self._build_brain_section(layout)
+        cloud_heading = QLabel("Or use a cloud key (optional)")
+        cloud_heading.setObjectName("muted")
+        layout.addWidget(cloud_heading)
         key_row = QHBoxLayout()
         groq_button = QPushButton("Groq key")
         groq_button.clicked.connect(self.configure_groq_key)

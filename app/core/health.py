@@ -335,11 +335,23 @@ def check_voice_out(voice_model=None, sapi_voices=None, elevenlabs=None, prefere
     )
 
 
+def check_local_brain(ready, status_line=""):
+    """NOVA's own model: installed, or a one-time download away from working."""
+    if ready:
+        return Check("NOVA's own brain", True, status_line or "The offline model is installed.")
+    return Check(
+        "NOVA's own brain", False,
+        "No offline model yet, so NOVA needs a key to talk at all.",
+        "Install it once in Settings, about 1 GB, and then no key is needed.",
+    )
+
+
 def run_diagnostics(*, status=None, provider_rows=None, vision=None, capture=None,
                     control=None, calendar_source=None, calendar_reader=None,
                     voice_model=None, sapi_voices=None, elevenlabs=None,
                     phrase=None, model_dir=None, memory_path=None,
-                    personal_path=None, today=None, microphone_probe=None):
+                    personal_path=None, today=None, microphone_probe=None,
+                    local_brain_ready=None, local_brain_line=""):
     """Every live path, in the order a person would want to fix them."""
     if status is None:
         from app.intelligence.providers import provider_status
@@ -374,7 +386,17 @@ def run_diagnostics(*, status=None, provider_rows=None, vision=None, capture=Non
     ]
     if status.get("openrouter_configured"):
         checks.append(check_named_provider("OpenRouter key", True, rows.get("openrouter")))
+    if local_brain_ready is None:
+        try:
+            from app.intelligence import local_brain
+
+            local_brain_ready = bool(local_brain.installed_model()
+                                     and local_brain.server_installed())
+            local_brain_line = local_brain.status_line()
+        except Exception:                                      # noqa: BLE001
+            local_brain_ready, local_brain_line = False, ""
     checks.extend([
+        check_local_brain(local_brain_ready, local_brain_line),
         check_vision_key(vision),
         check_microphone(probe=microphone_probe or (lambda: _probe_microphone())),
         check_wake_phrase(phrase, model_dir),
