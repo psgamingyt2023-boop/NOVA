@@ -130,6 +130,13 @@ class MainWindow(QWidget):
         self.screenshot_worker = None
         self.screenshot_fix_worker = None
         self.diagnostics_worker = None
+        # Speech is a queue with a watchdog, so one stuck voice cannot silence the app.
+        self._speech_queue = []
+        self._speech_deadline = 0.0
+        self._speech_stop_requested = False
+        self._speech_watchdog = QTimer(self)
+        self._speech_watchdog.setInterval(1000)
+        self._speech_watchdog.timeout.connect(self._check_speech_watchdog)
         self.last_screenshot = None
         self.proactive = ProactiveEngine(
             ProactiveSettings(
@@ -4945,7 +4952,10 @@ class MainWindow(QWidget):
         if target:
             self._append_chat("Sir · Voice", text)
             self.run_local_action(target)
-            self._append_chat("NOVA", f"Certainly, Sir. Opening {target.title()}.")
+            confirmation = f"Certainly, Sir. Opening {target.title()}."
+            self._append_chat("NOVA", confirmation)
+            if self.speak_replies.isChecked():
+                self.speak(confirmation)
             return
         self.chat_input.setText(text)
         self.send_chat()
@@ -4957,19 +4967,73 @@ class MainWindow(QWidget):
         QMessageBox.warning(self, "NOVA voice", message)
 
     def speak(self, text):
-        if self.speech_worker and self.speech_worker.isRunning():
+        """Say one thing. A reply waits its turn instead of being thrown away.
+
+        This used to return silently when a speech worker was already running. The
+        wake acknowledgement ("Haan?") is spoken the moment the wake word fires, and
+        the answer to what he says next arrives while that is still playing, so the
+        answer was dropped every time and NOVA looked like it had gone deaf. The
+        reply is queued now, and only the newest queued line is kept, because an
+        answer that has been overtaken by a newer one is not worth hearing.
+        """
+        clean = " ".join(str(text or "").split())
+        if not clean:
             return
+        if self.speech_worker is not None and self.speech_worker.isRunning():
+            self._speech_queue = [clean]
+            self._set_orb_state("speaking")
+            return
+        self._start_speaking(clean)
+
+    def _start_speaking(self, text):
         if self.voice_worker and self.voice_worker.isRunning():
             self.voice_worker.set_speech_active(True)
         self.speech_worker = SpeechWorker(text, self.voice_preference.currentData(), self)
         self._set_orb_state("speaking")
+        # A voice that never finishes must not silence every reply after it. The
+        # budget is generous - about twelve characters a second - so a long answer
+        # is never cut off, only a wedged one.
+        budget = 20 + int(len(text) * 0.12)
+        self._speech_deadline = time.monotonic() + max(20, min(180, budget))
+        self._speech_watchdog.start()
         self.speech_worker.failed.connect(
             lambda error: self.status.setText(friendly_speech_error(error))
         )
         self.speech_worker.finished.connect(self.on_speech_finished)
         self.speech_worker.start()
 
+    def _check_speech_watchdog(self):
+        """Stop a speech worker that has overrun, and carry on with the queue."""
+        worker = self.speech_worker
+        if worker is None or not worker.isRunning():
+            self._speech_watchdog.stop()
+            return
+        now = time.monotonic()
+        if now <= self._speech_deadline:
+            return
+        if not getattr(self, "_speech_stop_requested", False):
+            self._speech_stop_requested = True
+            log.warning("Speech overran its time budget; asking it to stop")
+            try:
+                worker.stop()
+            except Exception:                                  # noqa: BLE001
+                pass
+            self.status.setText("Speech took too long, so I stopped it and carried on.")
+            return
+        if now > self._speech_deadline + 10:
+            # It ignored the stop. Let it go rather than stay silent forever.
+            log.warning("Speech worker did not stop; dropping it and moving on")
+            self.speech_worker = None
+            self._speech_stop_requested = False
+            self.on_speech_finished()
+
     def on_speech_finished(self):
+        self._speech_stop_requested = False
+        if self._speech_queue:
+            nxt = self._speech_queue.pop(0)
+            self._start_speaking(nxt)
+            return
+        self._speech_watchdog.stop()
         self.orb_status_label.setText("READY · WAITING FOR YOU")
         self._set_orb_state("idle")
         if self.voice_worker and self.voice_worker.isRunning():
