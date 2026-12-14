@@ -188,6 +188,18 @@ jobs:
             Windows installer for NOVA, built by GitHub Actions on `windows-latest`
             with Python 3.12, after the full test suite passed.
 
+            **What changed in this build (0.8.0)**
+
+            - **A Diagnostics tab.** One button tries every live path once and prints a pass or a
+              fix for each: the Groq key, the Google AI Studio fallback key, the screenshot-reading
+              key, the microphone, the wake word, screen capture, PC control, the calendar feed,
+              the voice (offline and ElevenLabs), and the memory files. Anything red carries the
+              exact thing to do about it, and Copy report puts the whole thing on the clipboard so
+              it can be pasted back. `/diagnose` does the same from the chat.
+            - The checks are the real thing, not a configuration read: a provider has to answer, the
+              microphone has to open, a frame has to come back from the screen, the calendar has to
+              parse. A key that is present but refused shows as refused.
+
             **What changed in this build (0.7.2)**
 
             - **The draw check now measures drawing, not colour count.** The test that proves

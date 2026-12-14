@@ -36,6 +36,7 @@ TABS = [
     "Cloud tasks",
     "Memory",
     "Study",
+    "Diagnostics",
     "Settings",
 ]
 
@@ -496,3 +497,113 @@ def test_the_blank_tab_check_would_catch_a_blank_tab():
     shades, drawn = _drawn(image)
     assert shades == 1
     assert drawn == 0
+
+
+def test_the_diagnostics_tab_shows_each_check_and_its_fix():
+    from app.core.health import Check
+
+    app, window = _open_window()
+    try:
+        assert window.diagnostics_list.hint, "the empty diagnostics list says nothing"
+        checks = [
+            Check("Groq key", True, "Key accepted and answered in 0.4s."),
+            Check("Microphone", False, "No microphone was found.", "Plug one in, then check again."),
+            Check("Calendar feed", False, "No calendar is connected.", "Run /brief source <file>."),
+        ]
+        report = window.on_diagnostics_complete(checks)
+        app.processEvents()
+        assert window.diagnostics_list.count() == 3
+        text = " ".join(
+            window.diagnostics_list.item(i).text() for i in range(window.diagnostics_list.count()))
+        assert "OK   Groq key" in text
+        assert "FIX  Microphone" in text
+        assert "Plug one in" in text
+        assert "1 of 3 passed" in window.diagnostics_status.text()
+        assert "1 of 3 passed" in report
+        assert window.diagnostics_copy_button.isEnabled()
+
+        assert window.copy_diagnostics_report() is True
+        assert "NOVA" in QApplication.clipboard().text()
+        assert "FIX  Calendar feed" in QApplication.clipboard().text()
+    finally:
+        window.close()
+        app.processEvents()
+
+
+def test_a_green_run_says_every_path_answered():
+    from app.core.health import Check
+
+    app, window = _open_window()
+    try:
+        window.on_diagnostics_complete([Check("Groq key", True, "answered.")])
+        app.processEvents()
+        assert "Every live path answered" in window.diagnostics_status.text()
+    finally:
+        window.close()
+        app.processEvents()
+
+
+def test_the_diagnose_command_puts_the_report_in_the_chat(monkeypatch):
+    from app.core.health import Check
+    from app.ui import main_window as main_window_module
+
+    app, window = _open_window()
+    try:
+        # Never start a worker that would try the real microphone and screen.
+        class _Signal:
+            def connect(self, *args, **kwargs):
+                pass
+
+        class FakeWorker:
+            completed = _Signal()
+            failed = _Signal()
+
+            def __init__(self, *args, **kwargs):
+                pass
+
+            def isRunning(self):
+                return False
+
+            def start(self):
+                pass
+
+        monkeypatch.setattr(main_window_module, "DiagnosticsWorker", FakeWorker)
+        window.chat_input.setText("/diagnose")
+        window.send_chat()
+        app.processEvents()
+        # The worker is faked, so hand the result in the way the thread would.
+        window.on_diagnostics_complete([Check("Groq key", False, "No key.", "Add one in Settings.")])
+        app.processEvents()
+        text = window.chat_view.toPlainText()
+        assert "diagnostics" in text
+        # The chat renders HTML, so the report's column spacing collapses there.
+        assert "FIX Groq key" in text
+        assert "Add one in Settings" in text
+    finally:
+        window.close()
+        app.processEvents()
+
+
+def test_a_long_fix_line_wraps_instead_of_running_off_the_edge():
+    """The fix is a whole sentence, so the row has to be taller than one line."""
+    from app.core.health import Check
+
+    app, window = _open_window()
+    try:
+        assert window.diagnostics_list.wordWrap()
+        long_action = ("Install the automation components in Settings > Advanced, and allow "
+                       "desktop apps in Settings > Privacy & security, then run the checks again.")
+        window.on_diagnostics_complete([
+            Check("PC control", False,
+                  "NOVA cannot reach the mouse and keyboard: pyautogui is not installed.",
+                  long_action),
+        ])
+        app.processEvents()
+        item = window.diagnostics_list.item(0)
+        rect = window.diagnostics_list.visualItemRect(item)
+        line_height = window.diagnostics_list.fontMetrics().height()
+        assert rect.height() > line_height * 1.5, (rect.height(), line_height)
+        assert window.diagnostics_list.horizontalScrollBar().maximum() == 0
+    finally:
+        window.close()
+        app.processEvents()

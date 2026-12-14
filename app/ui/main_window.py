@@ -13,6 +13,7 @@ from PySide6.QtCore import (
 )
 from PySide6.QtGui import (
     QDesktopServices, QFont, QPixmap, QIcon, QPainter, QTextCursor, QImage, QKeySequence,
+    QColor, QBrush,
 )
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
@@ -59,6 +60,7 @@ from app.core.memory_extract import capture_in_background
 from app.core.session_context import (
     context_block, followup_thread_id, opening_line, open_threads,
 )
+from app.ui.diagnostics_worker import DiagnosticsWorker
 from app.ui.health_dialog import HealthDialog
 from app.platform.windows_actions import open_allowed_target, parse_local_command
 from app.platform.diagnostics import get_system_report
@@ -127,6 +129,7 @@ class MainWindow(QWidget):
         self.repo_worker = None
         self.screenshot_worker = None
         self.screenshot_fix_worker = None
+        self.diagnostics_worker = None
         self.last_screenshot = None
         self.proactive = ProactiveEngine(
             ProactiveSettings(
@@ -476,6 +479,8 @@ class MainWindow(QWidget):
         self.tabs.addTab(self.memory_tab, "Memory")
         self.study_tab = self._build_study_tab()
         self.tabs.addTab(self.study_tab, "Study")
+        self.diagnostics_tab = self._build_diagnostics_tab()
+        self.tabs.addTab(self.diagnostics_tab, "Diagnostics")
         self.settings_tab = self._build_settings_tab()
         self.tabs.addTab(self.settings_tab, "Settings")
         self.tabs.tabBar().hide()
@@ -820,6 +825,7 @@ class MainWindow(QWidget):
             ("Cloud tasks", self.cloud_tab),
             ("Memory", self.memory_tab),
             ("Study", self.study_tab),
+            ("Diagnostics", self.diagnostics_tab),
             ("Settings", self.settings_tab),
         ]
         for label, page in sections:
@@ -990,6 +996,143 @@ class MainWindow(QWidget):
             return False
         self._change_setting("privacy/cloud_ai_consent", True)
         self.cloud_permission_button.setVisible(True)
+        return True
+
+    # -- diagnostics -------------------------------------------------------
+    def _build_diagnostics_tab(self):
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        panel = QFrame()
+        panel.setObjectName("panel")
+        panel_layout = QVBoxLayout(panel)
+        heading = QLabel("DIAGNOSTICS")
+        heading.setObjectName("heading")
+        panel_layout.addWidget(heading)
+        intro = QLabel(
+            "Every live path in one click: the keys, the microphone, the wake word, the "
+            "screen, PC control, the calendar, the voice and the memory. Anything red "
+            "comes with the exact thing to do about it.")
+        intro.setObjectName("muted")
+        intro.setWordWrap(True)
+        panel_layout.addWidget(intro)
+
+        row = QHBoxLayout()
+        self.diagnostics_run_button = QPushButton("Run all checks")
+        self.diagnostics_run_button.clicked.connect(lambda: self.run_diagnostics_now())
+        self.diagnostics_copy_button = QPushButton("Copy report")
+        self.diagnostics_copy_button.setToolTip(
+            "Copy the whole report so you can paste it somewhere I can read it.")
+        self.diagnostics_copy_button.clicked.connect(self.copy_diagnostics_report)
+        self.diagnostics_copy_button.setEnabled(False)
+        row.addWidget(self.diagnostics_run_button)
+        row.addWidget(self.diagnostics_copy_button)
+        row.addStretch()
+        panel_layout.addLayout(row)
+
+        self.diagnostics_list = EmptyList(
+            "No checks have run yet. Press Run all checks and every live path is tried "
+            "once, with the fix next to anything that fails.")
+        # A check line is long: the fix is a whole sentence. Wrapped, never clipped
+        # behind a horizontal scrollbar nobody notices.
+        self.diagnostics_list.setWordWrap(True)
+        self.diagnostics_list.setTextElideMode(Qt.TextElideMode.ElideNone)
+        self.diagnostics_list.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.diagnostics_list.setResizeMode(QListWidget.ResizeMode.Adjust)
+        self.diagnostics_list.setSpacing(3)
+        panel_layout.addWidget(self.diagnostics_list, 1)
+        self.diagnostics_status = QLabel("Not run yet.")
+        self.diagnostics_status.setObjectName("muted")
+        self.diagnostics_status.setWordWrap(True)
+        panel_layout.addWidget(self.diagnostics_status)
+        layout.addWidget(panel)
+        self._diagnostics_text = ""
+        self._diagnostics_from_chat = False
+        return page
+
+    def _diagnostics_options(self):
+        from app.voice.elevenlabs import elevenlabs_configured
+
+        voice_model = None
+        try:
+            from app.voice.speaker import bundled_voice_path
+
+            path = bundled_voice_path()
+            if path.is_file():
+                voice_model = str(path)
+        except Exception:                                      # noqa: BLE001
+            voice_model = None
+        return {
+            "status": None,
+            "provider_rows": None,
+            "voice_model": voice_model,
+            "phrase": self.settings.value("voice/wake_phrase", "hey nova", str),
+            "model_dir": self.voice_model_path,
+            "calendar_source": self.settings.value("calendar/ics_source", "", str) or "",
+            "elevenlabs": elevenlabs_configured,
+            "memory_path": str(self.app_data_dir / "memory.sqlite3"),
+            "personal_path": str(self.app_data_dir / "personal.sqlite3"),
+        }
+
+    def run_diagnostics_now(self, from_chat=False):
+        """Try every live path once, off the UI thread."""
+        if self.diagnostics_worker is not None and self.diagnostics_worker.isRunning():
+            self.diagnostics_status.setText("The checks are already running.")
+            return None
+        self._diagnostics_from_chat = bool(from_chat)
+        self.diagnostics_run_button.setEnabled(False)
+        self.diagnostics_run_button.setText("Running...")
+        self.diagnostics_status.setText("Trying every path now. This takes a few seconds.")
+        self.tabs.setCurrentWidget(self.diagnostics_tab)
+        self.diagnostics_worker = DiagnosticsWorker(self._diagnostics_options(), self)
+        self.diagnostics_worker.completed.connect(self.on_diagnostics_complete)
+        self.diagnostics_worker.failed.connect(self.on_diagnostics_failed)
+        self.diagnostics_worker.start()
+        return True
+
+    def on_diagnostics_complete(self, checks):
+        from app.core.health import diagnostics_report
+
+        checks = list(checks or [])
+        self.diagnostics_run_button.setEnabled(True)
+        self.diagnostics_run_button.setText("Run all checks")
+        self.diagnostics_list.clear()
+        for check in checks:
+            item = QListWidgetItem(check.line)
+            item.setForeground(QBrush(QColor("#7FE3A4" if check.ok else "#FFC46B")))
+            item.setToolTip(check.action or check.detail)
+            self.diagnostics_list.addItem(item)
+        passed = sum(1 for check in checks if check.ok)
+        failed = len(checks) - passed
+        self._diagnostics_text = diagnostics_report(checks, APP_VERSION)
+        self.diagnostics_copy_button.setEnabled(bool(checks))
+        if failed:
+            self.diagnostics_status.setText(
+                "%d of %d passed. %d need attention: the fix is on each red line, and "
+                "Copy report puts the whole thing on the clipboard."
+                % (passed, len(checks), failed))
+        else:
+            self.diagnostics_status.setText(
+                "%d of %d passed. Every live path answered." % (passed, len(checks)))
+        self.status.setText("Diagnostics: %d of %d passed." % (passed, len(checks)))
+        if self._diagnostics_from_chat:
+            self._diagnostics_from_chat = False
+            self._append_chat("NOVA", self._diagnostics_text)
+        self._refresh_overview()
+        return self._diagnostics_text
+
+    def on_diagnostics_failed(self, message):
+        self.diagnostics_run_button.setEnabled(True)
+        self.diagnostics_run_button.setText("Run all checks")
+        self.diagnostics_status.setText("The checks could not run: " + str(message))
+        self.status.setText("Diagnostics failed to run.")
+
+    def copy_diagnostics_report(self):
+        if not self._diagnostics_text:
+            self.diagnostics_status.setText("Run the checks first, then copy the report.")
+            return False
+        QApplication.clipboard().setText(self._diagnostics_text)
+        self.diagnostics_status.setText("Report copied. Paste it anywhere you like.")
         return True
 
     # -- study -------------------------------------------------------------
@@ -1583,6 +1726,11 @@ class MainWindow(QWidget):
         normalized_prompt = " ".join(prompt.lower().split())
         if normalized_prompt.startswith("/repo"):
             self.handle_repository_command(prompt)
+            return
+        if normalized_prompt.startswith("/diagnose") or normalized_prompt.startswith("/diagnostics"):
+            self._append_chat("Sir", prompt)
+            self.chat_input.clear()
+            self.run_diagnostics_now(from_chat=True)
             return
         if normalized_prompt.startswith("/study"):
             self.handle_study_command(prompt)
