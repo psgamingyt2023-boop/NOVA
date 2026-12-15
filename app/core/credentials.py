@@ -23,6 +23,7 @@ import ctypes
 import ctypes.wintypes
 import os
 import sys
+import tempfile
 from pathlib import Path
 from typing import Optional
 
@@ -39,15 +40,29 @@ _UNREADABLE = ("The saved key cannot be read on this PC or this Windows account.
 _ENTROPY = b"NOVA.credentials.v1"
 
 
+def _base_dir() -> Path:
+    """A writable root that never raises, even with the environment stripped.
+
+    Path.home() raises on Windows when no profile variable is set, and a missing
+    home directory must not turn "no key configured" into a crash.
+    """
+    for name in ("LOCALAPPDATA", "APPDATA", "HOME", "USERPROFILE"):
+        value = os.getenv(name, "").strip()
+        if value:
+            return Path(value)
+    try:
+        return Path.home()
+    except Exception:                                          # noqa: BLE001
+        return Path(tempfile.gettempdir())
+
+
 def credentials_dir() -> Path:
     base = os.getenv("NOVA_CREDENTIALS_DIR", "").strip()
     if base:
         return Path(base)
     if sys.platform == "win32":
-        root = Path(os.getenv("LOCALAPPDATA", Path.home() / "AppData" / "Local"))
-    else:
-        root = Path.home() / ".local" / "share"
-    return root / "NOVA" / "credentials"
+        return _base_dir() / "NOVA" / "credentials"
+    return _base_dir() / ".local" / "share" / "NOVA" / "credentials"
 
 
 def _dpapi_available() -> bool:
@@ -159,10 +174,14 @@ def _store_with_dpapi(name: str, value: str) -> bool:
 def _read_with_dpapi(name: str) -> Optional[str]:
     if not _dpapi_available():
         return None
-    path = _file_path(name)
-    if not path.is_file():
+    try:
+        path = _file_path(name)
+    except Exception:                                          # noqa: BLE001
+        LAST_ERROR[name] = _UNREADABLE
         return None
     try:
+        if not path.is_file():
+            return None
         sealed = base64.b64decode(path.read_bytes())
         return _dpapi_crypt(sealed, unprotect=True).decode("utf-8").strip() or None
     except Exception:                                          # noqa: BLE001

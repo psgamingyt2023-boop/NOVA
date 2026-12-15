@@ -208,3 +208,17 @@ def test_no_file_nova_writes_contains_the_key(fake_keyring, tmp_path, monkeypatc
             continue
         blob = path.read_bytes()
         assert FAKE_KEY.encode() not in blob, "the key reached " + str(path)
+
+
+def test_no_home_directory_is_not_a_crash(monkeypatch):
+    """Windows raises when it cannot work out a home directory; a missing key
+    must still be reported as missing, not as an exception."""
+    from pathlib import Path
+
+    monkeypatch.setattr(credentials, "_keyring", lambda: None)
+    monkeypatch.setattr(credentials, "_dpapi_available", lambda: True)
+    monkeypatch.setattr(credentials.os, "environ", {})
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: (_ for _ in ()).throw(
+        RuntimeError("Could not determine home directory."))))
+    assert credentials.get_secret("GEMINI_API_KEY") is None
+    assert credentials.describe("GEMINI_API_KEY") in ("not set", "saved but unreadable here")
