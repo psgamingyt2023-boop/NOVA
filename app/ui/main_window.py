@@ -74,6 +74,7 @@ from app.core.session_context import (
 from app.ui.brain_worker import BrainInstallWorker, BrainSpeedWorker
 from app.ui.permissions_dialog import PermissionsDialog
 from app.ui.task_panel import TaskPanel
+from app.ui.ota_worker import OtaWorker
 from app.ui.task_worker import TaskPlanWorker
 from app.ui.diagnostics_worker import DiagnosticsWorker
 from app.ui.health_dialog import HealthDialog
@@ -1929,6 +1930,11 @@ class MainWindow(QWidget):
         if not prompt or (self.ai_worker and self.ai_worker.isRunning()) or (self.agent_planning_worker and self.agent_planning_worker.isRunning()) or (self.agent_execution_worker and self.agent_execution_worker.isRunning()) or (self.code_project_worker and self.code_project_worker.isRunning()):
             return
         normalized_prompt = " ".join(prompt.lower().split())
+        if any(phrase in normalized_prompt for phrase in self.UPDATE_PHRASES):
+            self.chat_input.clear()
+            self._append_chat("Sir", prompt)
+            self.update_from_firebase()
+            return
         goal = self.task_goal_from_prompt(prompt)
         if goal:
             self.chat_input.clear()
@@ -4571,6 +4577,7 @@ class MainWindow(QWidget):
             self.speak(line)
 
     TASK_PREFIXES = ("/run ", "run ", "task:", "do this:", "steps:")
+    UPDATE_PHRASES = ("update yourself", "update nova", "update from firebase")
 
     def task_goal_from_prompt(self, prompt):
         """Only an explicit ask starts a run: a bare "run" or "task:" prefix, or a
@@ -4697,11 +4704,112 @@ class MainWindow(QWidget):
         self.update_button = QPushButton("Check for updates")
         self.update_button.clicked.connect(self.check_for_updates)
         row.addWidget(self.update_button)
+        self.ota_button = QPushButton("Update yourself from Firebase")
+        self.ota_button.setToolTip(
+            "Checks the manifest in your own bucket, downloads only the files that "
+            "changed, and keeps the previous release for a rollback.")
+        self.ota_button.clicked.connect(self.update_from_firebase)
+        row.addWidget(self.ota_button)
         row.addStretch()
         layout.addLayout(row)
+        ota_row = QHBoxLayout()
+        self.ota_manifest_input = QLineEdit(
+            self.settings.value("updates/manifest_url", "", str) or "")
+        self.ota_manifest_input.setPlaceholderText(
+            "https://storage.googleapis.com/your-bucket/ota/manifest.json")
+        self.ota_manifest_input.editingFinished.connect(
+            lambda: self._change_setting("updates/manifest_url",
+                                         self.ota_manifest_input.text().strip()))
+        ota_row.addWidget(self.ota_manifest_input, 1)
+        self.ota_account_button = QPushButton("Service account JSON")
+        self.ota_account_button.setToolTip(
+            "Pick the service-account JSON once. It is stored encrypted for this "
+            "Windows account, never in a settings file and never in a log.")
+        self.ota_account_button.clicked.connect(self.store_firebase_account)
+        ota_row.addWidget(self.ota_account_button)
+        layout.addLayout(ota_row)
+        self.ota_status = QLabel(
+            "Firebase update: " + ("account stored" if get_secret(
+                "FIREBASE_SERVICE_ACCOUNT") else "no account stored yet"))
+        self.ota_status.setObjectName("muted")
+        self.ota_status.setWordWrap(True)
+        layout.addWidget(self.ota_status)
         self.update_progress = QProgressBar()
         self.update_progress.setVisible(False)
         layout.addWidget(self.update_progress)
+
+    def store_firebase_account(self):
+        """Take the service-account JSON and keep it encrypted on this PC."""
+        path, _filter = QFileDialog.getOpenFileName(
+            self, "Firebase service account", str(Path.home()), "JSON files (*.json)")
+        if not path:
+            return None
+        try:
+            raw = Path(path).read_text(encoding="utf-8", errors="replace")
+        except OSError as error:
+            self.ota_status.setText("That file could not be read: " + str(error.strerror))
+            return None
+        try:
+            import json
+
+            account = json.loads(raw)
+        except Exception:                                      # noqa: BLE001
+            self.ota_status.setText("That file is not JSON, so nothing was stored.")
+            return None
+        if not account.get("client_email") or "private_key" not in account:
+            self.ota_status.setText(
+                "That JSON has no client_email or private_key, so it is not a "
+                "service-account key. Nothing was stored.")
+            return None
+        try:
+            set_secret("FIREBASE_SERVICE_ACCOUNT", raw)
+        except RuntimeError as error:
+            self.ota_status.setText(str(error))
+            return None
+        self.ota_status.setText("Firebase update: account stored, encrypted for this "
+                                "Windows account.")
+        self.status.setText("Firebase service account stored securely.")
+        return True
+
+    def update_from_firebase(self):
+        """Check his bucket and, if there is a newer release, install it."""
+        manifest_url = (self.ota_manifest_input.text().strip()
+                        or self.settings.value("updates/manifest_url", "", str) or "")
+        if not manifest_url:
+            self.ota_status.setText(
+                "Set the manifest URL first, for example "
+                "https://storage.googleapis.com/your-bucket/ota/manifest.json")
+            return None
+        if not get_secret("FIREBASE_SERVICE_ACCOUNT"):
+            self.ota_status.setText("Store the service-account JSON first; without it "
+                                    "the bucket cannot be read.")
+            return None
+        if self.ota_worker is not None and self.ota_worker.isRunning():
+            return None
+        self.ota_button.setEnabled(False)
+        self.ota_status.setText("Checking the bucket for a new release...")
+        self.ota_worker = OtaWorker(manifest_url, Path(self.app_data_dir) / "code", self)
+        self.ota_worker.progress.connect(self.on_ota_progress)
+        self.ota_worker.completed.connect(self.on_ota_completed)
+        self.ota_worker.failed.connect(self.on_ota_failed)
+        self.ota_worker.start()
+        return True
+
+    def on_ota_progress(self, name, done, total):
+        self.ota_status.setText("Downloading %s (%d of %d)..." % (name, done, total))
+
+    def on_ota_completed(self, version, detail):
+        self.ota_button.setEnabled(True)
+        self.ota_status.setText("Release " + version + " installed: " + detail)
+        self.status.setText("NOVA updated itself to " + version)
+        self.audit.record("ota_update", "release " + version, "allow", "auto",
+                          detail=detail)
+
+    def on_ota_failed(self, message):
+        self.ota_button.setEnabled(True)
+        self.ota_status.setText("The update did not run: " + message)
+        self.audit.record("ota_update", "failed", "deny", "auto", detail=message,
+                          ok=False)
 
     def check_for_updates(self):
         """Ask GitHub for the newest build, then offer to install it."""

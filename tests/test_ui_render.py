@@ -1056,3 +1056,60 @@ def test_an_update_that_cannot_reach_github_says_so_and_changes_nothing(monkeypa
     finally:
         window.close()
         app.processEvents()
+
+
+def test_the_firebase_account_is_stored_encrypted_and_never_in_settings(tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QFileDialog
+
+    from app.core import credentials
+
+    class FakeKeyring:
+        def __init__(self):
+            self.values = {}
+
+        def set_password(self, service, name, value):
+            self.values[(service, name)] = value
+
+        def get_password(self, service, name):
+            return self.values.get((service, name))
+
+        def delete_password(self, service, name):
+            self.values.pop((service, name), None)
+
+    ring = FakeKeyring()
+    monkeypatch.setattr(credentials, "_keyring", lambda: ring)
+    monkeypatch.setattr(credentials, "_dpapi_available", lambda: False)
+    account = tmp_path / "account.json"
+    account.write_text('{"client_email": "nova@proj.iam.gserviceaccount.com", '
+                       '"private_key": "-----BEGIN PRIVATE KEY-----\\nabc\\n'
+                       '-----END PRIVATE KEY-----"}', encoding="utf-8")
+    monkeypatch.setattr(QFileDialog, "getOpenFileName",
+                        staticmethod(lambda *a, **k: (str(account), "JSON")))
+
+    app, window = _open_window()
+    try:
+        assert window.store_firebase_account() is True
+        stored = credentials.get_secret("FIREBASE_SERVICE_ACCOUNT")
+        assert stored and "client_email" in stored
+        assert ring.values[("NOVA", "FIREBASE_SERVICE_ACCOUNT")] == stored
+        # Nothing in the settings object holds the key material.
+        assert "PRIVATE KEY" not in str(window.settings.value("updates/manifest_url", ""))
+        assert "account stored" in window.ota_status.text()
+    finally:
+        credentials.delete_secret("FIREBASE_SERVICE_ACCOUNT")
+        window.close()
+        app.processEvents()
+
+
+def test_update_yourself_asks_for_the_account_before_doing_anything(monkeypatch):
+    from app.core import credentials
+
+    app, window = _open_window()
+    try:
+        credentials.delete_secret("FIREBASE_SERVICE_ACCOUNT")
+        window.ota_manifest_input.setText("https://example.test/manifest.json")
+        assert window.update_from_firebase() is None
+        assert "service-account" in window.ota_status.text()
+    finally:
+        window.close()
+        app.processEvents()
