@@ -144,6 +144,9 @@ class VoiceListener(QThread):
     command_recognized = Signal(str)
     status_changed = Signal(str)
     failed = Signal(str)
+    # He spoke over NOVA: "stop" or the wake word while it is talking. The window
+    # stops the voice on this, before anything else happens.
+    barge_in = Signal(str)
 
     def __init__(self, model_path, device_index=None, parent=None, wake_phrase=None):
         super().__init__(parent)
@@ -206,6 +209,32 @@ class VoiceListener(QThread):
             self.gate.consume()
             self.command_recognized.emit(text)
         return False
+
+    def handle_while_speaking(self, phrase, pattern=None):
+        """What a phrase means while NOVA is talking: cut it off, or nothing.
+
+        Only two things interrupt: the stop phrase, and the wake word. Anything else
+        is either NOVA hearing itself or the room, and neither should stop a sentence
+        halfway. Returns "stop", "wake" or "" so the decision is testable without a
+        microphone.
+        """
+        pattern = pattern or wake_pattern(self.wake_phrase)
+        text = self._clean(phrase)
+        if not text:
+            return ""
+        if is_stop_phrase(text):
+            self.gate.consume()
+            self.barge_in.emit("stop")
+            self.command_recognized.emit("nova stop")
+            return "stop"
+        if pattern.search(text):
+            # Talking over NOVA with the wake word means he wants to say something
+            # now, so the window opens as the voice is cut.
+            self.gate.wake()
+            self.barge_in.emit("wake")
+            self.wake_detected.emit(False)
+            return "wake"
+        return ""
 
     def run(self):
         try:
@@ -275,13 +304,11 @@ class VoiceListener(QThread):
 
                     audio = bytes(data)
                     if self._speech_active:
-                        # While NOVA speaks, only the local stop command is active.
-                        # The awake window is deliberately left alone here.
+                        # While NOVA speaks, only two things count: "nova stop" and
+                        # the wake word. Both cut the voice off through barge_in.
                         if recognizer.AcceptWaveform(audio):
-                            phrase = self._clean(json.loads(recognizer.Result()).get("text", ""))
-                            if phrase and is_stop_phrase(phrase):
-                                self.gate.consume()
-                                self.command_recognized.emit("nova stop")
+                            phrase = json.loads(recognizer.Result()).get("text", "")
+                            self.handle_while_speaking(phrase, pattern)
                             recognizer.Reset()
                         continue
 

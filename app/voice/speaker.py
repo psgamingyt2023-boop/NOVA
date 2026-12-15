@@ -53,6 +53,43 @@ def select_voice(voices, preference="masculine"):
     )
 
 
+def installed_windows_voices():
+    """Every Windows voice this PC has, as (id, name). Empty when there are none.
+
+    Windows ships several, and the ones he adds himself (the Natural voices in
+    Settings, Time and language) sound far better than the old desktop ones. Listing
+    what is actually installed is the only honest way to offer a choice: a name
+    guessed here would fail on his machine.
+    """
+    try:
+        import pythoncom
+        pythoncom.CoInitialize()
+    except Exception:                                          # noqa: BLE001
+        pythoncom = None
+    try:
+        import pyttsx3
+        engine = pyttsx3.init(driverName="sapi5")
+        found = []
+        for voice in engine.getProperty("voices") or []:
+            identifier = str(getattr(voice, "id", "") or "")
+            name = str(getattr(voice, "name", "") or identifier)
+            if identifier:
+                found.append((identifier, name))
+        try:
+            engine.stop()
+        except Exception:                                      # noqa: BLE001
+            pass
+        return found
+    except Exception:                                          # noqa: BLE001
+        return []
+    finally:
+        if pythoncom is not None:
+            try:
+                pythoncom.CoUninitialize()
+            except Exception:                                  # noqa: BLE001
+                pass
+
+
 def bundled_voice_path() -> Path:
     """Resolve the voice model both in source checkouts and PyInstaller builds."""
     return Path(__file__).resolve().parents[1] / "assets" / "voices" / VOICE_MODEL_NAME
@@ -92,10 +129,13 @@ class VoiceWarmupWorker(QThread):
 class SpeechWorker(QThread):
     failed = Signal(str)
 
-    def __init__(self, text, voice_preference="piper", parent=None):
+    def __init__(self, text, voice_preference="piper", parent=None, voice_id=""):
         super().__init__(parent)
         self.text = str(text or "").strip()[:2500]
         self.voice_preference = str(voice_preference or "piper")
+        # A specific installed Windows voice, chosen in Settings. Empty means the
+        # automatic male choice.
+        self.voice_id = str(voice_id or "")
         self._stop_requested = Event()
 
     def stop(self):
@@ -209,8 +249,13 @@ class SpeechWorker(QThread):
             engine = pyttsx3.init(driverName="sapi5")
             engine.setProperty("rate", 170)
             voices = engine.getProperty("voices") or []
-            selected = select_voice(voices, "masculine")
-            engine.setProperty("voice", selected.id)
+            chosen = None
+            if self.voice_id:
+                chosen = next((voice for voice in voices
+                               if str(getattr(voice, "id", "")) == self.voice_id), None)
+            if chosen is None:
+                chosen = select_voice(voices, "masculine")
+            engine.setProperty("voice", chosen.id)
             engine.say(self.text)
             engine.startLoop(False)
             try:

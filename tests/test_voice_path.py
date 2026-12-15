@@ -32,8 +32,9 @@ class FakeSpeechWorker:
 
     instances = []
 
-    def __init__(self, text, preference, parent=None):
+    def __init__(self, text, preference, parent=None, voice_id=""):
         self.text = text
+        self.voice_id = voice_id
         self.failed = _Signal()
         self.finished = _Signal()
         self.stopped = False

@@ -88,7 +88,7 @@ from app.platform.desktop_automation import (parse_automation_command, open_webs
 from app.voice.listener import VoiceListener
 from app.voice.model_download import VoiceModelDownloadWorker, MODEL_NAME
 from app.voice.elevenlabs import elevenlabs_configured
-from app.voice.speaker import SpeechWorker, VoiceWarmupWorker
+from app.voice.speaker import SpeechWorker, VoiceWarmupWorker, installed_windows_voices
 from app.ui.orb_window import OrbCanvas
 from app.ui.theme import EmptyList, NOVAHeroPanel
 from app.agent.worker import AgentPlanningWorker, AgentExecutionWorker
@@ -5489,6 +5489,30 @@ class MainWindow(QWidget):
             )
         )
         voice_row.addWidget(self.voice_preference, 1)
+        voice_row.addWidget(QLabel("Windows voice"))
+        self.windows_voice = QComboBox()
+        self.windows_voice.setToolTip(
+            "Every voice installed on this PC. The Natural voices added in Windows "
+            "Settings, Time and language, Speech sound much better than the old ones.")
+        self.windows_voice.addItem("Automatic (male)", "")
+        try:
+            for identifier, name in installed_windows_voices():
+                self.windows_voice.addItem(name, identifier)
+        except Exception:                                      # noqa: BLE001
+            pass
+        saved_windows_voice = self.settings.value("voice/windows_voice_id", "", str) or ""
+        saved_index = self.windows_voice.findData(saved_windows_voice)
+        if saved_index >= 0:
+            self.windows_voice.setCurrentIndex(saved_index)
+        elif self.windows_voice.count() == 1:
+            self.windows_voice.setToolTip(
+                "No extra Windows voices were found. Windows Settings, Time and "
+                "language, Speech, Add voices installs more.")
+        self.windows_voice.currentIndexChanged.connect(
+            lambda _index: self._change_setting("voice/windows_voice_id",
+                                                self.windows_voice.currentData() or "")
+        )
+        voice_row.addWidget(self.windows_voice, 1)
         test_voice = QPushButton("Test")
         test_voice.clicked.connect(
             lambda: self.speak("Certainly, Sir. NOVA voice output is working.")
@@ -5971,6 +5995,7 @@ class MainWindow(QWidget):
         self.voice_worker.status_changed.connect(self.voice_status.setText)
         self.voice_worker.wake_detected.connect(self.on_voice_wake)
         self.voice_worker.command_recognized.connect(self.on_voice_command)
+        self.voice_worker.barge_in.connect(self.on_voice_barge_in)
         self.voice_worker.failed.connect(self.on_voice_failed)
         self.voice_worker.start()
 
@@ -6044,10 +6069,29 @@ class MainWindow(QWidget):
             return
         self._start_speaking(clean)
 
+    def on_voice_barge_in(self, reason):
+        """He talked over NOVA. Stop the voice now, then listen.
+
+        Stopping means stopping: the current utterance is cut, the queued line is
+        dropped, and the orb goes back to listening, so he is not waiting for a
+        sentence he has already answered over.
+        """
+        stopped = False
+        if self.speech_worker is not None and self.speech_worker.isRunning():
+            self.speech_worker.stop()
+            stopped = True
+        self._speech_queue = []
+        self._set_orb_state("listening")
+        self.audit.record("barge_in", str(reason or "voice"), "allow", "voice",
+                          detail="speech cut short by voice")
+        return stopped
+
     def _start_speaking(self, text):
         if self.voice_worker and self.voice_worker.isRunning():
             self.voice_worker.set_speech_active(True)
-        self.speech_worker = SpeechWorker(text, self.voice_preference.currentData(), self)
+        self.speech_worker = SpeechWorker(
+            text, self.voice_preference.currentData(), self,
+            voice_id=self.settings.value("voice/windows_voice_id", "", str) or "")
         self._set_orb_state("speaking")
         # A voice that never finishes must not silence every reply after it. The
         # budget is generous - about twelve characters a second - so a long answer
