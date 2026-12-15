@@ -32,6 +32,11 @@ from typing import Callable, Optional
 
 USER_AGENT = "NOVA/3.0 (Windows desktop assistant)"
 MANIFEST_NAME = "manifest.json"
+# Firebase Hosting serves a deploy at the site's own hostname, so a manifest there is
+# a plain public file. Storage needs a credential; Hosting does not, and that is the
+# difference that decides whether an update needs a key at all.
+HOSTING_SUFFIXES = (".web.app", ".firebaseapp.com")
+STORAGE_HOSTS = ("storage.googleapis.com", "firebasestorage.googleapis.com")
 CURRENT_MARKER = "current.json"
 TOKEN_URL = "https://oauth2.googleapis.com/token"
 SCOPE = "https://www.googleapis.com/auth/devstorage.read_only"
@@ -68,6 +73,107 @@ class Plan:
     @property
     def bytes_to_fetch(self) -> int:
         return sum(int(entry.size) for entry in self.download)
+
+
+def source_kind(url: str) -> str:
+    """What kind of place this manifest lives in: hosting, storage or other."""
+    host = urllib.parse.urlparse(str(url or "").strip()).hostname or ""
+    host = host.casefold()
+    if host in STORAGE_HOSTS:
+        return "storage"
+    if host.endswith(HOSTING_SUFFIXES):
+        return "hosting"
+    return "other"
+
+
+def needs_credential(url: str) -> bool:
+    """Only a Storage bucket needs a service account. Hosting is public."""
+    return source_kind(url) == "storage"
+
+
+def manifest_url_from_site(site: str) -> str:
+    """Turn a Hosting site or URL into its manifest URL."""
+    text = str(site or "").strip()
+    if not text:
+        return ""
+    if "://" not in text:
+        text = "https://" + text.lstrip("/")
+    parsed = urllib.parse.urlparse(text)
+    host = parsed.hostname or ""
+    if not host:
+        return ""
+    if parsed.path.rstrip("/").endswith("manifest.json"):
+        return text
+    if host.casefold() in STORAGE_HOSTS:
+        return text.rstrip("/") + "/ota/manifest.json"
+    return "https://" + host + "/ota/manifest.json"
+
+
+SKIP_DIRS = {"__pycache__", ".git", ".idea", ".vscode", "node_modules"}
+SKIP_SUFFIXES = (".pyc", ".pyo")
+
+
+# What a release actually consists of: the program, its package, and the pinned
+# requirements. Docs, tests and build files stay out of the payload.
+DEFAULT_ROOTS = ("main.py", "nova_coding.py", "app")
+
+
+def _publishable(code_dir: Path, roots=None, skip_extra=()):
+    """Every file of a release that belongs in a manifest, in a stable order."""
+    code_dir = Path(code_dir)
+    wanted_roots = tuple(roots) if roots else DEFAULT_ROOTS
+    skipped = {str(item).replace("\\", "/").strip("/") for item in skip_extra if item}
+    found = []
+    for path in sorted(code_dir.rglob("*")):
+        if not path.is_file():
+            continue
+        relative = path.relative_to(code_dir).as_posix()
+        parts = relative.split("/")
+        if any(part in SKIP_DIRS for part in parts):
+            continue
+        if relative.endswith(SKIP_SUFFIXES) or relative == CURRENT_MARKER:
+            continue
+        if parts[0].startswith("."):
+            continue
+        if any(relative == item or relative.startswith(item + "/") for item in skipped):
+            continue
+        if not any(relative == root or relative.startswith(root + "/")
+                   for root in wanted_roots):
+            continue
+        found.append((relative, path))
+    return found
+
+
+def build_manifest(code_dir: Path, version: str, base_url: str,
+                   notes: str = "", roots=None, skip_extra=()) -> dict:
+    """The manifest for one release, hashed from the files themselves."""
+    version = str(version or "").strip()
+    if not version:
+        raise OTAError("A manifest needs a version.")
+    files = []
+    for relative, path in _publishable(code_dir, roots, skip_extra):
+        payload = path.read_bytes()
+        files.append({"path": relative,
+                      "sha256": hashlib.sha256(payload).hexdigest(),
+                      "size": len(payload)})
+    if not files:
+        raise OTAError("There are no files to publish in " + str(code_dir) + ".")
+    base = str(base_url or "").strip()
+    if base and not base.endswith("/"):
+        base += "/"
+    return {"version": version, "notes": str(notes or ""), "base_url": base,
+            "files": files}
+
+
+def publish_tree(code_dir: Path, manifest: dict) -> dict:
+    """Where each file goes under the deploy root: path -> source file."""
+    if not isinstance(manifest, dict):
+        raise OTAError("The manifest is not an object.")
+    tree = {"ota/" + MANIFEST_NAME: None}
+    for item in manifest.get("files", []):
+        relative = _safe_relative(item.get("path", ""))
+        tree["ota/files/" + relative] = Path(code_dir) / relative
+    return tree
 
 
 def _safe_relative(path: str) -> str:

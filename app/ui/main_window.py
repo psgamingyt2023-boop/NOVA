@@ -76,6 +76,7 @@ from app.ui.brain_worker import BrainInstallWorker, BrainSpeedWorker
 from app.ui.permissions_dialog import PermissionsDialog
 from app.ui.task_panel import TaskPanel
 from app.ui.ota_worker import OtaWorker
+from app.core.ota import needs_credential
 from app.ui.task_worker import TaskPlanWorker
 from app.ui.diagnostics_worker import DiagnosticsWorker
 from app.ui.health_dialog import HealthDialog
@@ -4709,6 +4710,7 @@ class MainWindow(QWidget):
         self.update_button = QPushButton("Check for updates")
         self.update_button.clicked.connect(self.check_for_updates)
         row.addWidget(self.update_button)
+        self.ota_worker = None
         self.ota_button = QPushButton("Update yourself from Firebase")
         self.ota_button.setToolTip(
             "Checks the manifest in your own bucket, downloads only the files that "
@@ -4721,7 +4723,7 @@ class MainWindow(QWidget):
         self.ota_manifest_input = QLineEdit(
             self.settings.value("updates/manifest_url", "", str) or "")
         self.ota_manifest_input.setPlaceholderText(
-            "https://storage.googleapis.com/your-bucket/ota/manifest.json")
+            "https://your-site.web.app/ota/manifest.json")
         self.ota_manifest_input.editingFinished.connect(
             lambda: self._change_setting("updates/manifest_url",
                                          self.ota_manifest_input.text().strip()))
@@ -4783,16 +4785,17 @@ class MainWindow(QWidget):
         if not manifest_url:
             self.ota_status.setText(
                 "Set the manifest URL first, for example "
-                "https://storage.googleapis.com/your-bucket/ota/manifest.json")
+                "https://your-site.web.app/ota/manifest.json")
             return None
-        if not get_secret("FIREBASE_SERVICE_ACCOUNT"):
-            self.ota_status.setText("Store the service-account JSON first; without it "
-                                    "the bucket cannot be read.")
+        if needs_credential(manifest_url) and not get_secret("FIREBASE_SERVICE_ACCOUNT"):
+            self.ota_status.setText("That manifest is in a Storage bucket, which needs "
+                                    "a service-account JSON. A Hosting manifest needs "
+                                    "none.")
             return None
         if self.ota_worker is not None and self.ota_worker.isRunning():
             return None
         self.ota_button.setEnabled(False)
-        self.ota_status.setText("Checking the bucket for a new release...")
+        self.ota_status.setText("Checking for a new release...")
         self.ota_worker = OtaWorker(manifest_url, Path(self.app_data_dir) / "code", self)
         self.ota_worker.progress.connect(self.on_ota_progress)
         self.ota_worker.completed.connect(self.on_ota_completed)

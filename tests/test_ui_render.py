@@ -1107,9 +1107,49 @@ def test_update_yourself_asks_for_the_account_before_doing_anything(monkeypatch)
     app, window = _open_window()
     try:
         credentials.delete_secret("FIREBASE_SERVICE_ACCOUNT")
-        window.ota_manifest_input.setText("https://example.test/manifest.json")
+        window.ota_manifest_input.setText(
+            "https://storage.googleapis.com/example/ota/manifest.json")
         assert window.update_from_firebase() is None
         assert "service-account" in window.ota_status.text()
+    finally:
+        window.close()
+        app.processEvents()
+
+
+def test_a_hosting_manifest_needs_no_account_at_all(monkeypatch):
+    from app.core import credentials
+    from app.ui import main_window as main_window_module
+
+    started = []
+
+    class Signal:
+        def connect(self, *args):
+            return None
+
+    class FakeWorker:
+        progress = Signal()
+        completed = Signal()
+        failed = Signal()
+
+        def __init__(self, manifest_url, code_dir, parent=None):
+            self.manifest_url = manifest_url
+            started.append(manifest_url)
+
+        def start(self):
+            return None
+
+        def isRunning(self):
+            return False
+
+    monkeypatch.setattr(main_window_module, "OtaWorker", FakeWorker)
+    app, window = _open_window()
+    try:
+        credentials.delete_secret("FIREBASE_SERVICE_ACCOUNT")
+        window.ota_manifest_input.setText(
+            "https://nova-a9206.web.app/ota/manifest.json")
+        assert window.update_from_firebase() is True
+        assert started == ["https://nova-a9206.web.app/ota/manifest.json"]
+        assert "service-account" not in window.ota_status.text()
     finally:
         window.close()
         app.processEvents()

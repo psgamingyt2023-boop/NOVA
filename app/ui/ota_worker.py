@@ -21,19 +21,27 @@ class OtaWorker(QThread):
 
     def run(self):
         try:
-            raw = credentials.get_secret("FIREBASE_SERVICE_ACCOUNT")
-            if not raw:
-                self.failed.emit("No Firebase service account is stored on this PC yet.")
-                return
-            import json
+            # A Hosting manifest is a public file, so it needs no key at all. Only a
+            # Storage bucket does, and then the key is read here and dropped with
+            # this thread.
+            token = ""
+            if ota.needs_credential(self.manifest_url):
+                raw = credentials.get_secret("FIREBASE_SERVICE_ACCOUNT")
+                if not raw:
+                    self.failed.emit(
+                        "That manifest is in Storage, which needs a service account "
+                        "on this PC. A Hosting manifest needs none.")
+                    return
+                import json
 
-            account = json.loads(raw)
-            token = ota.service_account_token(account)
+                account = json.loads(raw)
+                token = ota.service_account_token(account)
             import urllib.request
 
-            request = urllib.request.Request(
-                self.manifest_url, headers={"User-Agent": ota.USER_AGENT,
-                                            "Authorization": "Bearer " + token})
+            headers = {"User-Agent": ota.USER_AGENT}
+            if token:
+                headers["Authorization"] = "Bearer " + token
+            request = urllib.request.Request(self.manifest_url, headers=headers)
             with urllib.request.urlopen(request, timeout=30) as response:
                 manifest = ota.parse_manifest(response.read(4 * 1024 * 1024))
             current = ota.installed_version(self.code_dir)
