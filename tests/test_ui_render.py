@@ -898,3 +898,38 @@ def test_a_plan_is_written_down_before_it_runs():
     finally:
         window.close()
         app.processEvents()
+
+
+def test_the_prompt_carries_what_he_said_three_turns_earlier(monkeypatch):
+    """The bug he reported: a promise made earlier is forgotten by the next turn."""
+    app, window = _open_window()
+    try:
+        # Build a short conversation in the window's own store, the way send_chat does.
+        for role, text in (("user", "I will upload some files into it"),
+                           ("assistant", "Okay, Sir. I will wait for them."),
+                           ("user", "cool"),
+                           ("assistant", "Right."),
+                           ("user", "what's the time"),
+                           ("assistant", "Late, Sir.")):
+            window.conversation.add_turn(role, text)
+        block = window.conversation.context_block("check")
+        assert "upload some files" in block
+        assert "check" in window.conversation.debug_line() or \
+            "Context:" in window.conversation.debug_line()
+    finally:
+        window.close()
+        app.processEvents()
+
+
+def test_the_context_line_is_visible_after_an_answer():
+    app, window = _open_window()
+    try:
+        window.conversation.add_turn("user", "I will upload some files into it")
+        window.conversation.add_turn("assistant", "Okay, Sir.")
+        window.conversation.context_block("check")
+        window.on_fast_completed("NOVA Local 3B", "Still waiting on those files, Sir.")
+        app.processEvents()
+        assert "open thread" in window.status.text()
+    finally:
+        window.close()
+        app.processEvents()

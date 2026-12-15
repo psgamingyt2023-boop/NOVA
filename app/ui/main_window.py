@@ -59,6 +59,7 @@ from app.core.personal_memory import PersonalMemory
 from app.core.study import StudyStore, build_plan
 from app.core.care import CareEngine, MODES as CARE_MODES
 from app.core.care_plan import CarePlan
+from app.core.conversation import ConversationStore
 from app.core.file_tools import register_file_tools
 from app.core.task_runner import PlanError, Planner, PlanStore, Runner
 from app.core.memory_extract import capture_in_background
@@ -122,6 +123,8 @@ class MainWindow(QWidget):
             self.personal_memory,
             mode=self.settings.value("assistant/care_mode", "rarely", str) or "rarely",
         )
+        # What was said a moment ago and what is still open, in every prompt.
+        self.conversation = ConversationStore(Path(app_data) / "conversation.sqlite3")
         # Multi-step runs: the plan is written down, then run one step at a time.
         self.plan_store = PlanStore(Path(app_data) / "plans.sqlite3")
         self.task_worker = None
@@ -2084,6 +2087,10 @@ class MainWindow(QWidget):
         self.chat_history.append({"role": "user", "content": prompt})
         self._save_chat()
         try:
+            self.conversation.add_turn("user", prompt)
+        except Exception:                                      # noqa: BLE001
+            pass
+        try:
             self.persona.observe("user", prompt)
             self.care_plan.remember(prompt)
         except Exception:                                      # noqa: BLE001
@@ -2095,6 +2102,14 @@ class MainWindow(QWidget):
         self.orb_status_label.setText("THINKING · AI REASONING")
         self._set_orb_state("thinking")
         memory_context = self.memory_store.format_context(prompt)
+        # The recent turns and the open threads, so a promise made three turns
+        # ago is still in front of the model when he says "check".
+        try:
+            conversation_context = self.conversation.context_block(prompt)
+        except Exception:                                      # noqa: BLE001
+            conversation_context = ""
+        if conversation_context:
+            memory_context = (conversation_context + "\n\n" + memory_context).strip()
         if self.settings.value("memory/personal_enabled", True, bool):
             personal_context = ""
             try:
@@ -2334,6 +2349,14 @@ class MainWindow(QWidget):
         except Exception:                                       # noqa: BLE001
             pass
 
+    def _note_answer_context(self, answer):
+        """Keep NOVA's own turn and put the context counts where he can see them."""
+        try:
+            self.conversation.add_turn("assistant", answer)
+            self.status.setText(self.status.text() + " · " + self.conversation.debug_line())
+        except Exception:                                      # noqa: BLE001
+            pass
+
     def on_ai_completed(self, provider, answer):
         answer = clip_text(answer or "(No text response)")
         self._note_ensemble(provider)
@@ -2346,6 +2369,7 @@ class MainWindow(QWidget):
         except Exception:                                      # noqa: BLE001
             pass
         self.status.setText("Ready · NOVA Core response")
+        self._note_answer_context(answer)
         self.orb_status_label.setText("READY · RESPONSE COMPLETE")
         self._set_orb_state("idle")
         if self.speak_replies.isChecked():
@@ -2400,6 +2424,8 @@ class MainWindow(QWidget):
             pass
         self.status.setText("Ready · answered by " + str(provider or "NOVA"))
         self._show_route_line(str(provider or ""))
+        # Last, so the routing line and the context counts both stay visible.
+        self._note_answer_context(answer)
         self.orb_status_label.setText("READY · RESPONSE COMPLETE")
         self._set_orb_state("idle")
         if self.speak_replies.isChecked():
