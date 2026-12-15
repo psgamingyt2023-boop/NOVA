@@ -1113,3 +1113,35 @@ def test_update_yourself_asks_for_the_account_before_doing_anything(monkeypatch)
     finally:
         window.close()
         app.processEvents()
+
+
+def test_mail_and_calendar_reach_the_planner_only_when_configured(tmp_path, monkeypatch):
+    from app.core import file_tools
+
+    # The mail folder has to be inside his home folder, so make the test's folder
+    # the home folder for this check.
+    monkeypatch.setattr(file_tools, "home_root", lambda: tmp_path)
+    app, window = _open_window()
+    try:
+        window._task_registry_cache = None
+        window.settings.setValue("mail/folder", "")
+        window.settings.setValue("calendar/ics_source", "")
+        names = window.task_registry().schemas()
+        assert "search_mail" not in {row["name"] for row in names}
+        assert "read_calendar" not in {row["name"] for row in names}
+
+        mail_dir = tmp_path / "Mail"
+        mail_dir.mkdir()
+        ics = tmp_path / "calendar.ics"
+        ics.write_text("BEGIN:VCALENDAR\nEND:VCALENDAR\n", encoding="utf-8")
+        window.settings.setValue("mail/folder", str(mail_dir))
+        window.settings.setValue("calendar/ics_source", str(ics))
+        window._task_registry_cache = None
+        names = {row["name"] for row in window.task_registry().schemas()}
+        assert "search_mail" in names and "read_mail" in names
+        assert "read_calendar" in names
+    finally:
+        window.settings.setValue("mail/folder", "")
+        window.settings.setValue("calendar/ics_source", "")
+        window.close()
+        app.processEvents()

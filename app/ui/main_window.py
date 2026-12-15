@@ -66,6 +66,7 @@ from app.core.conversation import ConversationStore
 from app.core.updater import (UpdateError, apply_update, data_survives_note,
                              download_installer, is_newer, latest_release)
 from app.core.file_tools import register_file_tools
+from app.core.mail_tools import register_calendar_tool, register_mail_tools
 from app.core.task_runner import PlanError, Planner, PlanStore, Runner
 from app.core.memory_extract import capture_in_background
 from app.core.session_context import (
@@ -4548,6 +4549,10 @@ class MainWindow(QWidget):
         if getattr(self, "_task_registry_cache", None) is None:
             registry = build_desktop_registry(include_actions=True)
             register_file_tools(registry)
+            # Only offered when there is something real to read: a mail folder he
+            # exported, and the .ics feed already set for the morning brief.
+            register_mail_tools(registry, self.settings.value("mail/folder", "", str) or "")
+            register_calendar_tool(registry, self.settings.value("calendar/ics_source", "", str) or "")
             self._task_registry_cache = registry
         return self._task_registry_cache
 
@@ -4866,6 +4871,25 @@ class MainWindow(QWidget):
             self.update_progress.setValue(done)
             self.update_status.setText(
                 "Downloading · %d%% of %.0f MB" % (100 * done // total, total / 1e6))
+
+    def save_mail_folder(self):
+        value = self.mail_folder_input.text().strip()
+        self._change_setting("mail/folder", value)
+        self._task_registry_cache = None
+        self.status.setText("Mail folder saved." if value else "Mail folder cleared.")
+
+    def pick_mail_folder(self):
+        folder = QFileDialog.getExistingDirectory(self, "Mail folder", str(Path.home()))
+        if folder:
+            self.mail_folder_input.setText(folder)
+            self.save_mail_folder()
+        return folder
+
+    def save_calendar_source(self):
+        value = self.calendar_input.text().strip()
+        self._change_setting("calendar/ics_source", value)
+        self._task_registry_cache = None
+        self.status.setText("Calendar saved." if value else "Calendar cleared.")
 
     def show_permissions(self):
         dialog = PermissionsDialog(self)
@@ -5320,6 +5344,28 @@ class MainWindow(QWidget):
         key_row.addWidget(permissions_button)
         key_row.addStretch()
         layout.addLayout(key_row)
+
+        mail_row = QHBoxLayout()
+        mail_row.addWidget(QLabel("Mail folder"))
+        self.mail_folder_input = QLineEdit(self.settings.value("mail/folder", "", str) or "")
+        self.mail_folder_input.setPlaceholderText(
+            "A folder of .eml files or one .mbox export, so NOVA can search your mail")
+        self.mail_folder_input.editingFinished.connect(self.save_mail_folder)
+        mail_row.addWidget(self.mail_folder_input, 1)
+        pick_mail = QPushButton("Choose")
+        pick_mail.clicked.connect(self.pick_mail_folder)
+        mail_row.addWidget(pick_mail)
+        layout.addLayout(mail_row)
+
+        calendar_row = QHBoxLayout()
+        calendar_row.addWidget(QLabel("Calendar .ics"))
+        self.calendar_input = QLineEdit(
+            self.settings.value("calendar/ics_source", "", str) or "")
+        self.calendar_input.setPlaceholderText(
+            "A local .ics file or an https calendar link")
+        self.calendar_input.editingFinished.connect(self.save_calendar_source)
+        calendar_row.addWidget(self.calendar_input, 1)
+        layout.addLayout(calendar_row)
 
         language_row = QHBoxLayout()
         language_row.addWidget(QLabel("Language"))
