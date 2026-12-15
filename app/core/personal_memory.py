@@ -136,10 +136,14 @@ def classify_sensitivity(kind, content, relationship=""):
 def _clause(text, limit=40):
     """The part of a sentence that belongs to the fact, not the rest of the chat."""
     body = str(text or "").strip(" .,!")
+    body = re.split(r"[,;:]", body, maxsplit=1)[0]
     cut = re.split(r"\b(?:and|but|because|so|then|tonight|today|tomorrow|yesterday|"
                    r"right now|now|rn|though|actually|anymore|any more)\b", body, maxsplit=1,
                    flags=re.IGNORECASE)[0]
     cut = cut.strip(" .,!")
+    # "biryani a lot" is "biryani": the filler is not the fact.
+    cut = re.sub(r"\s+(?:a lot|very much|so much|a bit|really|too)$", "", cut,
+                 flags=re.IGNORECASE)
     if len(cut) > limit:
         cut = cut[:limit].rsplit(" ", 1)[0]
     return cut

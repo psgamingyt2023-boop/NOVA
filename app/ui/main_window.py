@@ -35,6 +35,7 @@ from app.intelligence.providers import provider_status
 from app.intelligence.cloud_deliveries import CloudDeliveryWorker
 from app.intelligence.cloud_tasks import CloudTaskWorker
 from app.intelligence.core import NOVAEngine
+from app.core.memory_import import candidates_from_text, merge as merge_memories, summary as import_summary
 from app.core.memory_store import MemoryStore, suggest_memory, infer_category
 from app.core.audit_log import AuditLog, default_audit_dir
 from app.core.proactive import ProactiveEngine, ProactiveSettings
@@ -58,6 +59,7 @@ from app.core.learned_profile import PersonaStore
 from app.core.personal_memory import PersonalMemory
 from app.core.study import StudyStore, build_plan
 from app.core.care import CareEngine, MODES as CARE_MODES
+from app.core.attachments import attach as attach_file, prompt_block
 from app.core.care_plan import CarePlan
 from app.core.conversation import ConversationStore
 from app.core.file_tools import register_file_tools
@@ -123,6 +125,8 @@ class MainWindow(QWidget):
             self.personal_memory,
             mode=self.settings.value("assistant/care_mode", "rarely", str) or "rarely",
         )
+        # Files attached to the next message: copied here, read as data.
+        self.pending_attachments = []
         # What was said a moment ago and what is still open, in every prompt.
         self.conversation = ConversationStore(Path(app_data) / "conversation.sqlite3")
         # Multi-step runs: the plan is written down, then run one step at a time.
@@ -839,6 +843,9 @@ class MainWindow(QWidget):
         # Ctrl+V with an image on the clipboard means "look at this", not "paste text".
         self.chat_input.installEventFilter(self)
         self.chat_input.setAcceptDrops(True)
+        self.attach_button = QPushButton("Attach")
+        self.attach_button.setToolTip("Attach a file to this message. It stays on this PC.")
+        self.attach_button.clicked.connect(self.pick_attachment)
         self.send_button = QPushButton("Send")
         self.send_button.clicked.connect(self.send_chat)
         self.stop_ai_button = QPushButton("Stop")
@@ -849,6 +856,7 @@ class MainWindow(QWidget):
             "Drop a screenshot on the window, paste one with Ctrl+V, or pick a file here.")
         self.screenshot_button.clicked.connect(self.pick_screenshot)
         row.addWidget(self.chat_input, 1)
+        row.addWidget(self.attach_button)
         row.addWidget(self.send_button)
         row.addWidget(self.screenshot_button)
         row.addWidget(self.stop_ai_button)
@@ -1862,6 +1870,44 @@ class MainWindow(QWidget):
         self._append_chat("NOVA", "Sir, I could not read that screenshot: " + str(message))
         self.status.setText("Screenshot could not be read.")
 
+    def attachment_folder(self):
+        return self.app_data_dir / "attachments"
+
+    def pick_attachment(self):
+        paths, _filter = QFileDialog.getOpenFileNames(
+            self, "Attach files", str(Path.home()), "All files (*)")
+        return self.add_attachments(paths)
+
+    def add_attachments(self, paths):
+        """Copy the files in, read them once, and show them in the transcript."""
+        added = []
+        for path in paths or []:
+            item = attach_file(path, self.attachment_folder())
+            if item is None:
+                continue
+            self.pending_attachments.append(item)
+            added.append(item)
+            self._append_chat("Sir", "attached " + item.label)
+        if added:
+            self.status.setText("%d file%s attached" % (len(added),
+                                                       "" if len(added) == 1 else "s"))
+        return added
+
+    def dropEvent(self, event):
+        """Drop files anywhere on the window and they attach to the next message."""
+        urls = [url.toLocalFile() for url in event.mimeData().urls()
+                if url.isLocalFile()] if event.mimeData().hasUrls() else []
+        if urls:
+            self.add_attachments(urls)
+            event.acceptProposedAction()
+            return
+        super().dropEvent(event)
+
+    def take_attachment_block(self):
+        """The labelled text of the pending files, then forget them."""
+        items, self.pending_attachments = self.pending_attachments, []
+        return prompt_block(items)
+
     def send_chat(self):
         prompt = self.chat_input.text().strip()
         if not prompt or (self.ai_worker and self.ai_worker.isRunning()) or (self.agent_planning_worker and self.agent_planning_worker.isRunning()) or (self.agent_execution_worker and self.agent_execution_worker.isRunning()) or (self.code_project_worker and self.code_project_worker.isRunning()):
@@ -2158,6 +2204,9 @@ class MainWindow(QWidget):
                 repo_context = ""
         if repo_context:
             memory_context = (memory_context + "\n\n" + repo_context).strip()
+        attachment_block = self.take_attachment_block()
+        if attachment_block:
+            memory_context = (attachment_block + "\n\n" + memory_context).strip()
         request_prompt = language_instruction(self.language_mode) + "\n\n" + prompt + ("\n\n" + memory_context if memory_context else "")
         # Two paths, chosen before any network call. A plain question takes one
         # streamed request and starts printing words in a few hundred
@@ -4308,8 +4357,14 @@ class MainWindow(QWidget):
         refresh.clicked.connect(self.refresh_memories)
         delete = QPushButton("Forget selected")
         delete.clicked.connect(self.delete_selected_memory)
+        import_button = QPushButton("Import from .txt")
+        import_button.setToolTip(
+            "Read a text file of memories, show what it found, then merge it with the "
+            "rules that stop duplicates and update changed facts.")
+        import_button.clicked.connect(self.import_memories_from_file)
         row.addWidget(refresh)
         row.addWidget(delete)
+        row.addWidget(import_button)
         row.addStretch()
         layout.addLayout(row)
         self.memory_list = EmptyList(
@@ -4358,6 +4413,45 @@ class MainWindow(QWidget):
         self.memory_tab = page
         self.refresh_memories()
         return page
+
+    def import_memories_from_file(self):
+        """Pick a .txt, show what it found, then merge with dedupe and updates."""
+        path, _filter = QFileDialog.getOpenFileName(
+            self, "Import memories", str(Path.home()), "Text files (*.txt);;All files (*)")
+        if not path:
+            return None
+        try:
+            text = Path(path).read_text(encoding="utf-8", errors="replace")
+        except OSError as error:
+            QMessageBox.warning(self, "Could not read that file", str(error))
+            return None
+        candidates = candidates_from_text(text, self.personal_memory)
+        if not candidates:
+            QMessageBox.information(
+                self, "Nothing to import",
+                "Nothing in that file looked like a memory. One fact per line works best.")
+            return None
+        lines = []
+        for item in candidates[:80]:
+            mark = {"new": "+", "update": "~", "duplicate": "="}.get(item.state, "?")
+            lines.append("%s [%s] %s" % (mark, item.kind, item.content))
+        preview = QMessageBox(self)
+        preview.setWindowTitle("Import memories")
+        preview.setText(import_summary(candidates) + "\n\n+ new   ~ updates   = already known")
+        preview.setDetailedText("\n".join(lines))
+        preview.setStandardButtons(QMessageBox.StandardButton.Ok |
+                                   QMessageBox.StandardButton.Cancel)
+        preview.setDefaultButton(QMessageBox.StandardButton.Ok)
+        if preview.exec() != QMessageBox.StandardButton.Ok:
+            return None
+        result = merge_memories(self.personal_memory, candidates)
+        self.refresh_personal_memories()
+        self.refresh_memories()
+        message = ("%d added, %d updated, %d skipped." % (
+            result["added"], result["updated"], result["skipped"]))
+        self.status.setText("Memories imported · " + message)
+        QMessageBox.information(self, "Memories imported", message)
+        return result
 
     def refresh_memories(self):
         if not hasattr(self, "memory_list"):
