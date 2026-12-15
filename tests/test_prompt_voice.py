@@ -6,11 +6,33 @@ from app.core import persona
 
 def test_the_voice_card_is_short_and_concrete():
     card = persona.voice_card()
-    assert len(card) < 900
+    # It goes last in every prompt, so it has to earn its length: still under a page,
+    # and every line a rule rather than a description.
+    assert len(card) < 2000
     assert "like a friend" in card
     assert "Never restate his question" in card
     assert "No preamble" in card
     assert "Never invent" in card
+
+
+def test_the_card_carries_the_register_he_asked_for():
+    card = persona.voice_card()
+    # The two lines he pasted as the target, kept as the shape to copy.
+    assert "Not yet, sir. Two items left in the round" in card
+    assert "Sleep well, sir." in card
+    # And the closing he does not want.
+    assert "let me know if you need anything else" in card
+    assert "Never" in card
+
+
+def test_the_card_covers_the_moments_he_keeps_hitting():
+    card = persona.voice_card()
+    assert "When he asks how something is going" in card
+    assert "what is done, what is left, what happens next" in card
+    assert "When he is leaving or going to sleep" in card
+    assert "When he greets you" in card
+    assert "When you cannot do it" in card
+    assert "Ask for one thing and wait" in card
 
 
 def test_the_persona_is_trimmed_so_his_words_dominate():

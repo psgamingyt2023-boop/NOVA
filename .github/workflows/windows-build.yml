@@ -188,6 +188,24 @@ jobs:
             Windows installer for NOVA, built by GitHub Actions on `windows-latest`
             with Python 3.12, after the full test suite passed.
 
+            **What changed in this build (0.15.0)**
+
+            - **It talks like a person now, in the moments that were flat.** The voice card
+              that goes last in every prompt gained the register he asked for, with the two
+              lines he pasted as the shape to copy: a plain status answer ("Not yet, sir. Two
+              items left in the round: undo on every destructive step, and the UI cleanup
+              with the taglines gone. Then the version bump, the installer and the
+              screenshots.") and a real sign-off ("Sleep well, sir. I'll keep the build going
+              and the installer will be waiting here when you're up.").
+            - **How it talks moment to moment.** A status question gets one line: what is
+              done, what is left, what happens next, naming the things rather than the
+              process. A greeting gets a few words back and no narration of its state. A no
+              comes first, then the reason in one clause, then the one thing that would make
+              it possible. One question per turn, never two.
+            - **The closings he did not want are named and banned.** "Let me know if you need
+              anything else" and "have a great day" are out, in the same line that tells it
+              what to say instead.
+
             **What changed in this build (0.14.0)**
 
             - **Mail and calendar are real tools now.** Point NOVA at a folder of `.eml`
