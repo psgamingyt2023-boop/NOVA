@@ -713,6 +713,9 @@ def test_an_offer_nova_makes_is_in_the_chat_and_in_the_log_first(tmp_path, monke
                          ((datetime.now()).isoformat(timespec="seconds"),))
         plan._db.commit()
         window.care_plan = plan
+        # No speech worker in a test: a thread still running at exit kills the
+        # process on Windows, and this test is about the offer, not the voice.
+        window.speak_replies.setChecked(False)
         window.proactive.set_mode("normal")
         before = len(window.audit.recent(200))
         window._offer_from_care_plan()
@@ -734,6 +737,8 @@ def test_an_offer_nova_makes_is_in_the_chat_and_in_the_log_first(tmp_path, monke
         window._offer_from_care_plan()
         app.processEvents()
         assert len(window.audit.recent(200)) == before + 1, "off must stay silent"
+        if window.speech_worker is not None:
+            window.speech_worker.stop()
     finally:
         window.close()
         app.processEvents()
