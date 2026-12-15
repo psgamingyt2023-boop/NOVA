@@ -4589,6 +4589,8 @@ class MainWindow(QWidget):
             "one when it needs thinking, and I will say so when memory forces me down a size.",
         )
         self.status.setText("Offline brain ready.")
+        if hasattr(self, "settings_provider_label"):
+            self.settings_provider_label.setText("NOVA's own brain · on this PC · no key")
         self._refresh_overview()
         self.measure_brain_speed()
 
