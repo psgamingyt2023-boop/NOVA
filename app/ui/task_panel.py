@@ -55,6 +55,12 @@ class TaskPanel(QWidget):
         self.retry_button.setVisible(False)
         self.retry_button.clicked.connect(self.retry_failed)
         controls.addWidget(self.retry_button)
+        self.undo_button = QPushButton("Undo last step")
+        self.undo_button.setToolTip(
+            "Takes back the newest step of this run that changed a file: a move, a "
+            "copy, or a new folder.")
+        self.undo_button.clicked.connect(self.undo_last)
+        controls.addWidget(self.undo_button)
         self.what_button = QPushButton("What NOVA did")
         self.what_button.clicked.connect(self.show_history)
         controls.addWidget(self.what_button)
@@ -104,9 +110,29 @@ class TaskPanel(QWidget):
             if step.attempts > 1:
                 lines.append("&nbsp;&nbsp;&nbsp;&nbsp;attempts: %d" % step.attempts)
         self.steps.setHtml("<br>".join(lines))
+        pending = runner.pending_undo(self.plan_id) if hasattr(runner, "pending_undo") else []
+        self.undo_button.setVisible(bool(pending))
+        self.undo_button.setEnabled(bool(pending))
+        if pending:
+            self.undo_button.setToolTip("Undo " + pending[0].label)
         failed = [step for step in plan.steps if step.status == "failed"]
         self.retry_button.setVisible(bool(failed))
         self.retry_button.setProperty("step_index", failed[0].index if failed else -1)
+
+    def undo_last(self):
+        """One click takes back the newest step that left a way back."""
+        if self.runner_factory is None or not self.plan_id:
+            return None
+        message, record = self.runner_factory().undo_last(self.plan_id)
+        self.refresh()
+        if record is None:
+            self.undo_button.setText("Undo last step")
+            QMessageBox.information(self, "Undo", message)
+            return None
+        self.undo_button.setText("Undo last step")
+        self.steps.append('<br><span style="color:#4ADE80">Undone: ' + message
+                          + "</span>")
+        return record
 
     def retry_failed(self):
         index = int(self.retry_button.property("step_index") or -1)

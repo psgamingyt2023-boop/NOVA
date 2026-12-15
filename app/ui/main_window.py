@@ -77,6 +77,7 @@ from app.ui.permissions_dialog import PermissionsDialog
 from app.ui.task_panel import TaskPanel
 from app.ui.jobs_panel import JobsPanel
 from app.core.jobs import JobStore
+from app.core.undo import UndoStore
 from app.ui.ota_worker import OtaWorker
 from app.core.ota import needs_credential
 from app.ui.task_worker import TaskPlanWorker
@@ -149,6 +150,7 @@ class MainWindow(QWidget):
         # quiet. Both live in the app data folder so the user can open them.
         self.audit = AuditLog(default_audit_dir())
         self.job_store = JobStore(self.app_data_dir / "jobs.sqlite3")
+        self.undo_store = UndoStore(self.app_data_dir / "undo.sqlite3")
         self._job_timer = None
         # Every change that can be put back, in one place the Undo button reads.
         self.checkpoints = CheckpointStore(self.app_data_dir / "checkpoints.sqlite3")
@@ -4583,7 +4585,8 @@ class MainWindow(QWidget):
         if getattr(self, "_task_runner_instance", None) is None:
             self._task_runner_instance = Runner(
                 self.plan_store, self.task_registry(), audit=self.audit,
-                on_event=self._on_task_event, speak=self._task_speak)
+                on_event=self._on_task_event, speak=self._task_speak,
+                undo_store=self.undo_store)
         return self._task_runner_instance
 
     def _task_speak(self, line):

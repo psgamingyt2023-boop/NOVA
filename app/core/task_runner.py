@@ -250,7 +250,7 @@ class Runner:
                  on_confirm: Optional[Callable[[dict], bool]] = None,
                  speak: Optional[Callable[[str], None]] = None,
                  elevation_confirm: Optional[Callable[[str], bool]] = None,
-                 screen_check=None, windows_check=None):
+                 screen_check=None, windows_check=None, undo_store=None):
         self.store = store
         self.registry = registry
         self.audit = audit
@@ -262,6 +262,8 @@ class Runner:
         # Injected in tests; in the app they are the real screen and window list.
         self.screen_check = screen_check
         self.windows_check = windows_check
+        # Every step that changes a file leaves a way back here, before it runs.
+        self.undo_store = undo_store
 
     # -- helpers -----------------------------------------------------------
     def _emit(self, kind: str, plan: Plan, step: Optional[Step] = None, **extra) -> None:
@@ -301,6 +303,54 @@ class Runner:
             capture_fn=self.screen_check, windows_fn=self.windows_check)
         step.note = detail
         return result, changed
+
+    def _note_undo(self, plan: Plan, step: Step) -> None:
+        """Write the way back down for a step that changed something."""
+        if self.undo_store is None:
+            return
+        from app.core import undo
+
+        record = undo.record_for_step(plan.plan_id, step.index, step.tool, step.args)
+        if record is None:
+            return
+        try:
+            self.undo_store.save(record)
+            self._emit("undo_available", plan, step, label=record.label)
+        except Exception:                                      # noqa: BLE001
+            pass
+
+    def undo_last(self, plan_id: str):
+        """Take back the newest step of this run that left a way back.
+
+        Returns (message, record). The record is None when there is nothing to undo,
+        and the message then says so rather than leaving him guessing.
+        """
+        from app.core import undo
+
+        if self.undo_store is None:
+            return ("Nothing to undo: this run kept no way back.", None)
+        record = self.undo_store.latest_pending(plan_id)
+        if record is None:
+            return ("Nothing to undo in this run. Screen steps cannot be undone; only "
+                    "file moves, copies and new folders can.", None)
+        try:
+            message = undo.apply_record(record)
+        except undo.UndoError as error:
+            self._record("undo_blocked", record.describe(), detail=str(error), ok=False)
+            return (str(error) + " Nothing was changed.", None)
+        except Exception as error:                             # noqa: BLE001
+            self._record("undo_failed", record.describe(),
+                         detail="%s: %s" % (type(error).__name__, error), ok=False)
+            return ("The undo did not work: %s. Nothing else was changed." % error, None)
+        self.undo_store.mark_done(record.undo_id)
+        self._record("undo", record.describe(), detail=message)
+        return (message, record)
+
+    def pending_undo(self, plan_id: str) -> list:
+        """The steps of this run that can still be taken back, newest first."""
+        if self.undo_store is None:
+            return []
+        return self.undo_store.for_plan(plan_id, pending_only=True)
 
     def preview(self, step: Step) -> str:
         spec = self.registry.get(step.tool)
@@ -396,6 +446,7 @@ class Runner:
             step.status = DONE
             step.result = str(result)[:2000]
             self.store.save(plan)
+            self._note_undo(plan, step)
             self._emit("step_done", plan, step, verified=verified)
             self.speak("Step %d done." % (step.index + 1))
             return plan
@@ -412,6 +463,7 @@ class Runner:
                 step.status = DONE
                 step.result = str(result)[:2000]
                 self.store.save(plan)
+                self._note_undo(plan, step)
                 self._emit("step_done", plan, step, retried=True, verified=verified)
                 self.speak("Step %d done after a retry." % (step.index + 1))
                 return plan
