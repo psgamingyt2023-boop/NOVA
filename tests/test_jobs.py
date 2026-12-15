@@ -72,3 +72,20 @@ def test_jobs_survive_a_restart(tmp_path):
     assert again is not None
     assert again.goal == "write the week up"
     assert again.weekday == 4 and again.hour == 18 and again.minute == 30
+
+
+def test_a_timestamp_windows_refuses_still_gives_a_schedule(monkeypatch):
+    """Windows raises OSError for some local-time conversions; a job must survive it."""
+    real = jobs.datetime
+
+    class Flaky(real):
+        @classmethod
+        def fromtimestamp(cls, timestamp, tz=None):
+            if tz is None:
+                raise OSError(22, "Invalid argument")
+            return real.fromtimestamp(timestamp, tz)
+
+    monkeypatch.setattr(jobs, "datetime", Flaky)
+    job = jobs.Job(job_id="job-old", title="t", goal="g", kind=jobs.DAILY, hour=9)
+    upcoming = job.next_run(1000.0)
+    assert upcoming > 0

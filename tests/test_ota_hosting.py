@@ -50,8 +50,11 @@ def test_manifest_lists_program_files_only(tmp_path):
     assert manifest["version"] == "0.14.0"
     assert manifest["base_url"] == "https://nova-a9206.web.app/ota/files/"
     entry = next(item for item in manifest["files"] if item["path"] == "main.py")
-    assert entry["size"] == len(b"print('main')\n")
-    assert entry["sha256"] == hashlib.sha256(b"print('main')\n").hexdigest()
+    # Read the bytes that are really on disk: Windows writes \r\n for a text file,
+    # and the hash must be of the file, not of what the test expected to write.
+    on_disk = (release / "main.py").read_bytes()
+    assert entry["size"] == len(on_disk)
+    assert entry["sha256"] == hashlib.sha256(on_disk).hexdigest()
 
 
 def test_generated_manifest_parses_and_urls_point_at_the_site(tmp_path):

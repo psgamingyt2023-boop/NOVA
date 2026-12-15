@@ -17,7 +17,7 @@ import sqlite3
 import time
 import uuid
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
 
@@ -46,7 +46,7 @@ class Job:
 
     def next_run(self, now: Optional[float] = None) -> float:
         """When this job is next due, from its own schedule."""
-        now_dt = datetime.fromtimestamp(now if now is not None else time.time())
+        now_dt = _local_time(now if now is not None else time.time())
         if self.kind == INTERVAL:
             base = self.last_run or self.created_at
             return max(base + self.every_minutes * 60, now_dt.timestamp())
@@ -69,6 +69,19 @@ class Job:
                 return "every %d hour(s)" % (self.every_minutes // 60)
             return "every %d minutes" % self.every_minutes
         return "every day at " + when
+
+
+def _local_time(timestamp: float) -> datetime:
+    """A local datetime from a timestamp, on Windows as well as everywhere else.
+
+    Windows raises OSError for some timestamps when it converts to local time, which
+    a schedule that was written down once can still carry. Going through UTC is the
+    conversion that cannot fail, and the result is the same clock time.
+    """
+    try:
+        return datetime.fromtimestamp(timestamp)
+    except (OSError, OverflowError, ValueError):
+        return datetime.fromtimestamp(timestamp, tz=timezone.utc).astimezone()
 
 
 def parse_job(text: str) -> Optional[Job]:
