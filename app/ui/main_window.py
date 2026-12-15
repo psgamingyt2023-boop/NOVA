@@ -63,6 +63,8 @@ from app.core.care import CareEngine, MODES as CARE_MODES
 from app.core.attachments import attach as attach_file, prompt_block
 from app.core.care_plan import CarePlan
 from app.core.conversation import ConversationStore
+from app.core.updater import (UpdateError, apply_update, data_survives_note,
+                             download_installer, is_newer, latest_release)
 from app.core.file_tools import register_file_tools
 from app.core.task_runner import PlanError, Planner, PlanStore, Runner
 from app.core.memory_extract import capture_in_background
@@ -4680,6 +4682,83 @@ class MainWindow(QWidget):
                                   detail=event.get("goal", ""))
                 self.task_runner().approve(event.get("plan_id", ""), step.index)
 
+    def _build_update_section(self, layout):
+        """One button that pulls the newest build and keeps his data."""
+        from app.core.version import APP_VERSION
+
+        heading = QLabel("UPDATES")
+        heading.setObjectName("heading")
+        layout.addWidget(heading)
+        self.update_status = QLabel("NOVA " + APP_VERSION + " · " + data_survives_note())
+        self.update_status.setObjectName("muted")
+        self.update_status.setWordWrap(True)
+        layout.addWidget(self.update_status)
+        row = QHBoxLayout()
+        self.update_button = QPushButton("Check for updates")
+        self.update_button.clicked.connect(self.check_for_updates)
+        row.addWidget(self.update_button)
+        row.addStretch()
+        layout.addLayout(row)
+        self.update_progress = QProgressBar()
+        self.update_progress.setVisible(False)
+        layout.addWidget(self.update_progress)
+
+    def check_for_updates(self):
+        """Ask GitHub for the newest build, then offer to install it."""
+        from app.core.version import APP_VERSION
+
+        self.update_button.setEnabled(False)
+        self.update_status.setText("Checking the latest published build...")
+        try:
+            release = latest_release()
+        except UpdateError as error:
+            self.update_button.setEnabled(True)
+            self.update_status.setText(str(error) + " Nothing was changed.")
+            return None
+        if not is_newer(release.tag, APP_VERSION):
+            self.update_button.setEnabled(True)
+            self.update_status.setText(
+                "You are on the newest build (" + APP_VERSION + ").")
+            return None
+        answer = QMessageBox.question(
+            self, "Update NOVA",
+            "Build " + release.tag + " is out (you have " + APP_VERSION + ").\n\n"
+            + data_survives_note() + "\n\nDownload it and install now?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No)
+        if answer != QMessageBox.StandardButton.Yes:
+            self.update_button.setEnabled(True)
+            self.update_status.setText("Update to " + release.tag + " skipped.")
+            return None
+        return self.download_and_apply(release)
+
+    def download_and_apply(self, release):
+        self.update_progress.setVisible(True)
+        self.update_progress.setRange(0, release.size or 0)
+        self.update_status.setText("Downloading " + release.tag + "...")
+        target = Path(self.app_data_dir) / "updates" / ("NOVA-" + release.version + ".exe")
+        try:
+            download_installer(
+                release, target,
+                progress=lambda done, total: self._update_progress(done, total))
+            apply_update(target)
+        except UpdateError as error:
+            self.update_progress.setVisible(False)
+            self.update_button.setEnabled(True)
+            self.update_status.setText(str(error) + " NOVA was not changed.")
+            return None
+        self.update_status.setText(
+            "Installing " + release.tag + ". NOVA will close and come back on the new "
+            "build; your memories, models and settings stay as they are.")
+        return True
+
+    def _update_progress(self, done, total):
+        if total:
+            self.update_progress.setRange(0, total)
+            self.update_progress.setValue(done)
+            self.update_status.setText(
+                "Downloading · %d%% of %.0f MB" % (100 * done // total, total / 1e6))
+
     def show_permissions(self):
         dialog = PermissionsDialog(self)
         dialog.walked.connect(lambda text: self.status.setText("Permissions checked"))
@@ -5087,6 +5166,7 @@ class MainWindow(QWidget):
         self.settings_provider_label.setObjectName("muted")
         layout.addWidget(self.settings_provider_label)
         self._build_brain_section(layout)
+        self._build_update_section(layout)
         cloud_heading = QLabel("Or use a cloud key (optional)")
         cloud_heading.setObjectName("muted")
         layout.addWidget(cloud_heading)

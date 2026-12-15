@@ -1006,3 +1006,53 @@ def test_an_attached_file_reaches_the_turn_and_the_transcript(tmp_path):
     finally:
         window.close()
         app.processEvents()
+
+
+def test_the_update_button_checks_and_offers_the_newer_build(monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+
+    from app.core import updater
+
+    app, window = _open_window()
+    try:
+        newer = updater.Release(tag="v9.9.9", name="NOVA v9.9.9",
+                                url="https://example.test/NOVA.exe", size=10)
+        monkeypatch.setattr("app.ui.main_window.latest_release", lambda: newer)
+        monkeypatch.setattr("app.ui.main_window.is_newer", lambda a, b: True)
+        offered = {}
+
+        class FakeBox:
+            StandardButton = QMessageBox.StandardButton
+
+            @staticmethod
+            def question(*args, **kwargs):
+                offered["text"] = args[2] if len(args) > 2 else ""
+                return QMessageBox.StandardButton.No
+
+        monkeypatch.setattr("app.ui.main_window.QMessageBox", FakeBox)
+        window.check_for_updates()
+        app.processEvents()
+        assert "v9.9.9" in offered["text"]
+        assert "Memories" in offered["text"], "he must be told his data survives"
+        assert "skipped" in window.update_status.text()
+    finally:
+        window.close()
+        app.processEvents()
+
+
+def test_an_update_that_cannot_reach_github_says_so_and_changes_nothing(monkeypatch):
+    from app.core.updater import UpdateError
+
+    app, window = _open_window()
+    try:
+        def fail():
+            raise UpdateError("The update check could not reach GitHub (URLError).")
+
+        monkeypatch.setattr("app.ui.main_window.latest_release", fail)
+        window.check_for_updates()
+        app.processEvents()
+        assert "could not reach GitHub" in window.update_status.text()
+        assert "Nothing was changed" in window.update_status.text()
+    finally:
+        window.close()
+        app.processEvents()

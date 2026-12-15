@@ -1,5 +1,6 @@
 """Animated, low-overhead NOVA energy orb for the desktop and floating HUD."""
 import math
+import time
 
 from PySide6.QtCore import (
     QEasingCurve, QPoint, QPropertyAnimation, QRectF, Qt, QTimer, Signal,
@@ -50,6 +51,13 @@ class OrbCanvas(QWidget):
     # Orbit tilt and squash, in degrees and as a fraction of the radius.
     ORBITS = ((18.0, 0.40), (-52.0, 0.40), (72.0, 0.40))
 
+    # How long a quiet orb stays at full size before it steps back, and how small
+    # it gets. He leaves the app open for hours; a full-size orb on an idle desktop
+    # is a lamp left on.
+    IDLE_RECEDE_AFTER_S = 45.0
+    IDLE_MIN_PRESENCE = 0.42
+    RECEDE_RATE = 0.35          # presence units per second
+
     clicked = Signal()
 
     def __init__(self, parent=None):
@@ -57,6 +65,9 @@ class OrbCanvas(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground)
         self.phase = 0.0
+        self.presence = 1.0        # 1.0 full size, IDLE_MIN_PRESENCE receded
+        self._idle_for = 0.0
+        self._last_frame_ms = 0.0
         self.state = "idle"
         self._state_mix = 0.0
         self._spin = 0.0
@@ -69,10 +80,18 @@ class OrbCanvas(QWidget):
         self._target = QColor(*self.STATE_COLORS["idle"])
 
     # -- state ------------------------------------------------------------
+    def touch(self):
+        """Any activity brings the orb back to full presence, at once."""
+        self._idle_for = 0.0
+        if self.presence < 1.0:
+            self.presence = 1.0
+            self.update()
+
     def set_state(self, state):
         state = str(state).strip().lower()
         if state not in self.STATE_COLORS:
             state = "idle"
+        self.touch()
         if state != self.state:
             self.state = state
             self._state_mix = 0.0
@@ -115,13 +134,26 @@ class OrbCanvas(QWidget):
             # Orbits turn at their own rate, so the whole shape never reads as one
             # flat spinning disc.
             self._spin = (self._spin + dt * speed * 26.0) % 360.0
+            # Presence: full while anything is happening, easing down after a
+            # quiet stretch, and back to full the moment he touches it.
+            if self.state == "idle":
+                self._idle_for += dt
+                if self._idle_for > self.IDLE_RECEDE_AFTER_S:
+                    target = self.IDLE_MIN_PRESENCE
+                    if self.presence > target:
+                        self.presence = max(target,
+                                            self.presence - dt * self.RECEDE_RATE)
+            elif self.presence < 1.0:
+                self.presence = min(1.0, self.presence + dt * 2.0)
             if self._state_mix < 1.0:
                 self._state_mix = min(1.0, self._state_mix + dt * 3.0)
                 start = self._color
+                # Smoothstep, so the colour arrives instead of snapping at the end.
+                eased = self._state_mix * self._state_mix * (3.0 - 2.0 * self._state_mix)
                 self._color = QColor(
-                    int(start.red() + (self._target.red() - start.red()) * self._state_mix),
-                    int(start.green() + (self._target.green() - start.green()) * self._state_mix),
-                    int(start.blue() + (self._target.blue() - start.blue()) * self._state_mix),
+                    int(start.red() + (self._target.red() - start.red()) * eased),
+                    int(start.green() + (self._target.green() - start.green()) * eased),
+                    int(start.blue() + (self._target.blue() - start.blue()) * eased),
                 )
         self.update()
 
@@ -139,11 +171,20 @@ class OrbCanvas(QWidget):
                 cy + x * math.sin(rad) + y * math.cos(rad))
 
     def paintEvent(self, event):
+        started = time.perf_counter()
+        self._paint(event)
+        self._last_frame_ms = (time.perf_counter() - started) * 1000.0
+
+    def frame_cost_ms(self) -> float:
+        """The last frame's draw cost, so this stays honest on his iGPU."""
+        return self._last_frame_ms
+
+    def _paint(self, event):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         w, h = self.width(), self.height()
         cx, cy = w / 2.0, h / 2.0
-        size = float(min(w, h))
+        size = float(min(w, h)) * (0.62 + 0.38 * self.presence)
         if size < 8:
             return
         colour = self._color
@@ -208,6 +249,15 @@ class OrbCanvas(QWidget):
         # Electrons, one per orbit, each at its own place on the ring.
         for index, (tilt, squash) in enumerate(self.ORBITS):
             angle = math.radians(spin * (1.0 + 0.12 * index) + index * 120.0)
+            # A short trail behind each electron: three dimmer ghosts along the
+            # path it just took. Cheap, and it is what makes the motion read.
+            painter.setPen(Qt.PenStyle.NoPen)
+            for step in (0.10, 0.06, 0.03):
+                tx, ty = self._orbit_point(
+                    cx, cy, orbit_r, squash, tilt, angle - math.radians(26.0 * step * 10))
+                ghost = max(1.2, size * 0.011)
+                painter.setBrush(QColor(220, 244, 255, int(90 * step * 10)))
+                painter.drawEllipse(QRectF(tx - ghost, ty - ghost, ghost * 2, ghost * 2))
             ex, ey = self._orbit_point(cx, cy, orbit_r, squash, tilt, angle)
             glow = QRadialGradient(ex, ey, max(3.0, size * 0.055))
             glow.setColorAt(0.0, QColor(235, 250, 255, 210))

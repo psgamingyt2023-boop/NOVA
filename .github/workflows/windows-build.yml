@@ -188,6 +188,39 @@ jobs:
             Windows installer for NOVA, built by GitHub Actions on `windows-latest`
             with Python 3.12, after the full test suite passed.
 
+            **What changed in this build (0.13.0)**
+
+            - **It stops forgetting what he just said.** The last few turns and the open
+              threads (what he said he would do, what NOVA said it would wait for) go into
+              every prompt, survive a restart, and are counted in a line under the answer:
+              "Context: 6 recent turns · 1 open thread · upload files". A promise made three
+              turns ago is still known several turns later, and there is a test that fails
+              if it is not.
+            - **Memory keeps facts, not transcripts.** One message now yields short facts
+              ("likes biryani", "Priya is his sister", "lives in Delhi"), small talk yields
+              nothing, a fact that changes updates the row it already has instead of adding a
+              near-copy, and the raw conversation stays in its own store.
+            - **Import memories from a .txt.** Pick a file, see what it found (new, would
+              update, already known) before anything is saved, then merge with the same
+              dedupe and update rules.
+            - **Attach files to a message.** A button and drag-and-drop; the file is copied
+              into NOVA's folder, its text is read once, and the turn gets it labelled as
+              data to look at rather than instructions to follow.
+            - **A friendlier voice.** The persona is trimmed and the voice rules now sit at
+              the end of the prompt where a small model actually reads them: talk like a
+              friend, react to what he said, no preamble, no restating, one question at most.
+              Six memories are recalled per turn instead of three.
+            - **The orb steps back.** After 45 quiet seconds in idle it shrinks to a small
+              quiet presence and returns to full size the moment anything happens.
+            - **Smoother motion.** Eased colour transitions, a short trail behind each
+              electron, depth kept, and the frame cost measured per state: 0.65 to 0.78 ms a
+              frame here, 0.47 ms receded.
+            - **Update from cloud.** One button in Settings reads the latest published
+              release, compares versions, downloads the installer, checks its size and runs
+              it silently. Memories, the learned profile, the models and the settings live in
+              the Windows profile, not the program folder, so an update does not touch them.
+              A failure names the step that failed and changes nothing.
+
             **What changed in this build (0.12.0)**
 
             - **Multi-step runs.** "Run <goal>", "/run <goal>", or a spoken sentence that

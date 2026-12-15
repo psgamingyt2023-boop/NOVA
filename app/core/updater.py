@@ -1,0 +1,141 @@
+"""Get the newest published NOVA without losing anything he has.
+
+What an update touches: the program files. What it never touches: his memories,
+his learned profile, his models, his settings, his keys. Those live in
+%LOCALAPPDATA%\\NOVA and in the Windows credential vault, not in the install
+folder, so the installer replaces the program and leaves his data where it is.
+
+The steps are deliberately boring: read the latest published release, compare the
+version, download the installer, check the byte count, then hand it to Windows
+with Inno Setup's silent flags. Any failure says exactly which step failed and
+nothing is installed.
+"""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import urllib.error
+import urllib.request
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable, Optional
+
+REPO = "psgamingyt2023-boop/NOVA"
+LATEST_URL = "https://api.github.com/repos/%s/releases/latest" % REPO
+ASSET_NAME = "NOVA-Setup-x64.exe"
+USER_AGENT = "NOVA/3.0 (Windows desktop assistant)"
+
+
+class UpdateError(Exception):
+    """A step of the update failed, named in words he can act on."""
+
+
+@dataclass
+class Release:
+    tag: str
+    name: str
+    url: str
+    size: int
+    published: str = ""
+
+    @property
+    def version(self) -> str:
+        return self.tag.lstrip("vV")
+
+
+def version_tuple(text: str) -> tuple:
+    parts = []
+    for piece in str(text or "").lstrip("vV").split("."):
+        digits = "".join(ch for ch in piece if ch.isdigit())
+        parts.append(int(digits) if digits else 0)
+    while len(parts) < 3:
+        parts.append(0)
+    return tuple(parts[:3])
+
+
+def is_newer(remote: str, current: str) -> bool:
+    return version_tuple(remote) > version_tuple(current)
+
+
+def latest_release(timeout: int = 15) -> Release:
+    request = urllib.request.Request(
+        LATEST_URL, headers={"User-Agent": USER_AGENT,
+                             "Accept": "application/vnd.github+json"})
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            data = json.loads(response.read(2 * 1024 * 1024).decode("utf-8"))
+    except urllib.error.HTTPError as error:
+        raise UpdateError("GitHub answered %s when asked for the latest build."
+                          % error.code)
+    except Exception as error:                                 # noqa: BLE001
+        raise UpdateError("The update check could not reach GitHub (%s)."
+                          % type(error).__name__)
+    assets = data.get("assets") or []
+    for asset in assets:
+        if str(asset.get("name", "")) == ASSET_NAME:
+            return Release(tag=str(data.get("tag_name", "")),
+                           name=str(data.get("name", "")),
+                           url=str(asset.get("browser_download_url", "")),
+                           size=int(asset.get("size") or 0),
+                           published=str(data.get("published_at", "")))
+    raise UpdateError("The latest release has no %s yet." % ASSET_NAME)
+
+
+def download_installer(release: Release, destination: Path,
+                       progress: Optional[Callable[[int, int], None]] = None,
+                       timeout: int = 60) -> Path:
+    destination = Path(destination)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    partial = destination.with_suffix(".part")
+    request = urllib.request.Request(release.url, headers={"User-Agent": USER_AGENT})
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            total = int(response.headers.get("Content-Length") or release.size or 0)
+            done = 0
+            with partial.open("wb") as handle:
+                while True:
+                    chunk = response.read(1024 * 256)
+                    if not chunk:
+                        break
+                    handle.write(chunk)
+                    done += len(chunk)
+                    if progress:
+                        progress(done, total)
+    except Exception as error:                                 # noqa: BLE001
+        partial.unlink(missing_ok=True)
+        raise UpdateError("The download stopped: %s." % type(error).__name__)
+    if release.size and partial.stat().st_size != release.size:
+        size = partial.stat().st_size
+        partial.unlink(missing_ok=True)
+        raise UpdateError("The download was the wrong size (%d of %d bytes), so it was "
+                          "thrown away." % (size, release.size))
+    os.replace(partial, destination)
+    return destination
+
+
+def install_command(installer: Path) -> list:
+    """Inno Setup flags: no questions, keep his data, restart NOVA afterwards."""
+    return [str(installer), "/SILENT", "/CLOSEAPPLICATIONS", "/RESTARTAPPLICATIONS",
+            "/NORESTART"]
+
+
+def apply_update(installer: Path) -> bool:
+    """Hand the installer to Windows. False when it could not be started."""
+    installer = Path(installer)
+    if not installer.is_file():
+        raise UpdateError("The installer file is missing.")
+    if sys.platform != "win32":
+        raise UpdateError("Updates install on Windows only.")
+    try:
+        subprocess.Popen(install_command(installer), close_fds=True)
+        return True
+    except OSError as error:
+        raise UpdateError("The installer could not be started (%s)." % error.strerror)
+
+
+def data_survives_note() -> str:
+    return ("Memories, your learned profile, the models and your settings live in your "
+            "Windows profile, not in the program folder, so they are not touched by an "
+            "update.")
