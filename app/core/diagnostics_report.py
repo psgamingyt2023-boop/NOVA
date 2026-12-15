@@ -19,6 +19,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional
 
+from app.core import secret_guard
 from app.core.audit_log import redact
 from app.core.personal_memory import scrub_secrets
 
@@ -37,7 +38,8 @@ EXTRA_SECRET_PATTERNS = (
 
 def _scrub(text: str) -> str:
     """Scrub key shapes first, then anything the memory scrubber recognises."""
-    value = redact(str(text))
+    value = secret_guard.scrub(str(text))
+    value = redact(value)
     for pattern in EXTRA_SECRET_PATTERNS:
         value = pattern.sub("[redacted]", value)
     return scrub_secrets(value)

@@ -42,7 +42,8 @@ from app.platform.activity_context import read_context
 from app.voice.approval_bridge import VoiceAnswerBridge
 from app.voice.spoken_approval import SpokenApproval
 from app.core.language import detect_language_command, language_instruction, localize_local_reply
-from app.core.credentials import delete_secret, get_secret, set_secret
+from app.core.credentials import (delete_secret, describe, get_secret,
+                                 set_secret, storage_kind)
 from app.core.build_config import get_firebase_config
 from app.core.firebase_auth_worker import FirebaseAuthWorker
 from app.intelligence.worker import (
@@ -799,8 +800,12 @@ class MainWindow(QWidget):
         self.settings.setValue("chat/history", json.dumps(self.chat_history[-12:]))
 
     def _append_chat(self, speaker, message):
+        from app.core import secret_guard
+
         safe_speaker = html.escape(str(speaker))
-        safe_message = html.escape(str(message)).replace("\n", "<br>")
+        # A key pasted into the chat box must not stay on the screen or in the
+        # saved transcript.
+        safe_message = html.escape(secret_guard.scrub(str(message))).replace("\n", "<br>")
         self.chat_view.append(
             f'<p><span style="color:#70BFFF"><b>{safe_speaker}</b></span><br>'
             f'<span style="color:#EAF2FF">{safe_message}</span></p>'
@@ -934,6 +939,37 @@ class MainWindow(QWidget):
         else:
             QMessageBox.warning(self, "NOVA Google sign-in", message)
 
+    def _refresh_key_rows(self):
+        """Show whether a key is saved, masked, with one action to change it."""
+        for name, widgets in getattr(self, "key_rows", {}).items():
+            saved = bool(get_secret(name))
+            widgets["state"].setText(widgets["label"] + " · " + describe(name))
+            widgets["replace"].setText("Replace" if saved else "Add key")
+            widgets["clear"].setVisible(saved)
+
+    def _clear_key(self, name, label):
+        """One action, no confirmation maze: remove it and say what happens next."""
+        delete_secret(name)
+        self._refresh_key_rows()
+        remaining = [other for other in ("GROQ_API_KEY", "GEMINI_API_KEY")
+                     if other != name and get_secret(other)]
+        message = (label + " key removed from this PC. "
+                   + ("NOVA will use " + ("the other cloud key" if remaining
+                                          else "its own brain on this PC")
+                      + " for now; nothing else was changed."))
+        self.provider_label.setText(
+            "FREE CLOUD BRAIN READY · GROQ" if "GROQ_API_KEY" in remaining else
+            "FREE CLOUD BRAIN READY · GEMINI" if remaining else
+            "NOVA'S OWN BRAIN · LOCAL · NO KEY NEEDED")
+        self.status.setText(message)
+        QMessageBox.information(self, label + " key removed", message)
+
+    def clear_groq_key(self):
+        self._clear_key("GROQ_API_KEY", "Groq")
+
+    def clear_gemini_key(self):
+        self._clear_key("GEMINI_API_KEY", "Gemini")
+
     def configure_groq_key(self):
         """Store a user-supplied Groq key in the OS credential vault."""
         QDesktopServices.openUrl(QUrl("https://console.groq.com/keys"))
@@ -959,6 +995,8 @@ class MainWindow(QWidget):
         self.cloud_permission_button.setVisible(True)
         self.provider_label.setText("Groq cloud brain connected · automatic replies")
         self.groq_setup_button.setVisible(False)
+        if hasattr(self, "_refresh_key_rows"):
+            self._refresh_key_rows()
         self.status.setText("Groq credential saved securely · automatic routing enabled.")
         QMessageBox.information(
             self,
@@ -992,6 +1030,8 @@ class MainWindow(QWidget):
         self.cloud_permission_button.setVisible(True)
         self.provider_label.setText("Gemini cloud brain connected · automatic replies")
         self.gemini_setup_button.setVisible(False)
+        if hasattr(self, "_refresh_key_rows"):
+            self._refresh_key_rows()
         self.status.setText("Gemini credential saved securely · automatic routing enabled.")
         QMessageBox.information(
             self,
@@ -4669,7 +4709,10 @@ class MainWindow(QWidget):
 
         layout.addWidget(self._section("Brain"))
         status = provider_status()
-        if status.get("local_brain_ready"):
+        if status.get("groq_unreadable") or status.get("gemini_unreadable"):
+            provider_message = ("Your saved key could not be read on this PC or Windows "
+                                "account · using NOVA's own brain")
+        elif status.get("local_brain_ready"):
             provider_message = "NOVA's own brain · on this PC · no key"
         elif status.get("groq_configured"):
             provider_message = "Groq · connected · free tier"
@@ -4689,18 +4732,38 @@ class MainWindow(QWidget):
         cloud_heading.setObjectName("muted")
         layout.addWidget(cloud_heading)
         key_row = QHBoxLayout()
-        groq_button = QPushButton("Groq key")
-        groq_button.clicked.connect(self.configure_groq_key)
-        gemini_button = QPushButton("Gemini key")
-        gemini_button.clicked.connect(self.configure_gemini_key)
+        self.key_rows = {}
+        for label, name, configure, clear in (
+            ("Groq", "GROQ_API_KEY", self.configure_groq_key, self.clear_groq_key),
+            ("Gemini", "GEMINI_API_KEY", self.configure_gemini_key, self.clear_gemini_key),
+        ):
+            row = QHBoxLayout()
+            state = QLabel(label + " · " + describe(name))
+            state.setObjectName("muted")
+            state.setWordWrap(True)
+            row.addWidget(state, 1)
+            replace_button = QPushButton("Replace" if get_secret(name) else "Add key")
+            replace_button.clicked.connect(configure)
+            row.addWidget(replace_button)
+            clear_button = QPushButton("Clear")
+            clear_button.setToolTip("Remove this key from this PC. Nothing else changes.")
+            clear_button.clicked.connect(clear)
+            clear_button.setVisible(bool(get_secret(name)))
+            row.addWidget(clear_button)
+            layout.addLayout(row)
+            self.key_rows[name] = {"state": state, "replace": replace_button,
+                                   "clear": clear_button, "label": label}
+        storage_note = QLabel("Keys are stored " + storage_kind()
+                              + ", never in a settings file and never in a log.")
+        storage_note.setObjectName("muted")
+        storage_note.setWordWrap(True)
+        layout.addWidget(storage_note)
         check_button = QPushButton("Check everything")
         check_button.setToolTip(
             "Key, model, microphone, speakers, wake word and memory, each with the "
             "one line to fix it."
         )
         check_button.clicked.connect(self.show_health_check)
-        key_row.addWidget(groq_button)
-        key_row.addWidget(gemini_button)
         key_row.addWidget(check_button)
         key_row.addStretch()
         layout.addLayout(key_row)

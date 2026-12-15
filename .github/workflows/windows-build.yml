@@ -188,6 +188,27 @@ jobs:
             Windows installer for NOVA, built by GitHub Actions on `windows-latest`
             with Python 3.12, after the full test suite passed.
 
+            **What changed in this build (0.11.0)**
+
+            - **Keys are handled like keys.** A pasted cloud key goes into the Windows
+              Credential Manager, which is DPAPI-encrypted and tied to his Windows account.
+              If that vault is unavailable, NOVA encrypts the key itself with DPAPI into a
+              file in his profile. If neither is available it refuses to save the key rather
+              than writing it to a text file, and it says so.
+            - **A key cannot reach anything NOVA writes.** A scrubber sits on every log
+              handler, on the audit log, on the diagnostics report and on the chat transcript,
+              and it removes both key-shaped strings and the exact values NOVA holds. A key
+              pasted into the chat box is replaced before it is displayed or saved.
+            - **Settings shows the key state, not the key.** "Groq · saved · ••••abcd ·
+              encrypted for this Windows account", with Replace and Clear as single actions.
+              A short value is masked completely.
+            - **A key that cannot be opened here is reported, not fatal.** If the stored key
+              was encrypted by another Windows account or another PC, NOVA says the key cannot
+              be read on this machine and answers with its own local brain instead of failing.
+            - New tests use a fake key and then look for it in the log file, the audit log,
+              the transcript and the diagnostics report, and finally walk every file NOVA
+              writes; the suite fails if the key appears in any of them.
+
             **What changed in this build (0.10.0)**
 
             - **One brain, no menu.** He does not pick a size any more. One button installs all

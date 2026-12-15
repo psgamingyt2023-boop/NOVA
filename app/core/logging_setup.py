@@ -1,6 +1,8 @@
 """Local rotating crash and diagnostic logging for NOVA."""
 import logging
 from logging.handlers import RotatingFileHandler
+
+from app.core import secret_guard
 import os
 from pathlib import Path
 import sys
@@ -31,6 +33,10 @@ def configure_logging():
         )
     except OSError:
         logging.basicConfig(level=logging.WARNING)
+
+    # A key must never reach a log line, including one formatted inside an
+    # exception message. The filter rewrites records before any handler sees them.
+    secret_guard.install_log_scrub()
 
     previous_hook = sys.excepthook
 

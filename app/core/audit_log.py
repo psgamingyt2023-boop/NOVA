@@ -33,10 +33,16 @@ _SECRET_PATTERNS = (
 
 
 def redact(value: Any) -> str:
-    """Mask anything that looks like a credential."""
+    """Mask anything that looks like a credential, and any key NOVA has seen."""
     text = str(value if value is not None else "")
     for pattern, replacement in _SECRET_PATTERNS:
         text = pattern.sub(replacement, text)
+    try:
+        from app.core import secret_guard
+
+        text = secret_guard.scrub(text)
+    except Exception:                                          # noqa: BLE001
+        pass
     return text
 
 

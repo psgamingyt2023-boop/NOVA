@@ -762,6 +762,54 @@ def test_an_offer_nova_makes_is_in_the_chat_and_in_the_log_first(tmp_path, monke
         app.processEvents()
 
 
+def test_a_saved_key_is_masked_and_can_be_cleared_in_one_action(monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+
+    from app.core import credentials, secret_guard
+
+    class FakeKeyring:
+        def __init__(self):
+            self.values = {}
+
+        def set_password(self, service, name, value):
+            self.values[(service, name)] = value
+
+        def get_password(self, service, name):
+            return self.values.get((service, name))
+
+        def delete_password(self, service, name):
+            self.values.pop((service, name), None)
+
+    ring = FakeKeyring()
+    monkeypatch.setattr(credentials, "_keyring", lambda: ring)
+    monkeypatch.setattr(credentials, "_dpapi_available", lambda: False)
+    monkeypatch.setattr(QMessageBox, "information", lambda *a, **k: None)
+    key = "gsk_UI00000000000000000000000000000000000000000000000000007777"
+    credentials.set_secret("GROQ_API_KEY", key)
+
+    app, window = _open_window()
+    try:
+        window._refresh_key_rows()
+        app.processEvents()
+        row = window.key_rows["GROQ_API_KEY"]
+        text = row["state"].text()
+        assert key not in text, "the key itself must never be shown"
+        assert "••••7777" in text
+        assert not row["clear"].isHidden(), "clearing must be one action"
+        assert row["replace"].text() == "Replace"
+
+        window.clear_groq_key()
+        app.processEvents()
+        assert credentials.get_secret("GROQ_API_KEY") is None
+        assert "not set" in row["state"].text()
+        assert row["clear"].isHidden()
+        assert row["replace"].text() == "Add key"
+    finally:
+        secret_guard.forget_all()
+        window.close()
+        app.processEvents()
+
+
 def test_the_diagnostics_include_novas_own_brain():
     from app.core import health
 

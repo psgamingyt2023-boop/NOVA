@@ -13,7 +13,7 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 from app.core.personality import SYSTEM_PERSONALITY
-from app.core.credentials import get_secret
+from app.core.credentials import get_secret, read_error
 from app.core.resilience import summarize_failures
 
 
@@ -185,6 +185,8 @@ def provider_status():
         "openai_configured": bool(get_secret("OPENAI_API_KEY")),
         "gemini_configured": bool(get_secret("GEMINI_API_KEY")),
         "groq_configured": bool(get_secret("GROQ_API_KEY")),
+        "groq_unreadable": bool(read_error("GROQ_API_KEY")),
+        "gemini_unreadable": bool(read_error("GEMINI_API_KEY")),
         "openrouter_configured": bool(get_secret("OPENROUTER_API_KEY")),
         "local_brain_ready": local_brain_ready(),
         "openrouter_model_configured": bool(openrouter_model_candidates()),
