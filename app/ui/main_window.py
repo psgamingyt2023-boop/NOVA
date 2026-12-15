@@ -549,11 +549,8 @@ class MainWindow(QWidget):
         title = QLabel("NOVA")
         title.setFont(QFont("Segoe UI", 22, QFont.Weight.DemiBold))
         title.setStyleSheet("color: #EAF7FF; letter-spacing: 4px;")
-        sub = QLabel("YOUR DESKTOP AI COMPANION")
-        sub.setObjectName("muted")
         header.addWidget(title)
         header.addStretch()
-        header.addWidget(sub)
         self.menu_button = QPushButton("☰")
         self.menu_button.setFixedWidth(46)
         self.menu_button.setToolTip("NOVA tools and settings")
@@ -4767,15 +4764,28 @@ class MainWindow(QWidget):
         self.update_button = QPushButton("Check for updates")
         self.update_button.clicked.connect(self.check_for_updates)
         row.addWidget(self.update_button)
+        row.addStretch()
+        layout.addLayout(row)
+        self.update_progress = QProgressBar()
+        self.update_progress.setVisible(False)
+        layout.addWidget(self.update_progress)
+
+        # Everything about the cloud update lives in its own block, under Advanced,
+        # because it is setup he does once and then never touches.
+        self.ota_block = QWidget()
+        ota_layout = QVBoxLayout(self.ota_block)
+        ota_layout.setContentsMargins(0, 0, 0, 0)
+        ota_layout.setSpacing(6)
         self.ota_worker = None
+        ota_button_row = QHBoxLayout()
         self.ota_button = QPushButton("Update yourself from Firebase")
         self.ota_button.setToolTip(
             "Checks the manifest in your own bucket, downloads only the files that "
             "changed, and keeps the previous release for a rollback.")
         self.ota_button.clicked.connect(self.update_from_firebase)
-        row.addWidget(self.ota_button)
-        row.addStretch()
-        layout.addLayout(row)
+        ota_button_row.addWidget(self.ota_button)
+        ota_button_row.addStretch()
+        ota_layout.addLayout(ota_button_row)
         ota_row = QHBoxLayout()
         self.ota_manifest_input = QLineEdit(
             self.settings.value("updates/manifest_url", "", str) or "")
@@ -4791,16 +4801,13 @@ class MainWindow(QWidget):
             "Windows account, never in a settings file and never in a log.")
         self.ota_account_button.clicked.connect(self.store_firebase_account)
         ota_row.addWidget(self.ota_account_button)
-        layout.addLayout(ota_row)
+        ota_layout.addLayout(ota_row)
         self.ota_status = QLabel(
             "Firebase update: " + ("account stored" if get_secret(
                 "FIREBASE_SERVICE_ACCOUNT") else "no account stored yet"))
         self.ota_status.setObjectName("muted")
         self.ota_status.setWordWrap(True)
-        layout.addWidget(self.ota_status)
-        self.update_progress = QProgressBar()
-        self.update_progress.setVisible(False)
-        layout.addWidget(self.update_progress)
+        ota_layout.addWidget(self.ota_status)
 
     def store_firebase_account(self):
         """Take the service-account JSON and keep it encrypted on this PC."""
@@ -5359,9 +5366,25 @@ class MainWindow(QWidget):
         layout.addWidget(self.settings_provider_label)
         self._build_brain_section(layout)
         self._build_update_section(layout)
+        check_row = QHBoxLayout()
+        check_button = QPushButton("Check everything")
+        check_button.setToolTip(
+            "Key, model, microphone, speakers, wake word and memory, each with the "
+            "one line to fix it."
+        )
+        check_button.clicked.connect(self.show_health_check)
+        check_row.addWidget(check_button)
+        check_row.addStretch()
+        layout.addLayout(check_row)
+
+        # Cloud keys, permissions and the rest of the setup live under Advanced.
+        self.cloud_keys_block = QWidget()
+        cloud_layout = QVBoxLayout(self.cloud_keys_block)
+        cloud_layout.setContentsMargins(0, 0, 0, 0)
+        cloud_layout.setSpacing(6)
         cloud_heading = QLabel("Or use a cloud key (optional)")
         cloud_heading.setObjectName("muted")
-        layout.addWidget(cloud_heading)
+        cloud_layout.addWidget(cloud_heading)
         key_row = QHBoxLayout()
         self.key_rows = {}
         for label, name, configure, clear in (
@@ -5381,29 +5404,23 @@ class MainWindow(QWidget):
             clear_button.clicked.connect(clear)
             clear_button.setVisible(bool(get_secret(name)))
             row.addWidget(clear_button)
-            layout.addLayout(row)
+            cloud_layout.addLayout(row)
             self.key_rows[name] = {"state": state, "replace": replace_button,
                                    "clear": clear_button, "label": label}
         storage_note = QLabel("Where a key goes: " + storage_kind()
                               + ". Never a settings file, never a log.")
         storage_note.setObjectName("muted")
         storage_note.setWordWrap(True)
-        layout.addWidget(storage_note)
-        check_button = QPushButton("Check everything")
-        check_button.setToolTip(
-            "Key, model, microphone, speakers, wake word and memory, each with the "
-            "one line to fix it."
-        )
-        check_button.clicked.connect(self.show_health_check)
-        key_row.addWidget(check_button)
+        cloud_layout.addWidget(storage_note)
         permissions_button = QPushButton("Permissions")
         permissions_button.setToolTip(
             "Every Windows permission NOVA needs, its status, and the page that "
             "turns it on.")
         permissions_button.clicked.connect(self.show_permissions)
-        key_row.addWidget(permissions_button)
-        key_row.addStretch()
-        layout.addLayout(key_row)
+        permissions_row = QHBoxLayout()
+        permissions_row.addWidget(permissions_button)
+        permissions_row.addStretch()
+        cloud_layout.addLayout(permissions_row)
 
         mail_row = QHBoxLayout()
         mail_row.addWidget(QLabel("Mail folder"))
@@ -5607,6 +5624,8 @@ class MainWindow(QWidget):
         self.advanced_panel = QWidget()
         advanced = QVBoxLayout(self.advanced_panel)
         advanced.setSpacing(10)
+        advanced.addWidget(self.cloud_keys_block)
+        advanced.addWidget(self.ota_block)
 
         ensemble_row = QHBoxLayout()
         ensemble_row.addWidget(QLabel("Ensemble"))

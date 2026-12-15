@@ -188,7 +188,31 @@ jobs:
             Windows installer for NOVA, built by GitHub Actions on `windows-latest`
             with Python 3.12, after the full test suite passed.
 
-            **What changed in this build (0.13.0)**
+            **What changed in this build (0.14.0)**
+
+            - **Mail and calendar are real tools now.** Point NOVA at a folder of `.eml`
+              files or one `.mbox` export, and at an `.ics` file or a calendar link, and
+              the planner can search and read them. They are registered only when they are
+              configured, so a goal about mail either has the tool or says it cannot.
+            - **It looks before it calls a screen step done.** For anything that changes the
+              screen, NOVA takes a fingerprint and the window list before and after. No
+              change means the step failed, not that it worked.
+            - **Jobs that run on their own.** Say "every Monday at 9 summarise my week" once.
+              It becomes a job with a readable schedule, an on/off switch, its next run, and
+              what happened last time. A switched-off job never runs, and a due job goes
+              through the same planner, steps and audit log as a typed task.
+            - **Talking over NOVA stops it.** "Nova stop" or "Hey NOVA" while it is speaking
+              cuts the sentence, drops the queued line and goes back to listening. Anything
+              else heard while it talks is ignored, so it cannot stop itself.
+            - **A voice he can choose.** Settings lists every Windows voice actually
+              installed on the PC, including the Natural ones, and speaks with the chosen
+              one. A voice that has since been removed falls back rather than going silent.
+            - **Undo on every step that changes a file.** A move, a copy and a new folder
+              each write their way back before they run, and the run view has one button to
+              take the last one back. Undo never overwrites, and says why when it cannot.
+            - **Less to wade through.** The tagline is gone, and the cloud keys, the Firebase
+              update block, permissions, the ensemble, the models and the microphone all sit
+              under Advanced, closed until he opens it.
 
             - **It stops forgetting what he just said.** The last few turns and the open
               threads (what he said he would do, what NOVA said it would wait for) go into

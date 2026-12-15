@@ -44,6 +44,9 @@ class TaskPanel(QWidget):
         body = QHBoxLayout()
         self.runs = QListWidget()
         self.runs.setMaximumWidth(260)
+        # A long goal must wrap inside the list instead of running off the edge.
+        self.runs.setWordWrap(True)
+        self.runs.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.runs.currentItemChanged.connect(self._on_run_selected)
         body.addWidget(self.runs)
         right = QVBoxLayout()
