@@ -45,11 +45,18 @@ class Job:
     created_at: float = field(default_factory=time.time)
 
     def next_run(self, now: Optional[float] = None) -> float:
-        """When this job is next due, from its own schedule."""
-        now_dt = _local_time(now if now is not None else time.time())
+        """When this job is next due, from its own schedule.
+
+        The arithmetic stays on plain numbers and on differences between datetimes,
+        never on a conversion back to a timestamp: Windows raises OSError from both
+        datetime.timestamp() and the local-time conversion for some values, and a
+        schedule that was written down once can carry one of those forever.
+        """
+        now_ts = float(now if now is not None else time.time())
         if self.kind == INTERVAL:
             base = self.last_run or self.created_at
-            return max(base + self.every_minutes * 60, now_dt.timestamp())
+            return max(base + self.every_minutes * 60, now_ts)
+        now_dt = _local_time(now_ts)
         candidate = now_dt.replace(hour=self.hour, minute=self.minute, second=0,
                                    microsecond=0)
         if self.kind == WEEKLY:
@@ -57,7 +64,7 @@ class Job:
             candidate = candidate + timedelta(days=ahead)
         if candidate <= now_dt:
             candidate = candidate + timedelta(days=7 if self.kind == WEEKLY else 1)
-        return candidate.timestamp()
+        return now_ts + (candidate - now_dt).total_seconds()
 
     def describe(self) -> str:
         when = "%02d:%02d" % (self.hour, self.minute)
@@ -81,7 +88,10 @@ def _local_time(timestamp: float) -> datetime:
     try:
         return datetime.fromtimestamp(timestamp)
     except (OSError, OverflowError, ValueError):
-        return datetime.fromtimestamp(timestamp, tz=timezone.utc).astimezone()
+        # Windows refused the local conversion. This one is pure arithmetic and
+        # cannot fail; it reads the timestamp as UTC, which only matters for values
+        # no real clock has produced in decades.
+        return datetime(1970, 1, 1) + timedelta(seconds=float(timestamp))
 
 
 def parse_job(text: str) -> Optional[Job]:

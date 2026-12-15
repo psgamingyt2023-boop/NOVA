@@ -89,3 +89,24 @@ def test_a_timestamp_windows_refuses_still_gives_a_schedule(monkeypatch):
     job = jobs.Job(job_id="job-old", title="t", goal="g", kind=jobs.DAILY, hour=9)
     upcoming = job.next_run(1000.0)
     assert upcoming > 0
+
+
+def test_a_daily_job_survives_windows_refusing_both_conversions(monkeypatch):
+    """Windows can refuse datetime.timestamp() as well as the local conversion."""
+    real = jobs.datetime
+
+    class Flaky(real):
+        @classmethod
+        def fromtimestamp(cls, timestamp, tz=None):
+            if tz is None:
+                raise OSError(22, "Invalid argument")
+            # A Flaky instance, so that the conversion back also fails the way it
+            # does on Windows for a timestamp from before the epoch.
+            return cls(1970, 1, 1) + timedelta(seconds=float(timestamp))
+
+        def timestamp(self):
+            raise OSError(22, "Invalid argument")
+
+    monkeypatch.setattr(jobs, "datetime", Flaky)
+    job = jobs.Job(job_id="job-d", title="t", goal="g", kind=jobs.DAILY, hour=9)
+    assert job.next_run(1000.0) > 1000.0
