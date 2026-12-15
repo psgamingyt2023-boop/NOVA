@@ -133,6 +133,24 @@ def classify_sensitivity(kind, content, relationship=""):
     return "normal"
 
 
+def _clause(text, limit=40):
+    """The part of a sentence that belongs to the fact, not the rest of the chat."""
+    body = str(text or "").strip(" .,!")
+    cut = re.split(r"\b(?:and|but|because|so|then|tonight|today|tomorrow|yesterday|"
+                   r"right now|now|rn|though|actually|anymore|any more)\b", body, maxsplit=1,
+                   flags=re.IGNORECASE)[0]
+    cut = cut.strip(" .,!")
+    if len(cut) > limit:
+        cut = cut[:limit].rsplit(" ", 1)[0]
+    return cut
+
+
+def _place_note(text):
+    """A place named in the same sentence, so a person fact carries it."""
+    match = re.search(r"\bin\s+([A-Z][a-z]{2,20})", str(text or ""))
+    return (" (" + match.group(1) + ")") if match else ""
+
+
 def _tokens(text):
     return {word for word in re.findall(r"[a-z0-9']{3,}", _clean(text).casefold())}
 
@@ -217,6 +235,15 @@ class PersonalMemory:
         subject_key = _clean(subject).casefold()
         with self._connect() as connection:
             if kind in ("person", "place") and subject_key:
+                row = connection.execute(
+                    "SELECT * FROM records WHERE kind = ? AND lower(subject) = ? "
+                    "ORDER BY id DESC LIMIT 1", (kind, subject_key)
+                ).fetchone()
+                if row:
+                    return dict(row)
+            if kind in ("preference", "commitment", "thread") and subject_key:
+                # A changed fact about the same thing replaces the old one: one
+                # row for "likes biryani", not one per mention.
                 row = connection.execute(
                     "SELECT * FROM records WHERE kind = ? AND lower(subject) = ? "
                     "ORDER BY id DESC LIMIT 1", (kind, subject_key)
@@ -509,7 +536,14 @@ class PersonalMemory:
 
     # -- capture -----------------------------------------------------------
     def capture_from_message(self, text, source="said", source_ref=""):
-        """Pull structured facts out of one message. Automatic, quiet, careful."""
+        """Pull the few facts worth keeping out of one message.
+
+        What it stores is a short fact, not the sentence it came from: "likes
+        biryani", "his sister is named Priya", "has to call the bank". The raw
+        conversation stays in the conversation store, separate from this. A fact
+        that changes is updated in place, so ten mentions of the same preference
+        leave one row, not ten.
+        """
         raw = _clean(text)
         if looks_like_noise(raw):
             return []
@@ -519,8 +553,11 @@ class PersonalMemory:
         captured = []
 
         def add(kind, content, subject="", context=""):
+            body = str(content).strip(" .,!")
+            if len(body) < 4:
+                return
             try:
-                record = self.remember(kind, content, subject=subject, context=context,
+                record = self.remember(kind, body, subject=subject, context=context,
                                        source=source, source_ref=source_ref)
             except (ValueError, sqlite3.DatabaseError):
                 log.exception("Could not record %s", kind)
@@ -533,58 +570,91 @@ class PersonalMemory:
             value,
         ):
             relationship, name = match.group(1), match.group(2)
-            add("person", value[:240], subject=name or relationship, context=relationship)
+            before = value[:match.start()].rstrip()
+            named_before = bool(re.search(r"[A-Z][a-z]+\s+is$", before))
+            if name:
+                add("person", "%s is his %s%s" % (name, relationship, _place_note(value)),
+                    subject=name, context=relationship)
+            elif not named_before:
+                add("person", "has a %s" % relationship, subject=relationship,
+                    context=relationship)
 
         for match in re.finditer(NAME + r"\s+is\s+my\s+" + RELATIONSHIPS, value):
-            add("person", value[:240], subject=match.group(1), context=match.group(2))
+            add("person", "%s is his %s%s" % (match.group(1), match.group(2),
+                                              _place_note(value)),
+                subject=match.group(1), context=match.group(2))
 
-        for match in re.finditer(
-            r"\b(?:my|our)\s+(home|school|college|hostel|flat|office)\b(?:\s+is\s+(.{3,80}))?",
-            value, re.IGNORECASE,
-        ):
-            add("place", value[:240], subject=match.group(1).casefold(),
-                context=match.group(1).casefold())
-        for match in re.finditer(r"\bi\s+(?:live|stay)\s+in\s+(.{2,60})", value, re.IGNORECASE):
-            add("place", value[:240], subject=match.group(1).strip(" .,!"), context="home")
+        for match in re.finditer(r"\bi\s+(?:live|stay)\s+in\s+(.{2,60})", value,
+                                 re.IGNORECASE):
+            place = match.group(1).strip(" .,!")
+            add("place", "lives in " + place, subject="home", context="home")
         for match in re.finditer(r"\bi\s+(?:study|go to school)\s+(?:at|in)\s+(.{2,60})",
                                  value, re.IGNORECASE):
-            add("place", value[:240], subject=match.group(1).strip(" .,!"), context="school")
+            place = match.group(1).strip(" .,!")
+            add("place", "studies at " + place, subject="school", context="school")
+        for match in re.finditer(
+            r"\b(?:my|our)\s+(home|school|college|hostel|flat|office)\s+is\s+(.{3,80})",
+            value, re.IGNORECASE,
+        ):
+            add("place", "%s is %s" % (match.group(1).casefold(), match.group(2).strip(" .,!")),
+                subject=match.group(1).casefold(), context=match.group(1).casefold())
 
         for match in re.finditer(
             r"\bi\s+(?:really\s+|kind of\s+|honestly\s+)?"
-            r"(love|like|hate|prefer|can't stand|cannot stand|enjoy)\s+(.{3,120})",
+            r"(love|like|hate|prefer|can't stand|cannot stand|enjoy|"
+            r"don't like|do not like|don't love|do not love)\s+(.{3,80})",
             value, re.IGNORECASE,
         ):
-            add("preference", value[:240], subject=match.group(1).casefold())
+            verb = match.group(1).casefold()
+            thing = _clause(match.group(2))
+            negative = verb in ("hate", "can't stand", "cannot stand", "don't like",
+                                "do not like", "don't love", "do not love")
+            add("preference", "%s %s" % ("does not like" if negative else
+                                         "prefers" if verb == "prefer" else "likes", thing),
+                subject=thing.casefold()[:60])
 
         for match in re.finditer(
             r"\bi(?:'m| am)\s+(working on|trying to|building|learning|stuck on|"
-            r"writing|fixing|debugging)\s+(.{3,160})",
-            value, re.IGNORECASE,
+            r"writing|fixing|debugging)\s+(.{3,120})", value, re.IGNORECASE,
         ):
-            add("thread", value[:240], subject=match.group(1).casefold())
+            add("thread", "%s %s" % (match.group(1).casefold(), match.group(2).strip(" .,!")),
+                subject=match.group(2).casefold()[:60])
 
         for match in re.finditer(
-            r"\bi\s+(?:have to|need to|must|promised|said i would|said i'd|gotta)\s+(.{3,160})",
+            r"\bi\s+(?:have to|need to|must|promised|said i would|said i'd|gotta)\s+(.{3,120})",
             value, re.IGNORECASE,
         ):
-            add("commitment", value[:240], subject="due")
-
-        if re.search(r"\btoday\b|\baaj\b", value.casefold()):
-            add("day", value[:240])
+            add("commitment", "has to " + match.group(1).strip(" .,!"), subject="due")
 
         for match in re.finditer(
             r"\bi(?:'m| am| feel)\s+(?:really\s+|so\s+|very\s+)?"
-            r"(tired|exhausted|stressed|overwhelmed|done|fed up|low|anxious|happy|"
-            r"good|okay|great|sad|angry|worried)\b",
-            value, re.IGNORECASE,
+            r"(tired|exhausted|stressed|overwhelmed|fed up|low|anxious|happy|"
+            r"sad|angry|worried)\b", value, re.IGNORECASE,
         ):
-            add("state", value[:240], subject="mood")
+            add("state", "felt " + match.group(1).casefold(), subject="mood")
 
         for match in re.finditer(
-            r"\bi(?:'m| am)\s+(?:a|an)?\s*(.{3,80})", value, re.IGNORECASE
+            r"\bi\s+(?:am|'m)\s+(?:a|an)\s+([a-z][a-z ]{2,40})", value,
+            re.IGNORECASE,
         ):
-            add("self", value[:240], subject="about him")
+            role = _clause(match.group(1))
+            if role:
+                add("self", "is a " + role, subject="about him")
+
+        # Health is a fact worth keeping and never worth sharing: the content
+        # keeps the word that makes it sensitive, and nothing else.
+        for match in re.finditer(
+            r"\b(hospital|doctor|medicine|surgery|diagnosed|fever|migraine|"
+            r"depression|depressed|therapy|anxiety|anxious|ill|sick)\b", value,
+            re.IGNORECASE,
+        ):
+            add("state", "mentioned " + match.group(1).casefold(), subject="health")
+
+        for match in re.finditer(r"\bi(?:'m| am)\s+(\d{1,2})\b", value, re.IGNORECASE):
+            add("self", "is " + match.group(1), subject="age")
+
+        if re.search(r"\btoday\b|\baaj\b", value.casefold()):
+            add("day", value.strip(" .,!")[:60], subject="today")
 
         return captured
 

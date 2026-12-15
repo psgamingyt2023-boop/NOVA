@@ -65,8 +65,9 @@ def test_a_state_row_records_what_he_said_not_a_guess(store):
 def test_secrets_are_scrubbed_before_storage(store):
     store.capture_from_message("I'm testing with key sk-abcdef1234567890abcd and it fails")
     stored = " ".join(row["content"] for row in store.all(allow=("normal", "personal", "sensitive")))
+    # Nothing worth keeping in a sentence that is only a key, and never the key.
     assert "sk-abcdef1234567890abcd" not in stored
-    assert "[removed]" in stored
+    assert stored.strip() == ""
 
 
 def test_a_card_number_never_reaches_the_store(store):
