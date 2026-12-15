@@ -8,7 +8,37 @@ from PySide6.QtCore import QThread, Signal
 
 class BrainInstallWorker(QThread):
     progress = Signal(int, int)          # done, total (0 when unknown)
-    completed = Signal(str)              # the model label
+    current = Signal(str)                # the model being fetched right now
+    completed = Signal(str)              # what was installed
+    failed = Signal(str)
+
+    def __init__(self, model_key="all", base=None, parent=None):
+        super().__init__(parent)
+        self.model_key = str(model_key or "all")
+        self.base = base
+
+    def run(self):
+        from app.intelligence import local_brain
+
+        try:
+            self.progress.emit(0, 0)
+            local_brain.install_server(self.base, self.progress.emit)
+            if self.model_key == "all":
+                models = local_brain.install_all(
+                    self.base, self.progress.emit, self.current.emit)
+                self.completed.emit(", ".join(model.label for model in models))
+                return
+            model = local_brain.install_model(
+                self.model_key, self.base, self.progress.emit)
+            self.completed.emit(model.label)
+        except Exception as error:                             # noqa: BLE001
+            self.failed.emit(f"{type(error).__name__}: {error}")
+
+
+class BrainSpeedWorker(QThread):
+    """Start the model once and time a short answer, so he sees the trade."""
+
+    completed = Signal(str, float)       # model key, tokens per second
     failed = Signal(str)
 
     def __init__(self, model_key="fast", base=None, parent=None):
@@ -20,10 +50,22 @@ class BrainInstallWorker(QThread):
         from app.intelligence import local_brain
 
         try:
-            self.progress.emit(0, 0)
-            local_brain.install_server(self.base, self.progress.emit)
-            model = local_brain.install_model(
-                self.model_key, self.base, self.progress.emit)
-            self.completed.emit(model.label)
+            model = local_brain.MODELS.get(self.model_key)
+            if model is None or not local_brain.is_installed(model, self.base):
+                self.failed.emit("That model is not installed.")
+                return
+            brain = local_brain.LocalBrain(model=model, base=self.base)
+            if not brain.start(timeout=180):
+                self.failed.emit("The model did not start, so it could not be timed.")
+                return
+            try:
+                rate = local_brain.measure_speed(brain)
+            finally:
+                brain.stop()
+            if rate <= 0:
+                self.failed.emit("The model answered nothing, so there was nothing to time.")
+                return
+            local_brain.save_speed(model.key, rate, self.base)
+            self.completed.emit(model.key, rate)
         except Exception as error:                             # noqa: BLE001
             self.failed.emit(f"{type(error).__name__}: {error}")

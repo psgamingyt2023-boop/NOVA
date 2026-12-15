@@ -188,6 +188,29 @@ jobs:
             Windows installer for NOVA, built by GitHub Actions on `windows-latest`
             with Python 3.12, after the full test suite passed.
 
+            **What changed in this build (0.10.0)**
+
+            - **One brain, no menu.** He does not pick a size any more. One button installs all
+              three (1.5B, 3B, 7B, 7.4 GB together), each file checked against its own SHA-256,
+              and then the app chooses per question: a greeting or a one-liner to the 1.5B, an
+              ordinary question to the 3B, and anything that asks why, plans, writes code,
+              brings back something he said before, or follows a correction to the 7B. The
+              reason is printed under the answer instead of hidden.
+            - **Speculative decoding.** When the 7B is answering and the machine has room for
+              both, the 1.5B drafts tokens ahead and the 7B checks them. It is only switched on
+              when both models fit in free memory, so it never trades a crash for speed.
+            - **Memory guard that speaks.** Before loading, NOVA reads free memory. If the 7B
+              would not fit, it says so in the transcript and answers with the 3B (or the 1.5B)
+              rather than failing the turn or quietly thrashing.
+            - **A measured speed, not a claim.** Settings can time a short answer on this CPU
+              and record tokens per second per size, so the trade is a number he can see.
+            - **NOVA starts a turn on its own, within limits he can see.** Two grounded sources:
+              a sentence of his with a time on it ("remind me to...", "I'll... tomorrow") and a
+              new file in Documents. Each offer quotes its evidence, is offered once and never
+              again, at most twice a day and never within 90 minutes of the last, is written to
+              the audit log before it is shown, and has a "What NOVA said first" button that
+              lists every one of them. The existing Proactive switch turns the whole thing off.
+
             **What changed in this build (0.9.0)**
 
             - **NOVA answers out loud again.** It spoke "Haan?" when the wake word fired, the

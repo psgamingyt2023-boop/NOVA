@@ -609,17 +609,58 @@ def test_a_long_fix_line_wraps_instead_of_running_off_the_edge():
         app.processEvents()
 
 
-def test_the_brain_section_offers_one_download_and_says_what_it_costs():
+def test_the_brain_is_one_button_and_no_choice_about_tiers():
+    from app.intelligence import local_brain
+
     app, window = _open_window()
     try:
-        text = window.brain_status.text()
-        assert "one-time download" in text or "no key" in text
-        assert window.brain_install_button.text().startswith("Install the offline brain")
+        # Every size is listed with what it costs and what it cannot do, and no
+        # row asks him to pick one: the app routes each turn itself.
+        assert set(window.brain_rows) == set(local_brain.MODEL_ORDER)
+        for key in local_brain.MODEL_ORDER:
+            model = local_brain.MODELS[key]
+            state = window.brain_rows[key]["state"].text()
+            assert "installed" in state or "not installed" in state
+            assert "GB" in model.gigabytes
+        assert "button" not in window.brain_rows["fast"]
+        assert "Install NOVA's brain" in window.brain_install_button.text()
         assert "GB" in window.brain_install_button.text()
-        assert window.brain_progress.isHidden()
+        assert window.brain_install_button.toolTip().count("no key") == 1
+        # The biggest tier is the one he asked for, and it is never the default.
+        assert local_brain.MODELS["big"].bytes > 4 * 1024 ** 3
+        assert local_brain.DEFAULT_MODEL == "fast"
+        # Every tier says plainly what it cannot do.
+        assert all("human-level" in local_brain.MODELS[key].ability or
+                   "not human level" in local_brain.MODELS[key].ability
+                   for key in local_brain.MODEL_ORDER)
     finally:
         window.close()
         app.processEvents()
+
+
+def test_a_model_that_does_not_fit_is_named_and_a_smaller_one_is_used(tmp_path):
+    from app.intelligence import local_brain
+
+    for key in local_brain.MODEL_ORDER:
+        model = local_brain.MODELS[key]
+        for part, path in zip(model.parts, local_brain.part_paths(model, tmp_path)):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"\0" * 4)
+            # Pretend the size matches without writing gigabytes.
+            object.__setattr__(part, "bytes", 4)
+    try:
+        chosen, reason = local_brain.pick_model("big", tmp_path, ram_gb=8.0)
+        assert chosen is not None
+        assert chosen.key != "big", "a model that does not fit was chosen anyway"
+        assert "needs about" in reason and "instead" in reason
+        chosen, reason = local_brain.pick_model("big", tmp_path, ram_gb=32.0)
+        assert chosen.key == "big"
+        assert reason == ""
+    finally:
+        for key in local_brain.MODEL_ORDER:
+            model = local_brain.MODELS[key]
+            for part in model.parts:
+                object.__setattr__(part, "bytes", part.bytes)
 
 
 def test_installing_the_brain_is_one_click_and_off_the_ui_thread(monkeypatch):
@@ -633,8 +674,9 @@ def test_installing_the_brain_is_one_click_and_off_the_ui_thread(monkeypatch):
         completed = _Signal()
         failed = _Signal()
         progress = _Signal()
+        current = _Signal()
 
-        def __init__(self, model_key="fast", base=None, parent=None):
+        def __init__(self, model_key="all", base=None, parent=None):
             self.model_key = model_key
             FakeWorker.requested = model_key
 
@@ -647,11 +689,51 @@ def test_installing_the_brain_is_one_click_and_off_the_ui_thread(monkeypatch):
     monkeypatch.setattr(main_window_module, "BrainInstallWorker", FakeWorker)
     app, window = _open_window()
     try:
-        assert window.install_local_brain("fast") is True
-        assert FakeWorker.requested == "fast"
+        assert window.install_local_brain() is True
+        assert FakeWorker.requested == "all", "one press installs every size"
         assert FakeWorker.started
         assert "Downloading" in window.brain_status.text()
         assert not window.brain_progress.isHidden()
+    finally:
+        window.close()
+        app.processEvents()
+
+
+def test_an_offer_nova_makes_is_in_the_chat_and_in_the_log_first(tmp_path, monkeypatch):
+    from app.core.care_plan import CarePlan
+
+    app, window = _open_window()
+    try:
+        plan = CarePlan(tmp_path / "care.sqlite3")
+        plan.remember("Remind me to call the bank tomorrow.")
+        # Make the promise due now, so the tick has something to offer.
+        from datetime import datetime
+
+        plan._db.execute("UPDATE promises SET due_at = ?",
+                         ((datetime.now()).isoformat(timespec="seconds"),))
+        plan._db.commit()
+        window.care_plan = plan
+        window.proactive.set_mode("normal")
+        before = len(window.audit.recent(200))
+        window._offer_from_care_plan()
+        app.processEvents()
+        recorded = window.audit.recent(200)
+        assert len(recorded) == before + 1, "the offer must be in the log"
+        assert recorded[-1]["action"] == "spoke_first"
+        assert "call the bank" in recorded[-1]["detail"]
+        # And it is never offered a second time.
+        window._offer_from_care_plan()
+        app.processEvents()
+        assert len(window.audit.recent(200)) == before + 1
+        # The switch is real: off means it says nothing at all.
+        plan.remember("I'll send the invoice tomorrow.")
+        plan._db.execute("UPDATE promises SET due_at = ?",
+                         ((datetime.now()).isoformat(timespec="seconds"),))
+        plan._db.commit()
+        window.proactive.set_mode("off")
+        window._offer_from_care_plan()
+        app.processEvents()
+        assert len(window.audit.recent(200)) == before + 1, "off must stay silent"
     finally:
         window.close()
         app.processEvents()
@@ -663,6 +745,6 @@ def test_the_diagnostics_include_novas_own_brain():
     check = health.check_local_brain(False, "")
     assert not check.ok
     assert "Settings" in check.action
-    assert "1 GB" in check.action
+    assert "GB" in check.action
     ready = health.check_local_brain(True, "NOVA Fast · on this CPU.")
     assert ready.ok

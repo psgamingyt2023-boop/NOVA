@@ -57,11 +57,12 @@ from app.core.learned_profile import PersonaStore
 from app.core.personal_memory import PersonalMemory
 from app.core.study import StudyStore, build_plan
 from app.core.care import CareEngine, MODES as CARE_MODES
+from app.core.care_plan import CarePlan
 from app.core.memory_extract import capture_in_background
 from app.core.session_context import (
     context_block, followup_thread_id, opening_line, open_threads,
 )
-from app.ui.brain_worker import BrainInstallWorker
+from app.ui.brain_worker import BrainInstallWorker, BrainSpeedWorker
 from app.ui.diagnostics_worker import DiagnosticsWorker
 from app.ui.health_dialog import HealthDialog
 from app.platform.windows_actions import open_allowed_target, parse_local_command
@@ -115,6 +116,10 @@ class MainWindow(QWidget):
             self.personal_memory,
             mode=self.settings.value("assistant/care_mode", "rarely", str) or "rarely",
         )
+        # Offers NOVA makes on its own: a promise he made with a time on it, or a
+        # file that just appeared. Each key is offered once, and every offer is
+        # written to the audit log before it is shown.
+        self.care_plan = CarePlan(Path(app_data) / "care_plan.sqlite3")
         # The record of everything NOVA does on its own, and the dial that keeps it
         # quiet. Both live in the app data folder so the user can open them.
         self.audit = AuditLog(default_audit_dir())
@@ -131,11 +136,21 @@ class MainWindow(QWidget):
         # How he talks, learned from his own messages, and the lines that match
         # what he is asking about now.
         self.persona = PersonaStore(self.app_data_dir / "persona.sqlite3")
+        # Which tier he chose last time, so the brain starts on the right one.
+        try:
+            from app.intelligence import local_brain as _local_brain
+
+            _local_brain.set_preferred(
+                self.settings.value("assistant/brain_model", "", str) or "")
+        except Exception:                                      # noqa: BLE001
+            pass
         self.repo_worker = None
         self.screenshot_worker = None
         self.screenshot_fix_worker = None
         self.diagnostics_worker = None
         self.brain_install_worker = None
+        self.brain_speed_worker = None
+        self._last_turn_corrected = False
         # Speech is a queue with a watchdog, so one stuck voice cannot silence the app.
         self._speech_queue = []
         self._speech_deadline = 0.0
@@ -1964,6 +1979,7 @@ class MainWindow(QWidget):
         self._save_chat()
         try:
             self.persona.observe("user", prompt)
+            self.care_plan.remember(prompt)
         except Exception:                                      # noqa: BLE001
             pass
         self.send_button.setEnabled(False)
@@ -1999,6 +2015,13 @@ class MainWindow(QWidget):
             persona_block, recalled = "", []
         if persona_block:
             memory_context = (persona_block + "\n\n" + memory_context).strip()
+        try:
+            from app.intelligence import local_brain as _brain
+
+            _brain.set_turn_signals(retrieved=bool(recalled), corrected=self._last_turn_corrected)
+        except Exception:                                      # noqa: BLE001
+            pass
+        self._last_turn_corrected = False
         if recalled:
             memory_context = (memory_context
                               + "\n\nThings he said before that match this:\n"
@@ -2270,10 +2293,28 @@ class MainWindow(QWidget):
         except Exception:                                      # noqa: BLE001
             pass
         self.status.setText("Ready · answered by " + str(provider or "NOVA"))
+        self._show_route_line(str(provider or ""))
         self.orb_status_label.setText("READY · RESPONSE COMPLETE")
         self._set_orb_state("idle")
         if self.speak_replies.isChecked():
             self.speak(answer)
+
+    def _show_route_line(self, provider):
+        """Say which size answered and why, on a line he can read and turn off."""
+        if not provider.startswith("NOVA Local"):
+            return
+        try:
+            from app.intelligence import local_brain
+
+            line = local_brain.last_route_line()
+        except Exception:                                      # noqa: BLE001
+            line = ""
+        if not line:
+            return
+        if hasattr(self, "brain_route_label"):
+            self.brain_route_label.setText(line)
+        if self.settings.value("assistant/brain_explain", True, bool):
+            self.status.setText(str(provider) + " · " + line)
 
     def on_fast_failed(self, message):
         self._streaming = False
@@ -4216,6 +4257,37 @@ class MainWindow(QWidget):
             self.refresh_memories()
 
 
+    def _care_plan_folder(self):
+        """Where NOVA is allowed to notice new files: his own Documents folder."""
+        folder = Path.home() / "Documents"
+        return folder if folder.is_dir() else None
+
+    def _offer_from_care_plan(self):
+        """One grounded offer, at most twice a day, written down before it is said."""
+        if self.proactive.mode() == "off":
+            return
+        if self.ai_worker and self.ai_worker.isRunning():
+            return
+        try:
+            offer = self.care_plan.next_offer(folder=self._care_plan_folder())
+        except Exception:                                      # noqa: BLE001
+            return
+        if offer is None:
+            return
+        # In the log first, so the list of things NOVA said first is always a
+        # complete file he can read, even if the window is closed a second later.
+        try:
+            self.audit.record("spoke_first", offer.evidence, "allow", offer.kind,
+                              detail=offer.text)
+        except Exception:                                      # noqa: BLE001
+            pass
+        self._append_chat("NOVA", offer.text)
+        self.chat_history.append({"role": "assistant", "content": offer.text})
+        self._save_chat()
+        if self.speak_replies.isChecked():
+            self.speak(offer.text)
+        self.status.setText("NOVA spoke first · " + offer.kind)
+
     # -- proactive conversation, spoken approval and the audit log ----------
     def refresh_personal_memories(self):
         if not hasattr(self, "personal_list"):
@@ -4291,6 +4363,26 @@ class MainWindow(QWidget):
                             + time.strftime("%H:%M", time.localtime(until)) + ".")
         self._record_code_activity("Proactive conversation snoozed for an hour")
 
+    def show_care_log(self):
+        """The offers NOVA made on its own, with their evidence, in plain text."""
+        try:
+            offers = self.care_plan.offered(50)
+        except Exception:                                      # noqa: BLE001
+            offers = []
+        if not offers:
+            lines = ["Nothing yet. NOVA only speaks first when there is a file or a "
+                     "sentence of yours behind it."]
+        else:
+            lines = []
+            for item in offers:
+                lines.append("%s · %s\n    %s" % (
+                    item.get("offered_at") or "", item.get("kind") or "",
+                    item.get("evidence") or ""))
+        QMessageBox.information(
+            self, "What NOVA said first",
+            "\n\n".join(lines) + "\n\nThe full record is in the audit log:\n"
+            + str(getattr(self.audit, "path", "")))
+
     def open_audit_log(self):
         path = self.audit.path
         if not path.exists():
@@ -4334,6 +4426,7 @@ class MainWindow(QWidget):
         started = datetime.now().astimezone() - timedelta(seconds=time.time() - self.session_started)
         line = self.care.due(session_started=started)
         if not line:
+            self._offer_from_care_plan()
             return
         self.care.mark_shown(line)
         self._append_chat("NOVA", line)
@@ -4367,52 +4460,98 @@ class MainWindow(QWidget):
 
     # -- NOVA's own brain --------------------------------------------------
     def _build_brain_section(self, layout):
+        """One brain, three sizes, no menu: the app decides per turn."""
         from app.intelligence import local_brain
 
         heading = QLabel("NOVA'S OWN BRAIN")
         heading.setObjectName("heading")
         layout.addWidget(heading)
-        self.brain_status = QLabel(local_brain.status_line())
+        self.brain_status = QLabel(local_brain.status_line(
+            preferred=self.settings.value("assistant/brain_model", "", str) or ""))
         self.brain_status.setObjectName("muted")
         self.brain_status.setWordWrap(True)
         layout.addWidget(self.brain_status)
 
-        row = QHBoxLayout()
-        fast = local_brain.MODELS["fast"]
-        smart = local_brain.MODELS["smart"]
+        speeds = local_brain.load_speeds()
+        self.brain_rows = {}
+        for key in local_brain.MODEL_ORDER:
+            model = local_brain.MODELS[key]
+            row = QHBoxLayout()
+            title = QLabel(model.label + " · " + model.gigabytes)
+            title.setStyleSheet("color: #DCEAFF;")
+            row.addWidget(title, 1)
+            speed = (speeds.get(key) or {}).get("tokens_per_second")
+            state = QLabel(
+                ("installed" + ((" · %.0f tokens/s" % float(speed)) if speed else ""))
+                if local_brain.is_installed(model) else "not installed")
+            state.setObjectName("muted")
+            row.addWidget(state)
+            layout.addLayout(row)
+            ability = QLabel(model.ability)
+            ability.setObjectName("muted")
+            ability.setWordWrap(True)
+            layout.addWidget(ability)
+            self.brain_rows[key] = {"state": state}
+
+        controls = QHBoxLayout()
         self.brain_install_button = QPushButton(
-            "Install the offline brain · " + fast.gigabytes)
+            "Install NOVA's brain · %.1f GB" % (local_brain.total_download_bytes() / (1024 ** 3)))
         self.brain_install_button.setToolTip(
-            fast.note + ". One download, then no key is ever needed to talk.")
-        self.brain_install_button.clicked.connect(lambda: self.install_local_brain("fast"))
-        self.brain_install_button.setVisible(not local_brain.installed_model())
-        bigger = QPushButton("Use the bigger one · " + smart.gigabytes)
-        bigger.setToolTip(smart.note)
-        bigger.clicked.connect(lambda: self.install_local_brain("smart"))
-        bigger.setVisible(local_brain.installed_model() is not None)
-        row.addWidget(self.brain_install_button)
-        row.addWidget(bigger)
-        row.addStretch()
-        layout.addLayout(row)
+            "All three sizes, downloaded once and checked against their own SHA-256. "
+            "After that the app picks the right one for every question and no key is needed.")
+        self.brain_install_button.clicked.connect(lambda: self.install_local_brain("all"))
+        self.brain_install_button.setVisible(not local_brain.installed_models())
+        controls.addWidget(self.brain_install_button)
+        self.brain_speed_button = QPushButton("Measure speed")
+        self.brain_speed_button.setToolTip(
+            "Time a short answer on this CPU and show tokens per second.")
+        self.brain_speed_button.clicked.connect(self.measure_brain_speed)
+        controls.addWidget(self.brain_speed_button)
+        controls.addStretch()
+        layout.addLayout(controls)
+
         self.brain_progress = QProgressBar()
         self.brain_progress.setVisible(False)
         layout.addWidget(self.brain_progress)
 
-    def install_local_brain(self, model_key="fast"):
+        # The routing decision for the last turn, in one readable line.
+        self.brain_route_label = QLabel("")
+        self.brain_route_label.setObjectName("muted")
+        self.brain_route_label.setWordWrap(True)
+        layout.addWidget(self.brain_route_label)
+
+    def _refresh_brain_rows(self):
+        from app.intelligence import local_brain
+
+        speeds = local_brain.load_speeds()
+        for key, widgets in getattr(self, "brain_rows", {}).items():
+            model = local_brain.MODELS[key]
+            label = "installed" if local_brain.is_installed(model) else "not installed"
+            speed = (speeds.get(key) or {}).get("tokens_per_second")
+            if speed:
+                label += " · %.0f tokens/s" % float(speed)
+            widgets["state"].setText(label)
+        if hasattr(self, "brain_install_button"):
+            self.brain_install_button.setVisible(not local_brain.installed_models())
+
+    def install_local_brain(self, model_key="all"):
+        """The one button: fetch every size, or nothing."""
         from app.intelligence import local_brain
 
         if self.brain_install_worker is not None and self.brain_install_worker.isRunning():
             return None
-        model = local_brain.MODELS.get(model_key) or local_brain.MODELS["fast"]
         self.brain_progress.setVisible(True)
         self.brain_progress.setRange(0, 0)
         self.brain_status.setText(
-            "Downloading " + model.label + ", " + model.gigabytes
-            + ". This is the only time NOVA needs the internet for its own brain.")
+            "Downloading NOVA's brain: all three sizes, %.1f GB, each checked against its "
+            "own SHA-256. This is the only time NOVA needs the internet for its own brain."
+            % (local_brain.total_download_bytes() / (1024 ** 3)))
         self.brain_install_button.setEnabled(False)
-        self.brain_install_worker = BrainInstallWorker(model_key, None, self)
+        self.brain_install_worker = BrainInstallWorker("all", None, self)
         self.brain_install_worker.progress.connect(self.on_brain_progress)
-        self.brain_install_worker.completed.connect(self.on_brain_installed)
+        self.brain_install_worker.current.connect(self.on_brain_current)
+        self.brain_install_worker.completed.connect(
+            lambda label, key="all": self.on_brain_installed(label, key))
         self.brain_install_worker.failed.connect(self.on_brain_install_failed)
         self.brain_install_worker.start()
         return True
@@ -4428,28 +4567,79 @@ class MainWindow(QWidget):
             self.brain_progress.setRange(0, 0)
             self.brain_status.setText("Starting the download...")
 
-    def on_brain_installed(self, label):
+    def on_brain_current(self, model_key):
+        from app.intelligence import local_brain
+
+        model = local_brain.MODELS.get(str(model_key))
+        if model is not None:
+            self.brain_status.setText(
+                "Downloading " + model.label + ", " + model.gigabytes + "...")
+
+    def on_brain_installed(self, label, model_key="all"):
         from app.intelligence import local_brain
 
         self.brain_progress.setVisible(False)
         self.brain_install_button.setEnabled(True)
+        self._refresh_brain_rows()
         self.brain_status.setText(local_brain.status_line())
         self._append_chat(
             "NOVA",
-            label + " is installed. From now on I answer with my own brain, on this PC, "
-            "with no key and nothing leaving the machine. It is a small model: good for "
-            "conversation, and it will not reason like a cloud one.",
+            "My brain is installed: all three sizes, on this PC, no key, and nothing leaves "
+            "the machine. I answer with the small one when the question is short and the big "
+            "one when it needs thinking, and I will say so when memory forces me down a size.",
         )
         self.status.setText("Offline brain ready.")
         self._refresh_overview()
+        self.measure_brain_speed()
 
     def on_brain_install_failed(self, message):
-        from app.intelligence import local_brain
-
         self.brain_progress.setVisible(False)
         self.brain_install_button.setEnabled(True)
         self.brain_status.setText("The download did not finish: " + str(message))
         self._append_chat("NOVA", "Sir, the offline brain did not install: " + str(message))
+
+    def measure_brain_speed(self):
+        """Time a short answer so the trade is a number, not a guess."""
+        from app.intelligence import local_brain
+
+        model = local_brain.installed_model()
+        if model is None:
+            self.brain_status.setText("Install a model first, then I can time it.")
+            return None
+        if self.brain_speed_worker is not None and self.brain_speed_worker.isRunning():
+            return None
+        self.brain_speed_button.setEnabled(False)
+        self.brain_speed_button.setText("Timing...")
+        self.brain_status.setText(
+            "Timing " + model.label + " on this CPU. The first run also loads it, so this "
+            "takes a moment.")
+        self.brain_speed_worker = BrainSpeedWorker(model.key, None, self)
+        self.brain_speed_worker.completed.connect(self.on_brain_speed_measured)
+        self.brain_speed_worker.failed.connect(self.on_brain_speed_failed)
+        self.brain_speed_worker.start()
+        return True
+
+    def on_brain_speed_measured(self, model_key, rate):
+        from app.intelligence import local_brain
+
+        self.brain_speed_button.setEnabled(True)
+        self.brain_speed_button.setText("Measure speed")
+        self._refresh_brain_rows()
+        model = local_brain.MODELS.get(model_key)
+        self.brain_status.setText(local_brain.status_line(preferred=model_key))
+        if model is not None:
+            words = rate / 1.3
+            self._append_chat(
+                "NOVA",
+                "%s runs at about %.0f tokens a second here, roughly %.0f words a second. "
+                % (model.label, rate, words)
+                + "That is the price of keeping it on this PC with no key.",
+            )
+
+    def on_brain_speed_failed(self, message):
+        self.brain_speed_button.setEnabled(True)
+        self.brain_speed_button.setText("Measure speed")
+        self.brain_status.setText("Could not time it: " + str(message))
 
     def _build_settings_tab(self):
         """One page for the things a person actually changes.
@@ -4742,6 +4932,11 @@ class MainWindow(QWidget):
         self.proactive_silence_button = QPushButton("Quiet 1 hour")
         self.proactive_silence_button.clicked.connect(self._snooze_proactive)
         proactive_row.addWidget(self.proactive_silence_button)
+        self.care_log_button = QPushButton("What NOVA said first")
+        self.care_log_button.setToolTip(
+            "Every unprompted line NOVA has made, with the file or sentence behind it.")
+        self.care_log_button.clicked.connect(self.show_care_log)
+        proactive_row.addWidget(self.care_log_button)
         advanced.addLayout(proactive_row)
 
         voice_setup_button = QPushButton("Windows speech settings")

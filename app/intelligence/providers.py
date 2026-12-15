@@ -159,10 +159,9 @@ def ask_local_brain(prompt, history=None):
     """One answer from the model on this PC. Raises when it is not installed."""
     from app.intelligence import local_brain
 
-    brain = local_brain.shared_brain()
-    if not brain.available:
+    if not local_brain.installed_models():
         raise ProviderNotConfigured("The offline brain is not installed yet.")
-    return brain.chat(prompt, history=history)
+    return local_brain.answer(prompt, history=history).text
 
 
 def provider_status():
@@ -777,10 +776,17 @@ def stream_chat(prompt, history=None, on_delta=None):
     # providers stay for what a small local model is bad at.
     if status.get("local_brain_ready") and not os.getenv("NOVA_PREFER_CLOUD", "").strip():
         try:
-            text = ask_local_brain(prompt, history=history)
-            if on_delta is not None and text:
-                on_delta(text)
-            return "NOVA Local", text
+            from app.intelligence import local_brain
+            from app.intelligence.router import describe, route
+
+            decision = route(prompt,
+                             retrieved=local_brain._TURN_SIGNALS["retrieved"],
+                             corrected=local_brain._TURN_SIGNALS["corrected"],
+                             installed=[model.key for model in local_brain.installed_models()])
+            result = local_brain.answer(prompt, history=history)
+            if on_delta is not None and result.text:
+                on_delta(result.text)
+            return "NOVA Local " + decision.label, result.text
         except (ProviderNotConfigured, RuntimeError, OSError, ValueError) as error:
             failures.append("NOVA Local: " + str(error))
 

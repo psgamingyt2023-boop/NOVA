@@ -11,8 +11,10 @@ def _small_model(size=16):
     """A model record with a tiny byte count, so a test never writes a gigabyte."""
     real = local_brain.MODELS["fast"]
     return local_brain.Model(
-        key=real.key, label=real.label, filename=real.filename, url=real.url,
-        sha256=real.sha256, bytes=size, note=real.note)
+        key=real.key, label=real.label,
+        parts=(local_brain.Part(filename=real.filename, url=real.url,
+                                sha256=real.sha256, bytes=size),),
+        note=real.note, ability=real.ability, working_set_gb=real.working_set_gb)
 
 
 def test_nothing_is_installed_in_a_fresh_folder(tmp_path):
@@ -43,7 +45,8 @@ def test_the_installed_line_says_what_it_can_and_cannot_do(tmp_path, monkeypatch
     local_brain.server_path(tmp_path).write_bytes(b"exe")
     line = local_brain.status_line(tmp_path)
     assert "no key" in line
-    assert "will not reason like a cloud one" in line
+    assert "human-level" in line
+    assert "cloud key" in line
 
 
 class _Response:
