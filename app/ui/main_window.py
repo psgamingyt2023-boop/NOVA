@@ -4589,10 +4589,18 @@ class MainWindow(QWidget):
             "one when it needs thinking, and I will say so when memory forces me down a size.",
         )
         self.status.setText("Offline brain ready.")
-        if hasattr(self, "settings_provider_label"):
-            self.settings_provider_label.setText("NOVA's own brain · on this PC · no key")
+        self._mark_brain_ready()
         self._refresh_overview()
         self.measure_brain_speed()
+
+    def _mark_brain_ready(self):
+        """Both places that said "no brain yet" have to stop saying it, now."""
+        if hasattr(self, "settings_provider_label"):
+            self.settings_provider_label.setText("NOVA's own brain · on this PC · no key")
+        if hasattr(self, "provider_label"):
+            self.provider_label.setText("NOVA'S OWN BRAIN · LOCAL · NO KEY NEEDED")
+        if hasattr(self, "brain_setup_button"):
+            self.brain_setup_button.setVisible(False)
 
     def on_brain_install_failed(self, message):
         self.brain_progress.setVisible(False)

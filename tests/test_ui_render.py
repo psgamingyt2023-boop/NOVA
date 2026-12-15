@@ -699,6 +699,24 @@ def test_installing_the_brain_is_one_click_and_off_the_ui_thread(monkeypatch):
         app.processEvents()
 
 
+def test_nothing_still_says_no_brain_after_the_brain_is_installed():
+    app, window = _open_window()
+    try:
+        # Before: the chat footer and the setup button both say there is no brain.
+        assert "NO BRAIN" in window.provider_label.text()
+        assert not window.brain_setup_button.isHidden()
+        window._mark_brain_ready()
+        app.processEvents()
+        # After: neither does. A stale "no brain yet" line would make an installed
+        # app look broken.
+        assert window.provider_label.text() == "NOVA'S OWN BRAIN · LOCAL · NO KEY NEEDED"
+        assert window.brain_setup_button.isHidden()
+        assert "no key" in window.settings_provider_label.text()
+    finally:
+        window.close()
+        app.processEvents()
+
+
 def test_an_offer_nova_makes_is_in_the_chat_and_in_the_log_first(tmp_path, monkeypatch):
     from app.core.care_plan import CarePlan
 
