@@ -41,6 +41,10 @@ GATED_RISKS = {"sensitive", "destructive"}
 OUTWARD_TOOLS = {"send_email", "send_message", "purchase", "pay", "delete_file"}
 
 
+class StepVerificationFailed(Exception):
+    """A step that should have changed the screen did not."""
+
+
 class PlanError(Exception):
     """The goal could not become a plan, with a reason the user can act on."""
 
@@ -55,6 +59,7 @@ class Step:
     result: str = ""
     error: str = ""
     attempts: int = 0
+    note: str = ""          # what the look-before/look-after check saw
 
     def describe(self) -> str:
         parts = ", ".join("%s=%s" % (key, value) for key, value in self.args.items())
@@ -98,7 +103,11 @@ class PlanStore:
         self._db.execute(
             "CREATE TABLE IF NOT EXISTS steps (plan_id TEXT, idx INTEGER, tool TEXT, "
             "args TEXT, why TEXT, status TEXT, result TEXT, error TEXT, attempts INTEGER, "
-            "PRIMARY KEY (plan_id, idx))")
+            "note TEXT, PRIMARY KEY (plan_id, idx))")
+        try:
+            self._db.execute("ALTER TABLE steps ADD COLUMN note TEXT")
+        except sqlite3.Error:
+            pass                    # already there
         self._db.commit()
 
     def save(self, plan: Plan) -> None:
@@ -109,9 +118,9 @@ class PlanStore:
         for step in plan.steps:
             self._db.execute(
                 "INSERT OR REPLACE INTO steps (plan_id, idx, tool, args, why, status, "
-                "result, error, attempts) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "result, error, attempts, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (plan.plan_id, step.index, step.tool, json.dumps(step.args), step.why,
-                 step.status, step.result, step.error, step.attempts))
+                 step.status, step.result, step.error, step.attempts, step.note))
         self._db.commit()
 
     def load(self, plan_id: str) -> Optional[Plan]:
@@ -122,12 +131,13 @@ class PlanStore:
             return None
         steps = []
         for step_row in self._db.execute(
-                "SELECT idx, tool, args, why, status, result, error, attempts FROM steps "
-                "WHERE plan_id = ? ORDER BY idx", (plan_id,)):
+                "SELECT idx, tool, args, why, status, result, error, attempts, note "
+                "FROM steps WHERE plan_id = ? ORDER BY idx", (plan_id,)):
             steps.append(Step(index=step_row[0], tool=step_row[1],
                               args=json.loads(step_row[2] or "{}"), why=step_row[3] or "",
                               status=step_row[4] or PENDING, result=step_row[5] or "",
-                              error=step_row[6] or "", attempts=step_row[7] or 0))
+                              error=step_row[6] or "", attempts=step_row[7] or 0,
+                              note=step_row[8] or ""))
         return Plan(plan_id=row[0], goal=row[1], steps=steps, status=row[2],
                     source=row[3] or "typed", note=row[4] or "", created_at=row[5] or 0.0)
 
@@ -239,7 +249,8 @@ class Runner:
                  on_event: Optional[Callable[[dict], None]] = None,
                  on_confirm: Optional[Callable[[dict], bool]] = None,
                  speak: Optional[Callable[[str], None]] = None,
-                 elevation_confirm: Optional[Callable[[str], bool]] = None):
+                 elevation_confirm: Optional[Callable[[str], bool]] = None,
+                 screen_check=None, windows_check=None):
         self.store = store
         self.registry = registry
         self.audit = audit
@@ -248,6 +259,9 @@ class Runner:
         self.speak = speak or (lambda text: None)
         # Asked only for a step that genuinely needs administrator rights.
         self.elevation_confirm = elevation_confirm
+        # Injected in tests; in the app they are the real screen and window list.
+        self.screen_check = screen_check
+        self.windows_check = windows_check
 
     # -- helpers -----------------------------------------------------------
     def _emit(self, kind: str, plan: Plan, step: Optional[Step] = None, **extra) -> None:
@@ -274,6 +288,19 @@ class Runner:
         risk = str(getattr(spec.risk, "value", spec.risk)).casefold() if spec else ""
         return (step.tool in GATED_TOOLS or step.tool in OUTWARD_TOOLS
                 or risk in GATED_RISKS)
+
+    def _run_step(self, step: Step):
+        """Run one step, and for a screen action look before and after."""
+        from app.core import screen_check
+
+        handler = self.registry.get(step.tool).handler
+        if step.tool not in screen_check.VISUAL_TOOLS:
+            return handler(**step.args), None
+        result, changed, detail = screen_check.before_and_after(
+            step.tool, lambda: handler(**step.args),
+            capture_fn=self.screen_check, windows_fn=self.windows_check)
+        step.note = detail
+        return result, changed
 
     def preview(self, step: Step) -> str:
         spec = self.registry.get(step.tool)
@@ -361,11 +388,15 @@ class Runner:
         self._emit("step_started", plan, step)
         self._record("task_step", step.describe(), detail=plan.goal)
         try:
-            result = self.registry.get(step.tool).handler(**step.args)
+            result, verified = self._run_step(step)
+            if verified is False:
+                raise StepVerificationFailed(
+                    "The screen did not change after this step, so I did not mark it "
+                    "done.")
             step.status = DONE
             step.result = str(result)[:2000]
             self.store.save(plan)
-            self._emit("step_done", plan, step)
+            self._emit("step_done", plan, step, verified=verified)
             self.speak("Step %d done." % (step.index + 1))
             return plan
         except Exception as error:                             # noqa: BLE001
@@ -374,11 +405,14 @@ class Runner:
             self._emit("step_retrying", plan, step, error=message)
             step.attempts += 1
             try:
-                result = self.registry.get(step.tool).handler(**step.args)
+                result, verified = self._run_step(step)
+                if verified is False:
+                    raise StepVerificationFailed(
+                        "The screen still did not change after the retry.")
                 step.status = DONE
                 step.result = str(result)[:2000]
                 self.store.save(plan)
-                self._emit("step_done", plan, step, retried=True)
+                self._emit("step_done", plan, step, retried=True, verified=verified)
                 self.speak("Step %d done after a retry." % (step.index + 1))
                 return plan
             except Exception as second:                        # noqa: BLE001
