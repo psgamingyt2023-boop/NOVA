@@ -37,6 +37,7 @@ TABS = [
     "Memory",
     "Study",
     "Tasks",
+    "Jobs",
     "Diagnostics",
     "Settings",
 ]
@@ -1183,5 +1184,67 @@ def test_mail_and_calendar_reach_the_planner_only_when_configured(tmp_path, monk
     finally:
         window.settings.setValue("mail/folder", "")
         window.settings.setValue("calendar/ics_source", "")
+        window.close()
+        app.processEvents()
+
+
+def _own_jobs(window, path):
+    """The window's store is shared between tests; give this one its own."""
+    from app.core.jobs import JobStore
+
+    store = JobStore(path)
+    window.job_store = store
+    window.jobs_tab.store = store
+    window.jobs_tab.refresh()
+    return store
+
+
+def test_jobs_tab_adds_switches_and_leaves_a_trail(monkeypatch, tmp_path):
+    app, window = _open_window()
+    try:
+        _own_jobs(window, tmp_path / "jobs.sqlite3")
+        tab = window.jobs_tab
+        tab.entry.setText("every day at 8 check my calendar for today")
+        job = tab.add_job()
+        assert job is not None
+        assert window.job_store.get(job.job_id) is not None
+        assert "check my calendar for today" in tab.list.item(0).text()
+
+        tab.list.setCurrentRow(0)
+        tab.toggle_selected()
+        assert window.job_store.get(job.job_id).enabled is False
+        assert "off" in tab.list.item(0).text()
+        # A switched-off job is never due, so the tick has nothing to start.
+        assert window.job_store.due() == []
+        assert window.check_jobs() == []
+
+        tab.list.setCurrentRow(0)
+        tab.delete_selected()
+        assert window.job_store.get(job.job_id) is None
+    finally:
+        window.close()
+        app.processEvents()
+
+
+def test_a_due_job_runs_through_the_same_runner(monkeypatch, tmp_path):
+    import time as _time
+
+    app, window = _open_window()
+    try:
+        _own_jobs(window, tmp_path / "jobs.sqlite3")
+        job = window.job_store.save(
+            __import__("app.core.jobs", fromlist=["jobs"]).parse_job(
+                "every 5 minutes tell me what is left today"))
+        job.last_run = _time.time() - 10_000
+        window.job_store.save(job)
+
+        started = []
+        monkeypatch.setattr(window, "start_task",
+                            lambda goal, source="typed": started.append((goal, source)) or True)
+        ran = window.check_jobs()
+        assert ran == [job.job_id]
+        assert started and started[0][1] == "job"
+        assert window.job_store.get(job.job_id).last_result.startswith("started")
+    finally:
         window.close()
         app.processEvents()

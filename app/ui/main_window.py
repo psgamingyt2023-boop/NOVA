@@ -75,6 +75,8 @@ from app.core.session_context import (
 from app.ui.brain_worker import BrainInstallWorker, BrainSpeedWorker
 from app.ui.permissions_dialog import PermissionsDialog
 from app.ui.task_panel import TaskPanel
+from app.ui.jobs_panel import JobsPanel
+from app.core.jobs import JobStore
 from app.ui.ota_worker import OtaWorker
 from app.core.ota import needs_credential
 from app.ui.task_worker import TaskPlanWorker
@@ -146,6 +148,8 @@ class MainWindow(QWidget):
         # The record of everything NOVA does on its own, and the dial that keeps it
         # quiet. Both live in the app data folder so the user can open them.
         self.audit = AuditLog(default_audit_dir())
+        self.job_store = JobStore(self.app_data_dir / "jobs.sqlite3")
+        self._job_timer = None
         # Every change that can be put back, in one place the Undo button reads.
         self.checkpoints = CheckpointStore(self.app_data_dir / "checkpoints.sqlite3")
         set_default_store(self.checkpoints)
@@ -582,12 +586,17 @@ class MainWindow(QWidget):
         self.diagnostics_tab = self._build_diagnostics_tab()
         self.tasks_tab = TaskPanel(runner_factory=self.task_runner)
         self.tabs.addTab(self.tasks_tab, "Tasks")
+        self.jobs_tab = JobsPanel(store=self.job_store, on_run_now=self.run_job_now)
+        self.tabs.addTab(self.jobs_tab, "Jobs")
         self.tabs.addTab(self.diagnostics_tab, "Diagnostics")
         self.settings_tab = self._build_settings_tab()
         self.tabs.addTab(self.settings_tab, "Settings")
         self.tabs.tabBar().hide()
         self.tabs.currentChanged.connect(self._on_primary_page_changed)
         self.tabs.setCurrentWidget(self.home_tab)
+        # Jobs are checked from the moment the window exists, so a scheduled run does
+        # not depend on him opening the Jobs tab first.
+        self.start_job_scheduler()
         outer.addWidget(self.tabs, 1)
         self.status = QLabel("Ready · local tools available")
         self.status.setObjectName("muted")
@@ -4601,6 +4610,51 @@ class MainWindow(QWidget):
             return text
         return ""
 
+    def start_job_scheduler(self):
+        """A quiet tick once a minute: a job runs only when it is due and switched on."""
+        if self._job_timer is not None:
+            return self._job_timer
+        self._job_timer = QTimer(self)
+        self._job_timer.setInterval(60 * 1000)
+        self._job_timer.timeout.connect(self.check_jobs)
+        self._job_timer.start()
+        return self._job_timer
+
+    def check_jobs(self):
+        """Run every due job, one at a time, and leave the rest for the next tick."""
+        if self.task_worker is not None and self.task_worker.isRunning():
+            return []
+        plan = getattr(self, "_task_plan", None)
+        if plan is not None and plan.status == "running":
+            return []
+        ran = []
+        for job in self.job_store.due():
+            if self.run_job(job):
+                ran.append(job.job_id)
+            break
+        return ran
+
+    def run_job(self, job):
+        """Start one job through the same planner and runner as a typed task."""
+        if job is None:
+            return None
+        started = self.start_task(job.goal, source="job")
+        if started:
+            self.job_store.record_run(job.job_id, result="started at "
+                                      + time.strftime("%H:%M"))
+            self.audit.record("job_run", job.title, "allow", "auto",
+                              detail=job.describe())
+            self.jobs_tab.refresh()
+        return started
+
+    def run_job_now(self, job):
+        """The Run it now button: a manual run still leaves a trail."""
+        started = self.run_job(job)
+        if not started:
+            self.jobs_tab.note.setText("Could not start that job: a run is already "
+                                       "in progress.")
+        return started
+
     def start_task(self, goal, source="typed"):
         """Plan first, show the numbered steps, then run them one at a time."""
         goal = str(goal or "").strip()
@@ -6045,6 +6099,8 @@ class MainWindow(QWidget):
             self.voice_worker.set_speech_active(False)
 
     def stop_background_tasks(self):
+        if self._job_timer is not None:
+            self._job_timer.stop()
         if self.firebase_auth_worker and self.firebase_auth_worker.isRunning():
             self.firebase_auth_worker.cancel()
             self.firebase_auth_worker.wait(18000)
