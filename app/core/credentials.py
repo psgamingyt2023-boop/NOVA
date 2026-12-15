@@ -249,7 +249,7 @@ def read_error(name: str) -> str:
 def storage_kind() -> str:
     """Where a key would go right now, in words the UI can show honestly."""
     if _keyring() is not None:
-        return "Windows Credential Manager (DPAPI)"
+        return "the Windows Credential Manager, encrypted with DPAPI"
     if _dpapi_available():
-        return "DPAPI-encrypted file in your profile"
-    return "unavailable on this system"
+        return "a DPAPI-encrypted file in your profile"
+    return "nowhere: this system has no safe store, so a key is not saved"

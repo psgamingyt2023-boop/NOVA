@@ -4753,8 +4753,8 @@ class MainWindow(QWidget):
             layout.addLayout(row)
             self.key_rows[name] = {"state": state, "replace": replace_button,
                                    "clear": clear_button, "label": label}
-        storage_note = QLabel("Keys are stored " + storage_kind()
-                              + ", never in a settings file and never in a log.")
+        storage_note = QLabel("Where a key goes: " + storage_kind()
+                              + ". Never a settings file, never a log.")
         storage_note.setObjectName("muted")
         storage_note.setWordWrap(True)
         layout.addWidget(storage_note)
