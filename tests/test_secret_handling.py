@@ -222,3 +222,13 @@ def test_no_home_directory_is_not_a_crash(monkeypatch):
         RuntimeError("Could not determine home directory."))))
     assert credentials.get_secret("GEMINI_API_KEY") is None
     assert credentials.describe("GEMINI_API_KEY") in ("not set", "saved but unreadable here")
+
+
+def test_a_key_that_was_never_saved_is_not_called_unreadable(monkeypatch, tmp_path):
+    """No vault on this machine means "not set", not "saved but unreadable"."""
+    monkeypatch.setattr(credentials, "_keyring", lambda: None)
+    monkeypatch.setattr(credentials, "_dpapi_available", lambda: False)
+    monkeypatch.setattr(credentials, "credentials_dir", lambda: tmp_path)
+    assert credentials.get_secret("GROQ_API_KEY") is None
+    assert credentials.describe("GROQ_API_KEY") == "not set"
+    assert credentials.read_error("GROQ_API_KEY") == ""

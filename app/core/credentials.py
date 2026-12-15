@@ -127,11 +127,14 @@ def _store_with_keyring(name: str, value: str) -> bool:
 def _read_with_keyring(name: str) -> Optional[str]:
     keyring = _keyring()
     if keyring is None:
+        # No vault at all: nothing was ever stored here, which is "not set",
+        # not "saved but unreadable".
         return None
     try:
         value = keyring.get_password(SERVICE_NAME, name)
     except Exception as error:                                 # noqa: BLE001
-        LAST_ERROR[name] = _unreadable_reason(error)
+        if "not found" not in str(error).casefold() and _file_path(name).exists():
+            LAST_ERROR[name] = _unreadable_reason(error)
         return None
     return value.strip() if isinstance(value, str) and value.strip() else None
 
@@ -214,6 +217,12 @@ def get_secret(name: str) -> Optional[str]:
         secret_guard.remember(value)
         LAST_ERROR.pop(name, None)
         return value
+    try:
+        stored_blob = _file_path(name).exists()
+    except Exception:                                          # noqa: BLE001
+        stored_blob = False
+    if not stored_blob:
+        LAST_ERROR.pop(name, None)
     return None
 
 
