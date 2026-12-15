@@ -883,3 +883,18 @@ def test_the_permissions_screen_lists_every_capability_with_its_page(monkeypatch
     finally:
         dialog.close()
         app.processEvents()
+
+
+def test_a_plan_is_written_down_before_it_runs():
+    from app.core.task_runner import Plan, Step
+
+    app, window = _open_window()
+    try:
+        plan = Plan(plan_id="plan-shot", goal="organise my downloads",
+                    steps=[Step(index=0, tool="list_folder", args={"path": "~"})])
+        window.on_task_planned(plan)
+        app.processEvents()
+        assert window.plan_store.load("plan-shot") is not None, "the plan was never saved"
+    finally:
+        window.close()
+        app.processEvents()

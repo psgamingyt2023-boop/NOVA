@@ -4476,6 +4476,8 @@ class MainWindow(QWidget):
             + "\nRunning them one at a time; anything that can destroy something "
               "stops and asks you first.")
         self.status.setText("Plan ready · %d steps" % len(plan.steps))
+        # Written down before a single step runs, so a closed window can resume.
+        self.task_runner().start(plan)
         self.tasks_tab.set_runs(self.plan_store.recent(20))
         self._task_plan = plan
         self.tabs.setCurrentWidget(self.tasks_tab)
