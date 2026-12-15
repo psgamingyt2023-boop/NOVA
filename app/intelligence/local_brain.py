@@ -604,7 +604,7 @@ class BrainPool:
                 except Exception:                          # noqa: BLE001
                     pass
 
-    def answer(self, prompt: str, history=None) -> Answer:
+    def answer(self, prompt: str, history=None, tier: Optional[str] = None) -> Answer:
         if not installed_models(self.base):
             raise RuntimeError("No offline model is installed yet.")
         from app.intelligence.router import describe, route
@@ -615,6 +615,11 @@ class BrainPool:
             corrected=_TURN_SIGNALS["corrected"],
             installed=[model.key for model in installed_models(self.base)],
         )
+        if tier:
+            # Some work must not be routed down: planning a task is one example.
+            from app.intelligence.router import Route
+
+            decision = Route(tier=tier, reason=decision.reason)
         model, note = pick_model(decision.tier, self.base)
         if model is None:
             raise RuntimeError("No offline model is installed yet.")
@@ -666,8 +671,8 @@ def pool() -> BrainPool:
     return _POOL
 
 
-def answer(prompt: str, history=None) -> Answer:
-    return pool().answer(prompt, history=history)
+def answer(prompt: str, history=None, tier: Optional[str] = None) -> Answer:
+    return pool().answer(prompt, history=history, tier=tier)
 
 
 _SHARED: Optional[LocalBrain] = None

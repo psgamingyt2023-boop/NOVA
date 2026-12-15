@@ -1,0 +1,433 @@
+"""A goal becomes a numbered plan, and the plan runs one step at a time.
+
+What makes this a task runner and not a chat answer:
+
+  - the plan is written down before anything runs, with the tool each step will
+    use, and it is shown to the user first;
+  - the planner may only choose from the real tool list. An unknown tool is a
+    hard failure with the name in the message, never a guess;
+  - steps run in order, one at a time, and every step keeps its own status,
+    result and error, so the run is resumable from the first unfinished step;
+  - anything that deletes, overwrites, sends, spends or changes a setting stops
+    and asks, showing exactly what it will do;
+  - a failing step gets one retry with the error kept, then the run pauses and
+    names the step. A step is never skipped and never reported as success;
+  - every step is in the audit log, and `history()` is what the "What NOVA did"
+    view shows for one run.
+"""
+from __future__ import annotations
+
+import json
+import re
+import sqlite3
+import time
+import uuid
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Callable, Mapping, Optional
+
+PENDING = "pending"
+RUNNING = "running"
+DONE = "done"
+FAILED = "failed"
+WAITING = "needs_confirmation"
+PAUSED = "paused"
+FINISHED = "finished"
+
+# Risk levels that must be confirmed before the step runs, by name as well as by
+# the registry's own risk, so a new tool cannot slip through unreviewed.
+GATED_TOOLS = {"move_file", "copy_file", "send_hotkey", "type_text", "click_screen"}
+GATED_RISKS = {"sensitive", "destructive"}
+OUTWARD_TOOLS = {"send_email", "send_message", "purchase", "pay", "delete_file"}
+
+
+class PlanError(Exception):
+    """The goal could not become a plan, with a reason the user can act on."""
+
+
+@dataclass
+class Step:
+    index: int
+    tool: str
+    args: dict = field(default_factory=dict)
+    why: str = ""
+    status: str = PENDING
+    result: str = ""
+    error: str = ""
+    attempts: int = 0
+
+    def describe(self) -> str:
+        parts = ", ".join("%s=%s" % (key, value) for key, value in self.args.items())
+        return "%d. %s(%s)" % (self.index + 1, self.tool, parts)
+
+
+@dataclass
+class Plan:
+    plan_id: str
+    goal: str
+    steps: list
+    status: str = PENDING
+    source: str = "typed"
+    created_at: float = field(default_factory=time.time)
+    note: str = ""
+
+    @property
+    def numbered(self) -> list:
+        return [step.describe() for step in self.steps]
+
+    def next_step(self) -> Optional[Step]:
+        for step in self.steps:
+            if step.status != DONE:
+                return step
+        return None
+
+    def done_count(self) -> int:
+        return sum(1 for step in self.steps if step.status == DONE)
+
+
+class PlanStore:
+    """Plans and steps on disk, so a closed window does not lose a half-done run."""
+
+    def __init__(self, path):
+        self.path = Path(path)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self._db = sqlite3.connect(str(self.path))
+        self._db.execute(
+            "CREATE TABLE IF NOT EXISTS plans (plan_id TEXT PRIMARY KEY, goal TEXT, "
+            "status TEXT, source TEXT, note TEXT, created_at REAL)")
+        self._db.execute(
+            "CREATE TABLE IF NOT EXISTS steps (plan_id TEXT, idx INTEGER, tool TEXT, "
+            "args TEXT, why TEXT, status TEXT, result TEXT, error TEXT, attempts INTEGER, "
+            "PRIMARY KEY (plan_id, idx))")
+        self._db.commit()
+
+    def save(self, plan: Plan) -> None:
+        self._db.execute(
+            "INSERT OR REPLACE INTO plans (plan_id, goal, status, source, note, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (plan.plan_id, plan.goal, plan.status, plan.source, plan.note, plan.created_at))
+        for step in plan.steps:
+            self._db.execute(
+                "INSERT OR REPLACE INTO steps (plan_id, idx, tool, args, why, status, "
+                "result, error, attempts) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (plan.plan_id, step.index, step.tool, json.dumps(step.args), step.why,
+                 step.status, step.result, step.error, step.attempts))
+        self._db.commit()
+
+    def load(self, plan_id: str) -> Optional[Plan]:
+        row = self._db.execute(
+            "SELECT plan_id, goal, status, source, note, created_at FROM plans "
+            "WHERE plan_id = ?", (plan_id,)).fetchone()
+        if row is None:
+            return None
+        steps = []
+        for step_row in self._db.execute(
+                "SELECT idx, tool, args, why, status, result, error, attempts FROM steps "
+                "WHERE plan_id = ? ORDER BY idx", (plan_id,)):
+            steps.append(Step(index=step_row[0], tool=step_row[1],
+                              args=json.loads(step_row[2] or "{}"), why=step_row[3] or "",
+                              status=step_row[4] or PENDING, result=step_row[5] or "",
+                              error=step_row[6] or "", attempts=step_row[7] or 0))
+        return Plan(plan_id=row[0], goal=row[1], steps=steps, status=row[2],
+                    source=row[3] or "typed", note=row[4] or "", created_at=row[5] or 0.0)
+
+    def unfinished(self) -> list:
+        rows = self._db.execute(
+            "SELECT plan_id FROM plans WHERE status IN (?, ?, ?) ORDER BY created_at DESC",
+            (PENDING, RUNNING, PAUSED)).fetchall()
+        plans = [self.load(row[0]) for row in rows]
+        return [plan for plan in plans if plan is not None]
+
+    def recent(self, limit: int = 20) -> list:
+        rows = self._db.execute(
+            "SELECT plan_id FROM plans ORDER BY created_at DESC LIMIT ?",
+            (max(1, limit),)).fetchall()
+        return [plan for plan in (self.load(row[0]) for row in rows) if plan is not None]
+
+
+def _json_steps(text: str) -> list:
+    """Pull the step list out of a model answer, tolerating a code fence."""
+    body = str(text or "").strip()
+    fenced = re.search(r"```(?:json)?\s*(.+?)```", body, re.S)
+    if fenced:
+        body = fenced.group(1).strip()
+    start = body.find("[")
+    end = body.rfind("]")
+    if start == -1 or end == -1 or end <= start:
+        raise PlanError("The planner did not return a list of steps.")
+    try:
+        steps = json.loads(body[start:end + 1])
+    except json.JSONDecodeError as error:
+        raise PlanError("The planner's steps were not valid JSON (%s)." % error.msg)
+    if not isinstance(steps, list):
+        raise PlanError("The planner returned no steps.")
+    if not steps:
+        raise PlanError("The planner could not find a way to do that with the tools "
+                        "NOVA has.")
+    return steps
+
+
+class Planner:
+    """Turns a goal into steps, using only tools that exist."""
+
+    def __init__(self, registry, ask: Optional[Callable[[str], str]] = None):
+        self.registry = registry
+        self.ask = ask
+
+    def specs(self) -> list:
+        """Every tool a plan may name, from the registry's own allowlist."""
+        tools = getattr(self.registry, "_tools", None)
+        if isinstance(tools, dict):
+            return list(tools.values())
+        return [self.registry.get(row["name"]) for row in self.registry.schemas()]
+
+    def tool_names(self) -> list:
+        return sorted(spec.name for spec in self.specs() if spec is not None)
+
+    def prompt(self, goal: str) -> str:
+        catalogue = "\n".join(
+            "- %s: %s" % (spec.name, spec.description) for spec in self.specs())
+        return (
+            "You are planning a short sequence of steps for a desktop assistant on "
+            "Windows. The user's goal is:\n\n" + goal.strip() + "\n\n"
+            "You may only use these tools, and no others:\n" + catalogue + "\n\n"
+            "Answer with a JSON array and nothing else. Each element is an object with "
+            "\"tool\" (exactly one name from the list), \"args\" (an object with that "
+            "tool's arguments) and \"why\" (one short sentence). Use the fewest steps "
+            "that finish the job. If the goal cannot be done with these tools, answer "
+            "with [] and nothing else."
+        )
+
+    def plan(self, goal: str, source: str = "typed") -> Plan:
+        goal = str(goal or "").strip()
+        if not goal:
+            raise PlanError("There is no goal to plan.")
+        if self.ask is None:
+            raise PlanError("No planner model is available.")
+        raw = self.ask(self.prompt(goal))
+        steps = []
+        for position, item in enumerate(_json_steps(raw)):
+            if not isinstance(item, dict):
+                raise PlanError("Step %d is not an object." % (position + 1))
+            name = str(item.get("tool", "")).strip()
+            spec = self.registry.get(name)
+            if spec is None:
+                raise PlanError(
+                    "The plan asked for a tool NOVA does not have: \"%s\". Nothing was run."
+                    % (name or "unnamed"))
+            args = item.get("args") or {}
+            if not isinstance(args, dict):
+                raise PlanError("Step %d's arguments are not an object." % (position + 1))
+            try:
+                checked = spec.validate(args)
+            except Exception as error:                         # noqa: BLE001
+                raise PlanError("Step %d (%s) has arguments NOVA will not accept: %s"
+                                % (position + 1, name, error))
+            steps.append(Step(index=position, tool=name, args=dict(checked),
+                              why=str(item.get("why", ""))[:200]))
+        if not steps:
+            raise PlanError("The planner could not find a way to do that with the tools "
+                            "NOVA has.")
+        return Plan(plan_id="plan-" + uuid.uuid4().hex[:12], goal=goal, steps=steps,
+                    source=source)
+
+
+class Runner:
+    """Runs one plan, one step at a time, and never lies about a step."""
+
+    def __init__(self, store: PlanStore, registry, audit=None,
+                 on_event: Optional[Callable[[dict], None]] = None,
+                 on_confirm: Optional[Callable[[dict], bool]] = None,
+                 speak: Optional[Callable[[str], None]] = None,
+                 elevation_confirm: Optional[Callable[[str], bool]] = None):
+        self.store = store
+        self.registry = registry
+        self.audit = audit
+        self.on_event = on_event or (lambda event: None)
+        self.on_confirm = on_confirm
+        self.speak = speak or (lambda text: None)
+        # Asked only for a step that genuinely needs administrator rights.
+        self.elevation_confirm = elevation_confirm
+
+    # -- helpers -----------------------------------------------------------
+    def _emit(self, kind: str, plan: Plan, step: Optional[Step] = None, **extra) -> None:
+        event = {"kind": kind, "plan_id": plan.plan_id, "goal": plan.goal,
+                 "status": plan.status}
+        if step is not None:
+            event.update({"index": step.index, "tool": step.tool, "args": step.args,
+                          "step_status": step.status, "result": step.result,
+                          "error": step.error})
+        event.update(extra)
+        self.on_event(event)
+
+    def _record(self, action: str, target: str, detail: str = "", ok: bool = True) -> None:
+        if self.audit is None:
+            return
+        try:
+            self.audit.record(action, target, "allow" if ok else "deny", "task",
+                              detail=detail, ok=ok)
+        except Exception:                                      # noqa: BLE001
+            pass
+
+    def _gated(self, step: Step) -> bool:
+        spec = self.registry.get(step.tool)
+        risk = str(getattr(spec.risk, "value", spec.risk)).casefold() if spec else ""
+        return (step.tool in GATED_TOOLS or step.tool in OUTWARD_TOOLS
+                or risk in GATED_RISKS)
+
+    def preview(self, step: Step) -> str:
+        spec = self.registry.get(step.tool)
+        detail = ", ".join("%s: %s" % (key, value) for key, value in step.args.items())
+        return ("Step %d will run %s — %s. It touches something that cannot be undone "
+                "by a retry." % (step.index + 1,
+                                 getattr(spec, "description", step.tool).split(".")[0],
+                                 detail or step.tool))
+
+    # -- running -----------------------------------------------------------
+    def start(self, plan: Plan) -> Plan:
+        """Write the plan down and show it, before any step runs."""
+        self.store.save(plan)
+        self._record("task_plan", plan.goal, detail=", ".join(plan.numbered))
+        self._emit("plan", plan, steps=plan.numbered)
+        return plan
+
+    def run(self, plan_id: str) -> Plan:
+        """Run until the plan finishes, pauses or needs a yes."""
+        plan = self._begin(plan_id)
+        while plan.status == RUNNING:
+            plan = self.run_next(plan_id)
+        return plan
+
+    def _begin(self, plan_id: str) -> Plan:
+        plan = self.store.load(plan_id)
+        if plan is None:
+            raise PlanError("That run no longer exists.")
+        if plan.status in (PENDING, PAUSED):
+            plan.status = RUNNING
+            self.store.save(plan)
+        return plan
+
+    def run_next(self, plan_id: str) -> Plan:
+        """Execute exactly one step, then return. The UI calls this per tick."""
+        plan = self.store.load(plan_id)
+        if plan is None:
+            raise PlanError("That run no longer exists.")
+        if plan.status != RUNNING:
+            return plan
+        step = plan.next_step()
+        if step is None:
+            plan.status = FINISHED
+            self.store.save(plan)
+            self._record("task_finished", plan.goal,
+                         detail="%d of %d steps" % (plan.done_count(), len(plan.steps)))
+            self._emit("run_finished", plan)
+            self.speak("Done, Sir. %d of %d steps." % (plan.done_count(), len(plan.steps)))
+            return plan
+        if step.status == WAITING:
+            self._emit("needs_confirmation", plan, step, preview=self.preview(step))
+            return plan
+        if self._gated(step) and not getattr(step, "confirmed", False):
+            step.status = WAITING
+            plan.status = PAUSED
+            self.store.save(plan)
+            preview = self.preview(step)
+            self._emit("needs_confirmation", plan, step, preview=preview)
+            if self.on_confirm is None or not self.on_confirm(
+                    {"plan_id": plan.plan_id, "step": step, "preview": preview}):
+                self._record("task_paused", plan.goal,
+                             detail="waiting: " + step.describe(), ok=False)
+                return plan
+            step.confirmed = True
+            plan.status = RUNNING
+        from app.core import elevation
+
+        if elevation.needs_admin(step.tool):
+            try:
+                elevation.request_step_elevation(step.describe(), self.elevation_confirm)
+            except elevation.ElevationDeclined as declined:
+                step.status = FAILED
+                step.error = str(declined)
+                plan.status = PAUSED
+                self.store.save(plan)
+                self._record("task_step_failed", step.describe(), detail=str(declined),
+                             ok=False)
+                self._emit("step_failed", plan, step, error=str(declined),
+                           needs="This step needs administrator rights.")
+                self.speak("I could not get the rights for step %d." % (step.index + 1))
+                return plan
+        step.status = RUNNING
+        step.attempts += 1
+        self.store.save(plan)
+        self._emit("step_started", plan, step)
+        self._record("task_step", step.describe(), detail=plan.goal)
+        try:
+            result = self.registry.get(step.tool).handler(**step.args)
+            step.status = DONE
+            step.result = str(result)[:2000]
+            self.store.save(plan)
+            self._emit("step_done", plan, step)
+            self.speak("Step %d done." % (step.index + 1))
+            return plan
+        except Exception as error:                             # noqa: BLE001
+            message = "%s: %s" % (type(error).__name__, error)
+            self._record("task_step_retry", step.describe(), detail=message, ok=False)
+            self._emit("step_retrying", plan, step, error=message)
+            step.attempts += 1
+            try:
+                result = self.registry.get(step.tool).handler(**step.args)
+                step.status = DONE
+                step.result = str(result)[:2000]
+                self.store.save(plan)
+                self._emit("step_done", plan, step, retried=True)
+                self.speak("Step %d done after a retry." % (step.index + 1))
+                return plan
+            except Exception as second:                        # noqa: BLE001
+                message = "%s: %s" % (type(second).__name__, second)
+            step.status = FAILED
+            step.error = message
+            plan.status = PAUSED
+            self.store.save(plan)
+            self._record("task_step_failed", step.describe(), detail=message, ok=False)
+            self._emit("step_failed", plan, step, error=message,
+                       needs="NOVA stopped here. Fix this step or tell it to try again.")
+            self.speak("Step %d failed. I have stopped." % (step.index + 1))
+            return plan
+
+    def approve(self, plan_id: str, index: int) -> Plan:
+        """The user said yes to one gated step; continue the run."""
+        plan = self.store.load(plan_id)
+        if plan is None:
+            raise PlanError("That run no longer exists.")
+        for step in plan.steps:
+            if step.index == index:
+                step.confirmed = True
+                if step.status == WAITING:
+                    step.status = PENDING
+        plan.status = RUNNING
+        self.store.save(plan)
+        self._record("task_approved", "step %d" % (index + 1), detail=plan.goal)
+        return self.run(plan_id)
+
+    def retry_step(self, plan_id: str, index: int) -> Plan:
+        """Try a failed step again from where the run stopped."""
+        plan = self.store.load(plan_id)
+        if plan is None:
+            raise PlanError("That run no longer exists.")
+        for step in plan.steps:
+            if step.index == index and step.status == FAILED:
+                step.status = PENDING
+                step.attempts = 0
+                step.error = ""
+        plan.status = RUNNING
+        self.store.save(plan)
+        return self.run(plan_id)
+
+    def history(self, plan_id: str) -> list:
+        """What NOVA did, step by step, for the 'What NOVA did' view."""
+        plan = self.store.load(plan_id)
+        if plan is None:
+            return []
+        lines = [{"step": step.index + 1, "tool": step.tool, "args": step.args,
+                  "status": step.status, "result": step.result, "error": step.error,
+                  "attempts": step.attempts} for step in plan.steps]
+        return lines

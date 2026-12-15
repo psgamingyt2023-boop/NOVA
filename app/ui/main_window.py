@@ -59,11 +59,16 @@ from app.core.personal_memory import PersonalMemory
 from app.core.study import StudyStore, build_plan
 from app.core.care import CareEngine, MODES as CARE_MODES
 from app.core.care_plan import CarePlan
+from app.core.file_tools import register_file_tools
+from app.core.task_runner import PlanError, Planner, PlanStore, Runner
 from app.core.memory_extract import capture_in_background
 from app.core.session_context import (
     context_block, followup_thread_id, opening_line, open_threads,
 )
 from app.ui.brain_worker import BrainInstallWorker, BrainSpeedWorker
+from app.ui.permissions_dialog import PermissionsDialog
+from app.ui.task_panel import TaskPanel
+from app.ui.task_worker import TaskPlanWorker
 from app.ui.diagnostics_worker import DiagnosticsWorker
 from app.ui.health_dialog import HealthDialog
 from app.platform.windows_actions import open_allowed_target, parse_local_command
@@ -117,6 +122,10 @@ class MainWindow(QWidget):
             self.personal_memory,
             mode=self.settings.value("assistant/care_mode", "rarely", str) or "rarely",
         )
+        # Multi-step runs: the plan is written down, then run one step at a time.
+        self.plan_store = PlanStore(Path(app_data) / "plans.sqlite3")
+        self.task_worker = None
+        self._task_runner_instance = None
         # Offers NOVA makes on its own: a promise he made with a time on it, or a
         # file that just appeared. Each key is offered once, and every offer is
         # written to the audit log before it is shown.
@@ -261,6 +270,8 @@ class MainWindow(QWidget):
         """
         if os.environ.get("NOVA_SKIP_DEFERRED_STARTUP", "") == "1":
             return
+        # One question about running normally or elevated, then never again.
+        QTimer.singleShot(900, self.offer_elevation_once)
         QTimer.singleShot(900, self.initialize_voice_setup)
         QTimer.singleShot(1200, self.preload_speech_voice)
         self.cloud_delivery_timer = QTimer(self)
@@ -403,6 +414,10 @@ class MainWindow(QWidget):
         except AttributeError:
             pass
         self.status.setText("No voice found · NOVA will write its replies")
+        self._append_chat(
+            "NOVA",
+            "I cannot use a microphone, so I will write instead. Windows decides that "
+            "permission: Settings, then Permissions, opens the exact page for it.")
 
     def show_health_check(self):
         dialog = HealthDialog(self._health_options(), self)
@@ -419,6 +434,44 @@ class MainWindow(QWidget):
         if hasattr(self, "main_orb"):
             self.main_orb.set_state(state)
         self.orb_state_changed.emit(str(state))
+
+    def offer_elevation_once(self):
+        """Ask once, at startup, whether to run normally or elevated.
+
+        Windows shows one prompt for the elevated choice and NOVA cannot avoid it,
+        so the offer says so. The default is normal: everything NOVA does today
+        works as the user, and an elevated mistake has full power.
+        """
+        from app.core import elevation
+
+        if not elevation.should_offer():
+            self._refresh_elevation_indicator()
+            return False
+        answer = QMessageBox.question(
+            self, "How should NOVA run?",
+            elevation.offer_text(),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No)
+        if answer == QMessageBox.StandardButton.Yes:
+            elevation.set_startup_choice(elevation.ELEVATED)
+            if elevation.relaunch_elevated(["--elevated"]):
+                QApplication.quit()
+                return True
+            # Refused at the Windows prompt: stay normal and say so plainly.
+            self.status.setText("Elevation was refused; NOVA keeps running normally.")
+            elevation.set_startup_choice(elevation.NORMAL)
+        else:
+            elevation.set_startup_choice(elevation.NORMAL)
+        self._refresh_elevation_indicator()
+        return False
+
+    def _refresh_elevation_indicator(self):
+        from app.core import elevation
+
+        text = elevation.indicator_text()
+        if hasattr(self, "elevation_label"):
+            self.elevation_label.setText(text)
+            self.elevation_label.setVisible(bool(text))
 
     def _build_ui(self):
         self.setStyleSheet("""
@@ -487,6 +540,11 @@ class MainWindow(QWidget):
         self.menu_button.setToolTip("NOVA tools and settings")
         self.menu_button.clicked.connect(self.show_tools_menu)
         header.addWidget(self.menu_button)
+        self.elevation_label = QLabel("")
+        self.elevation_label.setStyleSheet(
+            "color: #FBBF24; font-size: 11px; font-weight: 600; letter-spacing: 1px;")
+        self.elevation_label.setVisible(False)
+        header.addWidget(self.elevation_label)
         outer.addLayout(header)
 
         self.tabs = QTabWidget()
@@ -509,6 +567,8 @@ class MainWindow(QWidget):
         self.study_tab = self._build_study_tab()
         self.tabs.addTab(self.study_tab, "Study")
         self.diagnostics_tab = self._build_diagnostics_tab()
+        self.tasks_tab = TaskPanel(runner_factory=self.task_runner)
+        self.tabs.addTab(self.tasks_tab, "Tasks")
         self.tabs.addTab(self.diagnostics_tab, "Diagnostics")
         self.settings_tab = self._build_settings_tab()
         self.tabs.addTab(self.settings_tab, "Settings")
@@ -1804,6 +1864,12 @@ class MainWindow(QWidget):
         if not prompt or (self.ai_worker and self.ai_worker.isRunning()) or (self.agent_planning_worker and self.agent_planning_worker.isRunning()) or (self.agent_execution_worker and self.agent_execution_worker.isRunning()) or (self.code_project_worker and self.code_project_worker.isRunning()):
             return
         normalized_prompt = " ".join(prompt.lower().split())
+        goal = self.task_goal_from_prompt(prompt)
+        if goal:
+            self.chat_input.clear()
+            self.start_task(goal, source="voice" if getattr(self, "_last_was_voice", False)
+                            else "typed")
+            return
         if normalized_prompt.startswith("/repo"):
             self.handle_repository_command(prompt)
             return
@@ -4328,6 +4394,159 @@ class MainWindow(QWidget):
             self.speak(offer.text)
         self.status.setText("NOVA spoke first · " + offer.kind)
 
+    # -- multi-step runs ---------------------------------------------------
+    def task_registry(self):
+        """Every tool a plan may name: the desktop tools and the file tools."""
+        from app.brain.desktop_tools import build_desktop_registry
+
+        if getattr(self, "_task_registry_cache", None) is None:
+            registry = build_desktop_registry(include_actions=True)
+            register_file_tools(registry)
+            self._task_registry_cache = registry
+        return self._task_registry_cache
+
+    def plan_ask(self, prompt):
+        """Plan with the cloud model when a key is there, else the 7B on this PC."""
+        from app.intelligence import providers
+
+        status = providers.provider_status()
+        if status.get("groq_configured"):
+            return providers.ask_groq(prompt)
+        if status.get("gemini_configured"):
+            return providers.ask_gemini(prompt)
+        from app.intelligence import local_brain
+
+        return local_brain.answer(prompt, tier="big").text
+
+    def task_runner(self):
+        if getattr(self, "_task_runner_instance", None) is None:
+            self._task_runner_instance = Runner(
+                self.plan_store, self.task_registry(), audit=self.audit,
+                on_event=self._on_task_event, speak=self._task_speak)
+        return self._task_runner_instance
+
+    def _task_speak(self, line):
+        """Progress at step boundaries only, never every line."""
+        if getattr(self, "speak_replies", None) is not None and self.speak_replies.isChecked():
+            self.speak(line)
+
+    TASK_PREFIXES = ("/run ", "run ", "task:", "do this:", "steps:")
+
+    def task_goal_from_prompt(self, prompt):
+        """Only an explicit ask starts a run: a bare "run" or "task:" prefix, or a
+        spoken sentence that names a sequence ("... and then ..."). Ordinary
+        conversation never turns into a plan by accident."""
+        text = str(prompt or "").strip()
+        if not text:
+            return ""
+        lowered = " ".join(text.lower().split())
+        for prefix in self.TASK_PREFIXES:
+            if lowered.startswith(prefix):
+                goal = text[len(prefix):].strip()
+                return goal or ""
+        if " and then " in lowered and len(lowered.split()) >= 6:
+            return text
+        return ""
+
+    def start_task(self, goal, source="typed"):
+        """Plan first, show the numbered steps, then run them one at a time."""
+        goal = str(goal or "").strip()
+        if not goal:
+            return None
+        if self.task_worker is not None and self.task_worker.isRunning():
+            self.status.setText("A plan is already being written.")
+            return None
+        self._append_chat("Sir", goal)
+        self.chat_history.append({"role": "user", "content": goal})
+        self._save_chat()
+        self._append_chat("NOVA", "Working out the steps for that. Nothing runs until I "
+                                 "have shown you the plan.")
+        self.status.setText("Planning the steps...")
+        self.task_worker = TaskPlanWorker(goal, self.plan_ask, self.task_registry(),
+                                         source, self)
+        self.task_worker.planned.connect(self.on_task_planned)
+        self.task_worker.failed.connect(self.on_task_plan_failed)
+        self.task_worker.start()
+        return True
+
+    def on_task_planned(self, plan):
+        self._append_chat(
+            "NOVA",
+            "Plan for: " + plan.goal + "\n" + "\n".join(plan.numbered)
+            + "\nRunning them one at a time; anything that can destroy something "
+              "stops and asks you first.")
+        self.status.setText("Plan ready · %d steps" % len(plan.steps))
+        self.tasks_tab.set_runs(self.plan_store.recent(20))
+        self._task_plan = plan
+        self.tabs.setCurrentWidget(self.tasks_tab)
+        QTimer.singleShot(0, self._advance_task)
+
+    def on_task_plan_failed(self, message):
+        self._append_chat("NOVA", "I could not turn that into steps: " + str(message))
+        self.status.setText("Planning failed")
+
+    def _advance_task(self):
+        """One step per tick, so the window stays live and every step is visible."""
+        plan = getattr(self, "_task_plan", None)
+        if plan is None:
+            return
+        runner = self.task_runner()
+        plan = runner.run_next(plan.plan_id)
+        self._task_plan = plan
+        self.tasks_tab.set_runs(self.plan_store.recent(20))
+        self.tasks_tab.refresh()
+        if plan.status == "running":
+            QTimer.singleShot(0, self._advance_task)
+        elif plan.status == "finished":
+            self.status.setText("Run finished · %d steps" % plan.done_count())
+            self._append_chat("NOVA", "Done, Sir. " + self._task_summary(plan))
+        elif plan.status == "paused":
+            failed = [step for step in plan.steps if step.status == "failed"]
+            if failed:
+                self._append_chat(
+                    "NOVA",
+                    "I stopped at step %d (%s). It failed twice with: %s. The other steps "
+                    "have not run. Say retry and I will try that step again, or tell me "
+                    "what to change." % (failed[0].index + 1, failed[0].tool,
+                                         failed[0].error))
+                self.status.setText("Run paused at step %d" % (failed[0].index + 1))
+
+    def _task_summary(self, plan):
+        done = [step for step in plan.steps if step.status == "done"]
+        lines = ["%d of %d steps:" % (len(done), len(plan.steps))]
+        for step in plan.steps:
+            lines.append("  %d. %s — %s" % (step.index + 1, step.tool,
+                                            step.result[:120] or step.status))
+        return "\n".join(lines)
+
+    def _on_task_event(self, event):
+        kind = event.get("kind")
+        if kind == "needs_confirmation":
+            step = event.get("step")
+            if step is None:
+                plan = self.plan_store.load(event.get("plan_id", ""))
+                step = next((item for item in (plan.steps if plan else [])
+                             if item.index == event.get("index")), None)
+            if step is None:
+                return
+            preview = event.get("preview") or self.task_runner().preview(step)
+            answer = QMessageBox.question(
+                self, "NOVA needs your yes",
+                preview + "\n\nRun this step?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No)
+            if answer == QMessageBox.StandardButton.Yes:
+                self.audit.record("task_confirmed", step.describe(), "confirm", "dialog",
+                                  detail=event.get("goal", ""))
+                self.task_runner().approve(event.get("plan_id", ""), step.index)
+
+    def show_permissions(self):
+        dialog = PermissionsDialog(self)
+        dialog.walked.connect(lambda text: self.status.setText("Permissions checked"))
+        dialog.exec()
+        self._permissions_summary = dialog.summary_text()
+        return dialog.summary_text()
+
     # -- proactive conversation, spoken approval and the audit log ----------
     def refresh_personal_memories(self):
         if not hasattr(self, "personal_list"):
@@ -4765,6 +4984,12 @@ class MainWindow(QWidget):
         )
         check_button.clicked.connect(self.show_health_check)
         key_row.addWidget(check_button)
+        permissions_button = QPushButton("Permissions")
+        permissions_button.setToolTip(
+            "Every Windows permission NOVA needs, its status, and the page that "
+            "turns it on.")
+        permissions_button.clicked.connect(self.show_permissions)
+        key_row.addWidget(permissions_button)
         key_row.addStretch()
         layout.addLayout(key_row)
 

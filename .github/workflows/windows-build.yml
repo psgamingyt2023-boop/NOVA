@@ -188,6 +188,35 @@ jobs:
             Windows installer for NOVA, built by GitHub Actions on `windows-latest`
             with Python 3.12, after the full test suite passed.
 
+            **What changed in this build (0.12.0)**
+
+            - **Multi-step runs.** "Run <goal>", "/run <goal>", or a spoken sentence that
+              names a sequence becomes a numbered plan, printed before anything executes,
+              with the tool each step will use. Steps run one at a time with their own
+              status and result. A failed step gets exactly one retry with the error kept,
+              then the run pauses and names the step; a step is never skipped and never
+              reported as done when it is not. A closed window resumes at the first
+              unfinished step. Everything is in the audit log, and a Tasks tab shows the
+              run and a "What NOVA did" list.
+            - **A planner that cannot invent tools.** The model may only choose from the
+              real tool list (desktop tools plus list/search/make-folder/move/copy inside
+              the home folder). An unknown tool is a hard failure that names it. Destructive
+              and outward-facing steps stop and show exactly what they will do before they
+              run.
+            - **Permissions, up front.** One screen lists microphone, screen capture,
+              keyboard and mouse, file access, notifications, start with Windows and
+              network, each with its real status, a plain sentence about what it is for,
+              what breaks without it, and a button that opens the exact Windows page
+              (documented ms-settings links). "Do them in order" walks the list and
+              re-checks when you come back, ending with a summary of what is on, what is
+              still off and what will not work.
+            - **Elevation, asked once and per step.** At startup NOVA offers normal or
+              elevated, says plainly that Windows shows one prompt it cannot avoid, and
+              recommends normal because an elevated model mistake has full power. A step
+              that genuinely needs administrator rights asks for that step alone; a refusal
+              fails the step with the privilege named instead of half-succeeding. An
+              "ELEVATED" marker shows whenever NOVA is running with administrator rights.
+
             **What changed in this build (0.11.0)**
 
             - **Keys are handled like keys.** A pasted cloud key goes into the Windows

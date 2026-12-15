@@ -36,6 +36,7 @@ TABS = [
     "Cloud tasks",
     "Memory",
     "Study",
+    "Tasks",
     "Diagnostics",
     "Settings",
 ]
@@ -819,3 +820,66 @@ def test_the_diagnostics_include_novas_own_brain():
     assert "GB" in check.action
     ready = health.check_local_brain(True, "NOVA Fast · on this CPU.")
     assert ready.ok
+
+
+def test_only_an_explicit_ask_starts_a_task():
+    app, window = _open_window()
+    try:
+        assert window.task_goal_from_prompt("/run organise my downloads") == \
+            "organise my downloads"
+        assert window.task_goal_from_prompt("run find the invoice and put it on the desktop")
+        assert window.task_goal_from_prompt("task: tidy the desktop")
+        assert window.task_goal_from_prompt(
+            "find the invoice and then move it to the desktop")
+        # Ordinary conversation is never turned into a plan by accident.
+        assert window.task_goal_from_prompt("how are you") == ""
+        assert window.task_goal_from_prompt("explain my downloads folder") == ""
+        assert window.task_goal_from_prompt("run") == ""
+    finally:
+        window.close()
+        app.processEvents()
+
+
+def test_the_elevation_indicator_only_shows_when_elevated(monkeypatch):
+    from app.core import elevation
+
+    app, window = _open_window()
+    try:
+        monkeypatch.setattr(elevation, "is_elevated", lambda: False)
+        window._refresh_elevation_indicator()
+        app.processEvents()
+        assert window.elevation_label.isHidden()
+        monkeypatch.setattr(elevation, "is_elevated", lambda: True)
+        window._refresh_elevation_indicator()
+        app.processEvents()
+        assert not window.elevation_label.isHidden()
+        assert "ELEVATED" in window.elevation_label.text()
+    finally:
+        window.close()
+        app.processEvents()
+
+
+def test_the_permissions_screen_lists_every_capability_with_its_page(monkeypatch):
+    from app.core import permissions as perms
+    from app.ui.permissions_dialog import PermissionsDialog
+
+    def fake_probe(status):
+        return lambda: (status, "probe")
+
+    table = {capability.key: fake_probe(perms.ON) for capability in perms.CAPABILITIES}
+    table["microphone"] = fake_probe(perms.OFF)
+    app = QApplication.instance() or QApplication([])
+    dialog = PermissionsDialog(probes=table)
+    try:
+        app.processEvents()
+        assert set(dialog.rows) == {capability.key for capability in perms.CAPABILITIES}
+        assert "off" in dialog.rows["microphone"]["status"].text()
+        assert "on" in dialog.rows["screen"]["status"].text()
+        assert "Still off: Microphone." in dialog.summary_text()
+        assert "The wake word and every spoken command stay dead." in dialog.summary_text()
+        # The page for each permission is reachable from the row that needs it.
+        assert dialog.rows["microphone"]["button"].isEnabled()
+        assert dialog.rows["input"]["button"].isEnabled() is False
+    finally:
+        dialog.close()
+        app.processEvents()
