@@ -56,6 +56,7 @@ from app.core.resilience import (
     clip_text, friendly_provider_error, friendly_speech_error,
 )
 from app.core.learned_profile import PersonaStore
+from app.core.persona import persona_block, voice_card
 from app.core.personal_memory import PersonalMemory
 from app.core.study import StudyStore, build_plan
 from app.core.care import CareEngine, MODES as CARE_MODES
@@ -1908,6 +1909,19 @@ class MainWindow(QWidget):
         items, self.pending_attachments = self.pending_attachments, []
         return prompt_block(items)
 
+    def build_prompt(self, prompt, memory_context=""):
+        """One place that decides what the model sees, and in what order.
+
+        His words in the middle, the memory and persona above them, and the voice
+        rules last, where a small model actually reads them.
+        """
+        return (
+            language_instruction(self.language_mode)
+            + "\n\n" + persona_block()
+            + ("\n\n" + memory_context if memory_context else "")
+            + "\n\n" + str(prompt)
+            + "\n\n" + voice_card())
+
     def send_chat(self):
         prompt = self.chat_input.text().strip()
         if not prompt or (self.ai_worker and self.ai_worker.isRunning()) or (self.agent_planning_worker and self.agent_planning_worker.isRunning()) or (self.agent_execution_worker and self.agent_execution_worker.isRunning()) or (self.code_project_worker and self.code_project_worker.isRunning()):
@@ -2176,12 +2190,14 @@ class MainWindow(QWidget):
         # Who he is, from his own messages, and what he said before that matches
         # this question. Small on purpose: a few lines, not a biography.
         try:
-            persona_block = self.persona.system_block()
-            recalled = self.persona.recall(prompt, limit=3)
+            learned = self.persona.system_block()
+            # More of what he said before, because a 7B answers better with three
+            # relevant lines than with one.
+            recalled = self.persona.recall(prompt, limit=6)
         except Exception:                                      # noqa: BLE001
-            persona_block, recalled = "", []
-        if persona_block:
-            memory_context = (persona_block + "\n\n" + memory_context).strip()
+            learned, recalled = "", []
+        if learned:
+            memory_context = (learned + "\n\n" + memory_context).strip()
         try:
             from app.intelligence import local_brain as _brain
 
@@ -2207,7 +2223,9 @@ class MainWindow(QWidget):
         attachment_block = self.take_attachment_block()
         if attachment_block:
             memory_context = (attachment_block + "\n\n" + memory_context).strip()
-        request_prompt = language_instruction(self.language_mode) + "\n\n" + prompt + ("\n\n" + memory_context if memory_context else "")
+        # Last in the prompt on purpose: the voice rules, where a small model reads
+        # them, and the persona document trimmed so his own words stay dominant.
+        request_prompt = self.build_prompt(prompt, memory_context)
         # Two paths, chosen before any network call. A plain question takes one
         # streamed request and starts printing words in a few hundred
         # milliseconds. A hard or action-shaped turn is worth the brain's tool
