@@ -188,6 +188,27 @@ jobs:
             Windows installer for NOVA, built by GitHub Actions on `windows-latest`
             with Python 3.12, after the full test suite passed.
 
+            **What changed in this build (0.16.0)**
+
+            - **A voice check he can run in one tap.** Settings, next to the voice picker,
+              has "Check the voice". It asks the real model the three things he keeps
+              saying - a status question, a greeting, and good night - through the same
+              prompt a real turn gets, and shows his line and NOVA's reply side by side,
+              with Try again. Nothing is graded by another model; the only marks are ones
+              you can see: a sign-off with no closing line, a phrase he asked never to
+              hear, more than one question in a turn, an empty answer. His chat history is
+              not touched.
+            - **Multi-step tasks run end to end.** When a plan contains steps that change
+              something, he is asked once, at the start, with those steps listed. Say yes
+              and the plan runs to the end without stopping at each step, every step still
+              verified by looking at its result before the next one starts.
+            - **What still stops, even then.** Sending something to another person,
+              spending, a delete with no way back, and anything needing administrator
+              rights. That list was not widened to make autonomy easier.
+            - **A failed step puts itself back.** The way back is written down before a step
+              runs, so a step that fails twice is reversed instead of leaving the machine
+              half-changed, and the run says what it put back.
+
             **What changed in this build (0.15.0)**
 
             - **It talks like a person now, in the moments that were flat.** The voice card

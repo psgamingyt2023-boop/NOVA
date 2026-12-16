@@ -41,6 +41,12 @@ GATED_RISKS = {"sensitive", "destructive"}
 OUTWARD_TOOLS = {"send_email", "send_message", "purchase", "pay", "delete_file"}
 
 
+# Steps that still stop and ask inside an approved plan: a decision that is his, not
+# a routine step. Nothing is added here to make autonomy easier.
+ALWAYS_ASK_TOOLS = {"send_email", "send_message", "purchase", "pay", "delete_file",
+                    "send_hotkey_admin"}
+
+
 class StepVerificationFailed(Exception):
     """A step that should have changed the screen did not."""
 
@@ -75,6 +81,10 @@ class Plan:
     source: str = "typed"
     created_at: float = field(default_factory=time.time)
     note: str = ""
+    # He approved this whole plan once, so routine steps run without stopping. A
+    # decision that is still his - sending to someone, spending, a delete that has no
+    # way back, anything needing admin - stops anyway.
+    autonomous: bool = False
 
     @property
     def numbered(self) -> list:
@@ -99,7 +109,7 @@ class PlanStore:
         self._db = sqlite3.connect(str(self.path))
         self._db.execute(
             "CREATE TABLE IF NOT EXISTS plans (plan_id TEXT PRIMARY KEY, goal TEXT, "
-            "status TEXT, source TEXT, note TEXT, created_at REAL)")
+            "status TEXT, source TEXT, note TEXT, created_at REAL, autonomous INTEGER)")
         self._db.execute(
             "CREATE TABLE IF NOT EXISTS steps (plan_id TEXT, idx INTEGER, tool TEXT, "
             "args TEXT, why TEXT, status TEXT, result TEXT, error TEXT, attempts INTEGER, "
@@ -108,13 +118,18 @@ class PlanStore:
             self._db.execute("ALTER TABLE steps ADD COLUMN note TEXT")
         except sqlite3.Error:
             pass                    # already there
+        try:
+            self._db.execute("ALTER TABLE plans ADD COLUMN autonomous INTEGER")
+        except sqlite3.Error:
+            pass                    # already there
         self._db.commit()
 
     def save(self, plan: Plan) -> None:
         self._db.execute(
-            "INSERT OR REPLACE INTO plans (plan_id, goal, status, source, note, created_at) "
-            "VALUES (?, ?, ?, ?, ?, ?)",
-            (plan.plan_id, plan.goal, plan.status, plan.source, plan.note, plan.created_at))
+            "INSERT OR REPLACE INTO plans (plan_id, goal, status, source, note, "
+            "created_at, autonomous) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (plan.plan_id, plan.goal, plan.status, plan.source, plan.note,
+             plan.created_at, int(bool(plan.autonomous))))
         for step in plan.steps:
             self._db.execute(
                 "INSERT OR REPLACE INTO steps (plan_id, idx, tool, args, why, status, "
@@ -125,8 +140,8 @@ class PlanStore:
 
     def load(self, plan_id: str) -> Optional[Plan]:
         row = self._db.execute(
-            "SELECT plan_id, goal, status, source, note, created_at FROM plans "
-            "WHERE plan_id = ?", (plan_id,)).fetchone()
+            "SELECT plan_id, goal, status, source, note, created_at, autonomous "
+            "FROM plans WHERE plan_id = ?", (plan_id,)).fetchone()
         if row is None:
             return None
         steps = []
@@ -139,7 +154,8 @@ class PlanStore:
                               error=step_row[6] or "", attempts=step_row[7] or 0,
                               note=step_row[8] or ""))
         return Plan(plan_id=row[0], goal=row[1], steps=steps, status=row[2],
-                    source=row[3] or "typed", note=row[4] or "", created_at=row[5] or 0.0)
+                    source=row[3] or "typed", note=row[4] or "",
+                    created_at=row[5] or 0.0, autonomous=bool(row[6]))
 
     def unfinished(self) -> list:
         rows = self._db.execute(
@@ -285,6 +301,15 @@ class Runner:
         except Exception:                                      # noqa: BLE001
             pass
 
+    def _always_asks(self, step: Step) -> bool:
+        """A step that stops even when he has approved the plan."""
+        spec = self.registry.get(step.tool)
+        risk = str(getattr(spec.risk, "value", spec.risk)).casefold() if spec else ""
+        from app.core import elevation
+
+        return (step.tool in ALWAYS_ASK_TOOLS or step.tool in OUTWARD_TOOLS
+                or risk == "destructive" or elevation.needs_admin(step.tool))
+
     def _gated(self, step: Step) -> bool:
         spec = self.registry.get(step.tool)
         risk = str(getattr(spec.risk, "value", spec.risk)).casefold() if spec else ""
@@ -303,6 +328,30 @@ class Runner:
             capture_fn=self.screen_check, windows_fn=self.windows_check)
         step.note = detail
         return result, changed
+
+    def _roll_back(self, plan: Plan, step: Step) -> str:
+        """Put back what a failed step touched, and say what happened."""
+        if self.undo_store is None:
+            return ""
+        from app.core import undo
+
+        put_back = []
+        for record in [item for item in self.undo_store.for_plan(plan.plan_id)
+                       if item.index == step.index]:
+            try:
+                message = undo.apply_record(record)
+                put_back.append(message)
+                self._record("task_rollback", record.describe(), detail=message)
+            except undo.UndoError:
+                # Nothing of it landed, so there is nothing to put back.
+                pass
+            except Exception as error:                         # noqa: BLE001
+                self._record("task_rollback_blocked", record.describe(),
+                             detail="%s: %s" % (type(error).__name__, error), ok=False)
+                put_back.append("could not put it back: %s" % error)
+            finally:
+                self.undo_store.mark_done(record.undo_id)
+        return "; ".join(put_back)
 
     def _note_undo(self, plan: Plan, step: Step) -> None:
         """Write the way back down for a step that changed something."""
@@ -404,18 +453,24 @@ class Runner:
             self._emit("needs_confirmation", plan, step, preview=self.preview(step))
             return plan
         if self._gated(step) and not getattr(step, "confirmed", False):
-            step.status = WAITING
-            plan.status = PAUSED
-            self.store.save(plan)
-            preview = self.preview(step)
-            self._emit("needs_confirmation", plan, step, preview=preview)
-            if self.on_confirm is None or not self.on_confirm(
-                    {"plan_id": plan.plan_id, "step": step, "preview": preview}):
-                self._record("task_paused", plan.goal,
-                             detail="waiting: " + step.describe(), ok=False)
-                return plan
-            step.confirmed = True
-            plan.status = RUNNING
+            if plan.autonomous and not self._always_asks(step):
+                # He approved the plan, so this routine step runs. The way back is
+                # written down before it does.
+                step.confirmed = True
+                self._record("task_autonomous", step.describe(), detail=plan.goal)
+            else:
+                step.status = WAITING
+                plan.status = PAUSED
+                self.store.save(plan)
+                preview = self.preview(step)
+                self._emit("needs_confirmation", plan, step, preview=preview)
+                if self.on_confirm is None or not self.on_confirm(
+                        {"plan_id": plan.plan_id, "step": step, "preview": preview}):
+                    self._record("task_paused", plan.goal,
+                                 detail="waiting: " + step.describe(), ok=False)
+                    return plan
+                step.confirmed = True
+                plan.status = RUNNING
         from app.core import elevation
 
         if elevation.needs_admin(step.tool):
@@ -435,6 +490,7 @@ class Runner:
         step.status = RUNNING
         step.attempts += 1
         self.store.save(plan)
+        self._note_undo(plan, step)
         self._emit("step_started", plan, step)
         self._record("task_step", step.describe(), detail=plan.goal)
         try:
@@ -446,7 +502,6 @@ class Runner:
             step.status = DONE
             step.result = str(result)[:2000]
             self.store.save(plan)
-            self._note_undo(plan, step)
             self._emit("step_done", plan, step, verified=verified)
             self.speak("Step %d done." % (step.index + 1))
             return plan
@@ -463,18 +518,20 @@ class Runner:
                 step.status = DONE
                 step.result = str(result)[:2000]
                 self.store.save(plan)
-                self._note_undo(plan, step)
                 self._emit("step_done", plan, step, retried=True, verified=verified)
                 self.speak("Step %d done after a retry." % (step.index + 1))
                 return plan
             except Exception as second:                        # noqa: BLE001
                 message = "%s: %s" % (type(second).__name__, second)
+            put_back = self._roll_back(plan, step)
             step.status = FAILED
             step.error = message
+            if put_back:
+                step.note = (step.note + " " if step.note else "") + "Put back: " + put_back
             plan.status = PAUSED
             self.store.save(plan)
             self._record("task_step_failed", step.describe(), detail=message, ok=False)
-            self._emit("step_failed", plan, step, error=message,
+            self._emit("step_failed", plan, step, error=message, put_back=put_back,
                        needs="NOVA stopped here. Fix this step or tell it to try again.")
             self.speak("Step %d failed. I have stopped." % (step.index + 1))
             return plan

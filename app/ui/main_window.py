@@ -4683,8 +4683,27 @@ class MainWindow(QWidget):
             + "\nRunning them one at a time; anything that can destroy something "
               "stops and asks you first.")
         self.status.setText("Plan ready · %d steps" % len(plan.steps))
+        # One decision, at the start: run the whole plan, or stop at every step that
+        # touches something. Anything that is still his call stops either way.
+        runner = self.task_runner()
+        routine = [step for step in plan.steps
+                   if runner._gated(step) and not runner._always_asks(step)]
+        if routine:
+            answer = QMessageBox.question(
+                self, "Run the whole plan?",
+                "This plan has %d step(s) that change something:\n%s\n\n"
+                "Run them all without stopping at each one? File moves, copies and new "
+                "folders can be undone. Sending, spending, deleting and anything needing "
+                "administrator rights still stops and asks."
+                % (len(routine), "\n".join("  " + step.describe() for step in routine)),
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.Yes)
+            if answer == QMessageBox.StandardButton.Yes:
+                plan.autonomous = True
+                self.audit.record("task_autonomous_plan", plan.goal, "confirm", "dialog",
+                                  detail="%d routine steps approved together" % len(routine))
         # Written down before a single step runs, so a closed window can resume.
-        self.task_runner().start(plan)
+        runner.start(plan)
         self.tasks_tab.set_runs(self.plan_store.recent(20))
         self._task_plan = plan
         self.tabs.setCurrentWidget(self.tasks_tab)
@@ -4712,12 +4731,15 @@ class MainWindow(QWidget):
         elif plan.status == "paused":
             failed = [step for step in plan.steps if step.status == "failed"]
             if failed:
+                put_back = ""
+                if failed[0].note.startswith("Put back:"):
+                    put_back = " I put back what it touched: " + failed[0].note[9:].strip()
                 self._append_chat(
                     "NOVA",
-                    "I stopped at step %d (%s). It failed twice with: %s. The other steps "
-                    "have not run. Say retry and I will try that step again, or tell me "
-                    "what to change." % (failed[0].index + 1, failed[0].tool,
-                                         failed[0].error))
+                    "I stopped at step %d (%s). It failed twice with: %s.%s The other "
+                    "steps have not run. Say retry and I will try that step again, or "
+                    "tell me what to change." % (failed[0].index + 1, failed[0].tool,
+                                                 failed[0].error, put_back))
                 self.status.setText("Run paused at step %d" % (failed[0].index + 1))
 
     def _task_summary(self, plan):
