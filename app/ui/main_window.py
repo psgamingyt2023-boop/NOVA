@@ -4883,6 +4883,21 @@ class MainWindow(QWidget):
         self.audit.record("ota_update", "failed", "deny", "auto", detail=message,
                           ok=False)
 
+    def voice_check_ask(self, prompt):
+        """One answer from the same model a normal turn uses, with no history."""
+        from app.intelligence.providers import stream_chat
+
+        _provider, text = stream_chat(prompt, history=[], on_delta=None)
+        return text
+
+    def check_voice(self):
+        """Open the three-moment check. Nothing here touches his chat history."""
+        from app.ui.voice_check_dialog import VoiceCheckDialog
+
+        dialog = VoiceCheckDialog(self.build_prompt, self.voice_check_ask, self)
+        dialog.exec()
+        return dialog
+
     def check_for_updates(self):
         """Ask GitHub for the newest build, then offer to install it."""
         from app.core.version import APP_VERSION
@@ -5538,6 +5553,12 @@ class MainWindow(QWidget):
             lambda: self.speak("Certainly, Sir. NOVA voice output is working.")
         )
         voice_row.addWidget(test_voice)
+        self.voice_check_button = QPushButton("Check the voice")
+        self.voice_check_button.setToolTip(
+            "Ask the model three things you actually say - a status question, a "
+            "greeting, and good night - and read the answers here.")
+        self.voice_check_button.clicked.connect(self.check_voice)
+        voice_row.addWidget(self.voice_check_button)
         layout.addLayout(voice_row)
         if not elevenlabs_configured():
             cloud_note = QLabel(
