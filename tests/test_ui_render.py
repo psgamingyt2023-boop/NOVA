@@ -163,20 +163,41 @@ def test_the_hero_panel_does_not_border_its_own_copy():
         app.processEvents()
 
 
-def test_the_overview_answers_its_four_questions():
-    """What it is doing, his day, the last thing it did, and where to start."""
+def test_the_overview_is_the_orb_one_state_line_and_one_box():
+    """The front screen: what it is doing, where to type, and what it did last."""
     app, window = _open_window()
     try:
         assert window.tabs.currentWidget() is window.home_tab
-        assert window.overview_now.text().strip()
-        assert window.overview_day.text().strip()
+        assert window.home_state.text().strip() == "Ready, sir."
+        assert window.home_input.placeholderText()
         assert window.overview_last.text().strip()
-        assert window.overview_ask_button.text() == "Ask me something"
-        assert window.overview_selftest_button.text() == "Run the PC self-test"
-        window.overview_ask_button.click()
+        # The orb is really on the page, at a size worth looking at.
+        assert window.home_orb.isVisibleTo(window.home_tab)
+        assert window.home_orb.width() >= 200
+        # Typing here is the one obvious way in, and the answer shows in the chat.
+        sent = []
+        window.send_chat = lambda: sent.append(window.chat_input.text())
+        window.home_input.setText("what's left")
+        window._ask_from_home()
         app.processEvents()
         assert window.tabs.currentWidget() is window.chat_tab
-        assert window.chat_input.hasFocus()
+        assert sent == ["what's left"]
+        assert window.home_input.text() == ""
+    finally:
+        window.close()
+        app.processEvents()
+
+
+def test_the_orb_and_the_state_line_follow_the_real_state():
+    app, window = _open_window()
+    try:
+        for state, words in (("thinking", "Thinking."), ("speaking", "Speaking."),
+                             ("listening", "Listening."), ("error", "Something went wrong."),
+                             ("idle", "Ready, sir.")):
+            window._set_orb_state(state)
+            app.processEvents()
+            assert window.home_orb.state == state
+            assert window.home_state.text() == words
     finally:
         window.close()
         app.processEvents()
@@ -298,7 +319,7 @@ def test_the_undo_button_puts_back_the_last_file_nova_wrote(tmp_path):
         target.write_text("before", encoding="utf-8")
         with window.checkpoints.file_write(target, "wrote note.txt"):
             target.write_text("after", encoding="utf-8")
-        assert window.overview_undo_button.text() == "Undo last action"
+        assert window.overview_undo_button.text() == "Undo"
         assert window.undo_last_action(confirm=False) is True
         assert target.read_text(encoding="utf-8") == "before"
     finally:

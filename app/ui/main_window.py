@@ -450,9 +450,11 @@ class MainWindow(QWidget):
         self.show_health_check()
 
     def _set_orb_state(self, state):
-        """Keep the main orb and floating HUD in the same visual state."""
+        """Keep every orb in the same visual state: the floating one and the home one."""
         if hasattr(self, "main_orb"):
             self.main_orb.set_state(state)
+        self._set_home_state(str(state), self.home_detail.text()
+                             if hasattr(self, "home_detail") else "")
         self.orb_state_changed.emit(str(state))
 
     def offer_elevation_once(self):
@@ -603,74 +605,123 @@ class MainWindow(QWidget):
         outer.addWidget(self.status)
 
     def _build_home_tab(self):
-        # The first screen. It answers four questions without a click: what NOVA
-        # is doing, what it knows about his day, what it last did for him, and
-        # where to start. Each of those has a line to show when it has nothing,
-        # so the panel is never a hole with a greeting in it.
+        """The front screen: the orb, one line of state, one place to type.
+
+        Everything that used to live here - a greeting, three buttons, a day block -
+        competed with the one thing this screen is for. A stranger should know where to
+        type and what NOVA is doing without reading anything twice.
+        """
+        from app.ui.orb_window import OrbCanvas
+
         page = QWidget()
         layout = QVBoxLayout(page)
-        row = QHBoxLayout()
-        row.addStretch(1)
-        panel = QFrame()
-        panel.setObjectName("panel")
-        panel.setMinimumWidth(560)
-        panel.setMaximumWidth(780)
-        content = QVBoxLayout(panel)
-        content.setContentsMargins(34, 30, 34, 26)
-        content.setSpacing(10)
+        layout.setContentsMargins(28, 18, 28, 18)
+        layout.setSpacing(0)
+        layout.addStretch(1)
 
-        welcome = QLabel("Good to see you, Sir.")
-        welcome.setFont(QFont("Segoe UI", 24, QFont.Weight.Medium))
-        content.addWidget(welcome)
+        column = QWidget()
+        column.setMaximumWidth(720)
+        column.setMinimumWidth(600)
+        content = QVBoxLayout(column)
+        content.setContentsMargins(0, 0, 0, 0)
+        content.setSpacing(0)
 
-        self.overview_now = QLabel("")
-        self.overview_now.setObjectName("muted")
-        self.overview_now.setWordWrap(True)
-        content.addWidget(self.overview_now)
+        self.home_orb = OrbCanvas()
+        self.home_orb.setFixedSize(280, 280)
+        self.home_orb.clicked.connect(self._start_from_overview)
+        content.addWidget(self.home_orb, 0, Qt.AlignmentFlag.AlignHCenter)
 
-        content.addSpacing(14)
-        content.addWidget(self._overview_heading("YOUR DAY"))
-        self.overview_day = QLabel("")
-        self.overview_day.setWordWrap(True)
-        content.addWidget(self.overview_day)
+        content.addSpacing(18)
+        self.home_state = QLabel("Ready, sir.")
+        self.home_state.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.home_state.setFont(QFont("Segoe UI", 20, QFont.Weight.Medium))
+        self.home_state.setWordWrap(True)
+        content.addWidget(self.home_state)
 
-        content.addSpacing(10)
-        content.addWidget(self._overview_heading("LAST THING I DID"))
+        self.home_detail = QLabel("")
+        self.home_detail.setObjectName("muted")
+        self.home_detail.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.home_detail.setWordWrap(True)
+        content.addWidget(self.home_detail)
+
+        content.addSpacing(22)
+        ask_row = QHBoxLayout()
+        ask_row.setSpacing(10)
+        self.home_input = QLineEdit()
+        self.home_input.setPlaceholderText("Ask me anything, or say \"Hey NOVA\"")
+        self.home_input.setMinimumHeight(44)
+        self.home_input.returnPressed.connect(self._ask_from_home)
+        ask_row.addWidget(self.home_input, 1)
+        self.home_send = QPushButton("Send")
+        self.home_send.setMinimumHeight(44)
+        self.home_send.setMinimumWidth(96)
+        self.home_send.clicked.connect(self._ask_from_home)
+        ask_row.addWidget(self.home_send)
+        content.addLayout(ask_row)
+
+        content.addSpacing(16)
+        last_row = QHBoxLayout()
+        last_row.setSpacing(10)
         self.overview_last = QLabel("")
         self.overview_last.setObjectName("muted")
         self.overview_last.setWordWrap(True)
-        content.addWidget(self.overview_last)
-
-        content.addSpacing(14)
-        start = QHBoxLayout()
-        self.overview_ask_button = QPushButton("Ask me something")
-        self.overview_ask_button.clicked.connect(self._start_from_overview)
-        start.addWidget(self.overview_ask_button)
-        self.overview_selftest_button = QPushButton("Run the PC self-test")
-        self.overview_selftest_button.clicked.connect(self._selftest_from_overview)
-        start.addWidget(self.overview_selftest_button)
-        self.overview_undo_button = QPushButton("Undo last action")
+        self.overview_last.setMinimumWidth(420)
+        last_row.addWidget(self.overview_last, 1)
+        self.overview_undo_button = QPushButton("Undo")
+        self.overview_undo_button.setMinimumWidth(96)
         self.overview_undo_button.clicked.connect(self.undo_last_action)
-        start.addWidget(self.overview_undo_button)
-        start.addStretch()
-        content.addLayout(start)
+        last_row.addWidget(self.overview_undo_button, 0,
+                           Qt.AlignmentFlag.AlignTop)
+        content.addLayout(last_row)
 
-        row.addWidget(panel, 0, Qt.AlignmentFlag.AlignVCenter)
-        row.addStretch(1)
+        layout.addWidget(column, 0, Qt.AlignmentFlag.AlignHCenter)
         layout.addStretch(1)
-        layout.addLayout(row)
-        layout.addStretch(1)
+
+        # Kept for the code that reports into them, out of sight on this screen.
+        self.overview_now = QLabel("")
+        self.overview_now.hide()
+        self.overview_day = QLabel("")
+        self.overview_day.hide()
+        self.overview_ask_button = QPushButton()
+        self.overview_ask_button.hide()
+        self.overview_selftest_button = QPushButton()
+        self.overview_selftest_button.hide()
         self.google_signin_button = QPushButton("Continue with Google")
         self.google_signin_button.clicked.connect(self.configure_and_sign_in)
         self.google_signin_button.hide()
-        layout.addWidget(self.google_signin_button, 0, Qt.AlignmentFlag.AlignHCenter)
-        self.firebase_status_label = QLabel("Google sign-in is optional until Firebase is configured.")
-        self.firebase_status_label.setObjectName("muted")
-        self.firebase_status_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.firebase_status_label = QLabel("")
         self.firebase_status_label.hide()
-        layout.addWidget(self.firebase_status_label)
         self._refresh_overview()
         return page
+
+    def _ask_from_home(self):
+        """The one box on the front screen: say it here, see the answer in the chat."""
+        text = self.home_input.text().strip()
+        if not text:
+            return None
+        self.home_input.clear()
+        self.chat_input.setText(text)
+        self.tabs.setCurrentWidget(self.chat_tab)
+        self.send_chat()
+        return True
+
+    def _set_home_state(self, state, detail=""):
+        """The orb and the one line under it, from the same state everything else uses."""
+        if not hasattr(self, "home_orb"):
+            return
+        self.home_orb.set_state(state)
+        words = {
+            "idle": "Ready, sir.",
+            "listening": "Listening.",
+            "thinking": "Thinking.",
+            "speaking": "Speaking.",
+            "working": "Working on it.",
+            "approval": "Waiting for your yes.",
+            "stopped": "Stopped.",
+            "error": "Something went wrong.",
+        }.get(state, "Ready, sir.")
+        self.home_state.setText(words)
+        self.home_detail.setText(detail or "")
 
     @staticmethod
     def _overview_heading(text):
@@ -679,12 +730,17 @@ class MainWindow(QWidget):
         return label
 
     def _refresh_overview(self):
-        """Recompute the three lines. Cheap, and called whenever the tab shows."""
+        """Recompute the lines this screen shows. Cheap, called whenever it shows."""
         if not hasattr(self, "overview_now"):
             return
         self.overview_now.setText(self._overview_now_line())
         self.overview_day.setText(self._overview_day_line())
         self.overview_last.setText(self._overview_last_line())
+        if hasattr(self, "home_detail"):
+            day = self._overview_day_line()
+            # The day goes under the state line, and only when there is one.
+            if day and not day.startswith("Nothing"):
+                self.home_detail.setText(day)
 
     def _overview_now_line(self):
         for worker, line in (

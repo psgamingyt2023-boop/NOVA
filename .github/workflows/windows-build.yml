@@ -188,6 +188,21 @@ jobs:
             Windows installer for NOVA, built by GitHub Actions on `windows-latest`
             with Python 3.12, after the full test suite passed.
 
+            **What changed in this build (0.18.1)**
+
+            - **The front screen is the orb.** It used to be a greeting, three buttons and
+              a block of text. Now it is one large orb, one line saying what NOVA is doing,
+              one box to type in, and one line showing the last thing it did with Undo
+              beside it. Everything else came off the screen.
+            - **The orb is the status, not decoration.** The same states the floating orb
+              already had now drive the one on the front screen: idle breathes slowly,
+              listening, thinking, speaking, working, waiting for your yes, stopped, and
+              error each have their own colour and pace, and the line under it says the same
+              thing in words. A click on it opens the box, the same as typing.
+            - **A stranger knows where to start.** Type in the box, or say "Hey NOVA". The
+              answer appears in the conversation, and the last action is always one line
+              away with a way to undo it.
+
             **What changed in this build (0.18.0)**
 
             - **A real neural voice, with no key.** Settings now offers "Neural · online ·
