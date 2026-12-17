@@ -51,6 +51,20 @@ class OrbCanvas(QWidget):
     # Orbit tilt and squash, in degrees and as a fraction of the radius.
     ORBITS = ((18.0, 0.40), (-52.0, 0.40), (72.0, 0.40))
 
+    # Each state gets its own body, not just its own colour, so a still frame says
+    # which state it is. core and orbit are fractions of the orb's size; halo is the
+    # alpha of the bloom; spin multiplies the ring speed.
+    STATE_SHAPE = {
+        "idle":      {"core": 1.00, "orbit": 0.365, "halo": 18, "spin": 1.00},
+        "listening": {"core": 0.84, "orbit": 0.320, "halo": 30, "spin": 1.30},
+        "thinking":  {"core": 0.70, "orbit": 0.250, "halo": 34, "spin": 2.10},
+        "speaking":  {"core": 1.18, "orbit": 0.420, "halo": 30, "spin": 1.05},
+        "working":   {"core": 0.94, "orbit": 0.335, "halo": 26, "spin": 1.45},
+        "approval":  {"core": 0.98, "orbit": 0.355, "halo": 26, "spin": 0.70},
+        "stopped":   {"core": 0.58, "orbit": 0.285, "halo": 10, "spin": 0.30},
+        "error":     {"core": 1.24, "orbit": 0.300, "halo": 36, "spin": 0.45},
+    }
+
     # How long a quiet orb stays at full size before it steps back, and how small
     # it gets. He leaves the app open for hours; a full-size orb on an idle desktop
     # is a lamp left on.
@@ -150,7 +164,8 @@ class OrbCanvas(QWidget):
             self.phase = (self.phase + dt * speed) % (2.0 * math.pi)
             # Orbits turn at their own rate, so the whole shape never reads as one
             # flat spinning disc.
-            self._spin = (self._spin + dt * speed * 26.0) % 360.0
+            shape = self.STATE_SHAPE.get(self.state, self.STATE_SHAPE["idle"])
+            self._spin = (self._spin + dt * speed * 26.0 * float(shape["spin"])) % 360.0
             # Presence: full while anything is happening, easing down after a
             # quiet stretch, and back to full the moment he touches it.
             if self.state == "idle":
@@ -228,22 +243,29 @@ class OrbCanvas(QWidget):
         state = self.state
         spin = self._spin
 
-        nucleus_r = size * (0.105 if state != "speaking" else 0.118)
+        shape = self.STATE_SHAPE.get(state, self.STATE_SHAPE["idle"])
+        nucleus_r = size * 0.105 * float(shape["core"])
         if state == "speaking":
             # A talking pulse, four beats a second, never a jitter.
-            nucleus_r *= 1.0 + 0.10 * math.sin(self.phase * 4.0)
+            nucleus_r *= 1.0 + 0.12 * math.sin(self.phase * 4.0)
         elif state == "listening":
-            nucleus_r *= 1.0 + 0.06 * math.sin(self.phase * 2.4)
+            nucleus_r *= 1.0 + 0.07 * math.sin(self.phase * 2.4)
+        elif state == "thinking":
+            # Thinking breathes faster and shallower: it reads as busy, not calm.
+            nucleus_r *= 1.0 + 0.05 * math.sin(self.phase * 6.0)
+        elif state == "error":
+            # Error is a held breath: no pulse at all.
+            pass
         else:
             nucleus_r *= 1.0 + 0.03 * math.sin(self.phase * 0.8)
-        orbit_r = size * 0.365
+        orbit_r = size * float(shape["orbit"])
 
         # Halo. Kept faint on purpose: a bright disc behind the atom turns the
         # whole thing into a blue circle with lines on it, which is what he was
         # looking at before.
         halo = QRadialGradient(cx, cy, size * 0.50)
-        halo.setColorAt(0.00, QColor(r, g, b, 20))
-        halo.setColorAt(0.45, QColor(r, g, b, 8))
+        halo.setColorAt(0.00, QColor(r, g, b, int(shape["halo"])))
+        halo.setColorAt(0.45, QColor(r, g, b, int(shape["halo"]) * 2 // 5))
         halo.setColorAt(1.00, QColor(r, g, b, 0))
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(halo)
@@ -263,6 +285,28 @@ class OrbCanvas(QWidget):
             painter.setPen(QPen(QColor(r, g, b, max(0, alpha)), max(1.0, size * 0.006)))
             painter.drawEllipse(QRectF(cx - ring_r, cy - ring_r, ring_r * 2, ring_r * 2))
 
+        if state == "thinking":
+            # Something is clearly happening: a fast arc sweeping a tight inner ring.
+            spinner = orbit_r * 0.62
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.setPen(QPen(QColor(255, 255, 255, 90), max(1.4, size * 0.010)))
+            painter.drawEllipse(QRectF(cx - spinner, cy - spinner, spinner * 2,
+                                       spinner * 2))
+            painter.setPen(QPen(QColor(235, 245, 255, 235), max(2.0, size * 0.014)))
+            painter.drawArc(QRectF(cx - spinner, cy - spinner, spinner * 2,
+                                   spinner * 2), int(spin * 6 * 16) % (360 * 16),
+                            90 * 16)
+        elif state == "speaking":
+            # Speech pushes rings outward, one after another.
+            for step in range(2):
+                push = ((self.phase / (2 * math.pi)) + step * 0.5) % 1.0
+                ring_r = orbit_r * (0.75 + 0.7 * push)
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.setPen(QPen(QColor(r, g, b, int(90 * (1.0 - push))),
+                                    max(1.0, size * 0.006)))
+                painter.drawEllipse(QRectF(cx - ring_r, cy - ring_r,
+                                           ring_r * 2, ring_r * 2))
+
         # Three orbits, each a thin ellipse with a brighter leading arc.
         painter.setBrush(Qt.BrushStyle.NoBrush)
         for index, (tilt, squash) in enumerate(self.ORBITS):
@@ -280,6 +324,10 @@ class OrbCanvas(QWidget):
             arc_start = int((spin * (1.0 + 0.12 * index) + index * 120) % 360)
             painter.setPen(QPen(QColor(235, 250, 255, 220), width * 1.5))
             painter.drawArc(rect, arc_start * 16, 46 * 16)
+            if state == "error":
+                # A ring with a piece missing: the shape itself says something broke.
+                painter.setPen(QPen(self.palette().window().color(), width * 3.2))
+                painter.drawArc(rect, (arc_start + 70) * 16, 34 * 16)
             painter.restore()
 
         # Electrons, one per orbit, each at its own place on the ring.

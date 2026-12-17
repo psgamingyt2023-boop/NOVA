@@ -600,7 +600,9 @@ class MainWindow(QWidget):
         # not depend on him opening the Jobs tab first.
         self.start_job_scheduler()
         outer.addWidget(self.tabs, 1)
-        self.status = QLabel("Ready · local tools available")
+        # Deliberately empty: the front screen already says what NOVA is doing, and a
+        # footer repeating it is noise.
+        self.status = QLabel("")
         self.status.setObjectName("muted")
         outer.addWidget(self.status)
 
@@ -627,11 +629,11 @@ class MainWindow(QWidget):
         content.setSpacing(0)
 
         self.home_orb = OrbCanvas(embedded=True)
-        self.home_orb.setFixedSize(280, 280)
+        self.home_orb.setFixedSize(260, 260)
         self.home_orb.clicked.connect(self._start_from_overview)
         content.addWidget(self.home_orb, 0, Qt.AlignmentFlag.AlignHCenter)
 
-        content.addSpacing(18)
+        content.addSpacing(26)
         self.home_state = QLabel("Ready, sir.")
         self.home_state.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.home_state.setFont(QFont("Segoe UI", 20, QFont.Weight.Medium))
@@ -746,6 +748,8 @@ class MainWindow(QWidget):
         self.overview_now.setText(self._overview_now_line())
         self.overview_day.setText(self._overview_day_line())
         self.overview_last.setText(self._overview_last_line())
+        if hasattr(self, "overview_last"):
+            self.overview_last.setToolTip(self._overview_audit_line())
         if hasattr(self, "home_detail"):
             day = self._overview_day_line()
             # The day goes under the state line, and only when there is one.
@@ -801,6 +805,34 @@ class MainWindow(QWidget):
         return f"Still open from before: {first}{extra}"
 
     def _overview_last_line(self):
+        """The last thing NOVA did, said the way a person would say it."""
+        try:
+            actions = self.conversation.recent_actions(1)
+        except Exception:                                      # noqa: BLE001
+            actions = []
+        if actions:
+            from app.core.conversation import describe_action
+
+            sentence = describe_action(actions[0]["tool"], actions[0]["args"],
+                                       actions[0]["result"])
+            if sentence:
+                return sentence[:1].upper() + sentence[1:] + "."
+        return self._overview_last_line_from_audit()
+
+    def _overview_audit_line(self):
+        """The audit row for the newest action, for the tooltip under the sentence."""
+        try:
+            recent = self.audit.recent(1)
+        except Exception:                                      # noqa: BLE001
+            recent = []
+        if not recent:
+            return ""
+        row = recent[-1]
+        return "%s  ·  %s  ·  %s" % (str(row.get("time", ""))[:16].replace("T", " "),
+                                     str(row.get("action", "")).replace("_", " "),
+                                     str(row.get("target", ""))[:120])
+
+    def _overview_last_line_from_audit(self):
         try:
             recent = self.audit.recent(1)
         except Exception:                                      # noqa: BLE001
@@ -2789,7 +2821,7 @@ class MainWindow(QWidget):
         if not (self.ai_worker and self.ai_worker.isRunning()):
             self.stop_ai_button.setEnabled(False)
         self.agent_stop_button.setEnabled(False)
-        self.status.setText("Ready · local tools available")
+        self.status.setText("")
         self._set_orb_state("idle")
 
     def _build_code_tab(self):
