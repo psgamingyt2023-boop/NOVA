@@ -223,6 +223,10 @@ class MainWindow(QWidget):
         self._step_before = {}
         self._slow_step_timer = None
         self._slow_step_index = None
+        # Which job, if any, the run in front of the window came from. Its result is
+        # written when the run ends, not when the window closes.
+        self._pending_job_id = None
+        self._run_job_id = None
         self.code_project_worker = None
         self.harness_worker = None
         self.harness_repo = ""
@@ -1741,6 +1745,9 @@ class MainWindow(QWidget):
         old = self.settings.value(key, None)
         self.checkpoints.setting_changed(key, old, value)
         self.settings.setValue(key, value)
+        # Written now rather than whenever Qt gets round to it: a crash at exit must
+        # not cost him a setting he just changed.
+        self.settings.sync()
 
     def undo_last_action(self, confirm=True):
         """Reverse the last thing NOVA did, after saying what that was."""
@@ -4829,6 +4836,8 @@ class MainWindow(QWidget):
             return None
         started = self.start_task(job.goal, source="job")
         if started:
+            self._pending_job_id = job.job_id
+        if started:
             self.job_store.record_run(job.job_id, result="started at "
                                       + time.strftime("%H:%M"))
             self.audit.record("job_run", job.title, "allow", "auto",
@@ -4893,6 +4902,8 @@ class MainWindow(QWidget):
                                   detail="%d routine steps approved together" % len(routine))
         # Written down before a single step runs, so a closed window can resume.
         runner.start(plan)
+        self._run_job_id = self._pending_job_id
+        self._pending_job_id = None
         self.speak("Starting, sir. %d steps." % len(plan.steps))
         self.tasks_tab.set_runs(self.plan_store.recent(20))
         self._task_plan = plan
@@ -5010,6 +5021,7 @@ class MainWindow(QWidget):
         elif plan.status == "finished":
             self.status.setText("Run finished · %d steps" % plan.done_count())
             self._append_chat("NOVA", "Done, Sir. " + self._task_summary(plan))
+            self._record_job_outcome(plan)
         elif plan.status == "paused":
             failed = [step for step in plan.steps if step.status == "failed"]
             if failed:
@@ -5023,6 +5035,7 @@ class MainWindow(QWidget):
                     "tell me what to change." % (failed[0].index + 1, failed[0].tool,
                                                  failed[0].error, put_back))
                 self.status.setText("Run paused at step %d" % (failed[0].index + 1))
+                self._record_job_outcome(plan)
 
     def _say_run_progress(self, plan):
         """Where the run is, on the front screen and in the Jobs tab.
@@ -5179,6 +5192,35 @@ class MainWindow(QWidget):
         self._say_run_progress(plan)
         QTimer.singleShot(0, self._advance_task)
         return plan
+
+    def _record_job_outcome(self, plan):
+        """Write a job's result the moment the run ends, not when the window closes.
+
+        A job that finished has to be recorded as finished even if the process dies on
+        the way out, so the Jobs tab never shows a run as still started.
+        """
+        job_id = getattr(self, "_run_job_id", None)
+        if not job_id:
+            return None
+        failed = [step for step in plan.steps if step.status == "failed"]
+        if plan.status == "finished":
+            result = "finished: %d of %d steps" % (plan.done_count(), len(plan.steps))
+            job = self.job_store.record_run(job_id, result=result)
+        elif failed:
+            from app.core.task_runner import plain_failure
+
+            job = self.job_store.record_run(
+                job_id, error="stopped at step %d: %s"
+                % (failed[0].index + 1, plain_failure(failed[0].error)))
+        else:
+            job = self.job_store.record_run(job_id, result="stopped after %d of %d steps"
+                                            % (plan.done_count(), len(plan.steps)))
+        self._run_job_id = None
+        try:
+            self.jobs_tab.refresh()
+        except RuntimeError:
+            pass
+        return job
 
     def _task_summary(self, plan):
         done = [step for step in plan.steps if step.status == "done"]

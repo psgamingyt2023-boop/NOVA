@@ -425,3 +425,54 @@ def test_a_worker_that_faults_hands_the_step_back_to_the_window(tmp_path, monkey
     finally:
         window.close()
         app.processEvents()
+
+
+def test_a_job_result_is_written_when_the_run_ends_not_at_close(tmp_path, monkeypatch):
+    """A job that finished is recorded as finished even if the process dies after."""
+    app, window = _window()
+    try:
+        import app.core.jobs as jobs_module
+
+        job = window.job_store.save(
+            jobs_module.parse_job("every day at 8 tidy the downloads"))
+        home = _home(tmp_path, monkeypatch)
+        plan = Plan(plan_id="plan-job", goal="tidy the downloads", status="finished",
+                    steps=[Step(index=0, tool="move_file",
+                                args={"source": str(home / "Downloads" / "a.pdf"),
+                                      "destination": str(home / "Documents" / "a.pdf")},
+                                status="done")])
+        window.plan_store.save(plan)
+        window._run_job_id = job.job_id
+        window._after_step(plan)
+        app.processEvents()
+
+        recorded = window.job_store.get(job.job_id)
+        assert recorded.last_result.startswith("finished: 1 of 1")
+        assert recorded.last_error == ""
+        assert window._run_job_id is None
+    finally:
+        window.close()
+        app.processEvents()
+
+
+def test_a_failed_job_records_why(tmp_path, monkeypatch):
+    app, window = _window()
+    try:
+        import app.core.jobs as jobs_module
+
+        job = window.job_store.save(
+            jobs_module.parse_job("every day at 8 tidy the downloads"))
+        plan = Plan(plan_id="plan-jobfail", goal="tidy the downloads", status="paused",
+                    steps=[Step(index=0, tool="move_file", status="failed",
+                                error="PermissionError: Windows would not allow it")])
+        window.plan_store.save(plan)
+        window._run_job_id = job.job_id
+        window._after_step(plan)
+        app.processEvents()
+
+        recorded = window.job_store.get(job.job_id)
+        assert recorded.last_error.startswith("stopped at step 1")
+        assert "Windows would not allow it" in recorded.last_error
+    finally:
+        window.close()
+        app.processEvents()
