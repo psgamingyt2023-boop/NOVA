@@ -188,6 +188,17 @@ jobs:
             Windows installer for NOVA, built by GitHub Actions on `windows-latest`
             with Python 3.12, after the full test suite passed.
 
+            **What changed in this build (0.18.3)**
+
+            - **Fixed: the Windows build crashed on the orb.** The front-screen orb was
+              painting itself as a translucent child widget, which on Windows means drawing
+              through a window handle it does not own; the test run died with an access
+              violation. Embedded canvases now paint their own background instead, and the
+              animation stops when the canvas is hidden or closed rather than ticking on.
+            - **Fixed: nothing paints a widget that is already gone.** The state line and the
+              orb are set from worker callbacks, including during teardown; that path is
+              guarded now.
+
             **What changed in this build (0.18.2)**
 
             - **"Do that again" lands.** The last three things NOVA did on the PC now go

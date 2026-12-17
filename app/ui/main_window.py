@@ -626,7 +626,7 @@ class MainWindow(QWidget):
         content.setContentsMargins(0, 0, 0, 0)
         content.setSpacing(0)
 
-        self.home_orb = OrbCanvas()
+        self.home_orb = OrbCanvas(embedded=True)
         self.home_orb.setFixedSize(280, 280)
         self.home_orb.clicked.connect(self._start_from_overview)
         content.addWidget(self.home_orb, 0, Qt.AlignmentFlag.AlignHCenter)
@@ -706,10 +706,17 @@ class MainWindow(QWidget):
         return True
 
     def _set_home_state(self, state, detail=""):
-        """The orb and the one line under it, from the same state everything else uses."""
+        """The orb and the one line under it, from the same state everything else uses.
+
+        Guarded, because this is called from worker callbacks and during teardown: a
+        widget that is already gone must not be painted.
+        """
         if not hasattr(self, "home_orb"):
             return
-        self.home_orb.set_state(state)
+        try:
+            self.home_orb.set_state(state)
+        except RuntimeError:
+            return
         words = {
             "idle": "Ready, sir.",
             "listening": "Listening.",
@@ -720,8 +727,11 @@ class MainWindow(QWidget):
             "stopped": "Stopped.",
             "error": "Something went wrong.",
         }.get(state, "Ready, sir.")
-        self.home_state.setText(words)
-        self.home_detail.setText(detail or "")
+        try:
+            self.home_state.setText(words)
+            self.home_detail.setText(detail or "")
+        except RuntimeError:
+            return
 
     @staticmethod
     def _overview_heading(text):

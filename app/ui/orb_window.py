@@ -60,10 +60,16 @@ class OrbCanvas(QWidget):
 
     clicked = Signal()
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, embedded=False):
         super().__init__(parent)
-        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
-        self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground)
+        # A floating window can be translucent; a canvas sitting inside a page cannot.
+        # On Windows a translucent child widget is painted through a window handle it
+        # does not own, which is how a paint turns into an access violation. Embedded
+        # means it paints its own background instead.
+        self.embedded = bool(embedded)
+        if not self.embedded:
+            self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+            self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground)
         self.phase = 0.0
         self.presence = 1.0        # 1.0 full size, IDLE_MIN_PRESENCE receded
         self._idle_for = 0.0
@@ -157,6 +163,21 @@ class OrbCanvas(QWidget):
                 )
         self.update()
 
+    def showEvent(self, event):
+        super().showEvent(event)
+        # A canvas that has been shown starts breathing; one that is hidden stops
+        # its timer, so a closed window or a hidden tab costs nothing and cannot be
+        # painted after it is gone.
+        self.start_animation()
+
+    def hideEvent(self, event):
+        self.stop_animation()
+        super().hideEvent(event)
+
+    def closeEvent(self, event):
+        self.stop_animation()
+        super().closeEvent(event)
+
     def mousePressEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
             self.clicked.emit()
@@ -182,6 +203,10 @@ class OrbCanvas(QWidget):
     def _paint(self, event):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        if self.embedded:
+            # Its own background, in the page colour, so nothing shows through and no
+            # translucency is involved.
+            painter.fillRect(self.rect(), self.palette().window())
         w, h = self.width(), self.height()
         cx, cy = w / 2.0, h / 2.0
         size = float(min(w, h)) * (0.62 + 0.38 * self.presence)
