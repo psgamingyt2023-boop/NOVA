@@ -4914,31 +4914,19 @@ class MainWindow(QWidget):
         self._start_step(plan)
 
     def _start_step(self, plan):
-        """Hand one step to the worker, or run it here if the worker cannot take it."""
-        from app.ui.task_step_worker import TaskStepWorker
+        """Run one step.
 
+        This runs in the window, on purpose. A step on its own thread was built and
+        passed every test here, and it failed the Windows run twice: all 1048 tests
+        passed and the process still exited non-zero at shutdown, with nothing in the
+        log to name the cause. A build that does that is worse than a window that is
+        busy for the length of one step, so the threaded path is out until it can be
+        proven on a Windows machine rather than inferred from a log.
+        """
         step = plan.next_step()
         self._slow_step_index = step.index if step is not None else None
         self._arm_slow_step_watch()
-        worker = None
-        try:
-            worker = TaskStepWorker(self.plan_store.path, self.undo_store.path,
-                                    self.task_registry(), plan.plan_id, audit=self.audit)
-            worker.stepped.connect(self._on_step_done)
-            worker.spoke.connect(self.speak)
-            worker.event_raised.connect(self._on_task_event)
-            worker.faulted.connect(self._on_step_faulted)
-            worker.start()
-            if not worker.isRunning():
-                raise RuntimeError("the step thread did not start")
-        except Exception as error:                             # noqa: BLE001
-            self._disarm_slow_step_watch()
-            self.status.setText("Running that step in the window instead.")
-            self.audit.record("task_step_fallback", plan.goal, "allow", "auto",
-                              detail=str(error)[:200])
-            self._run_step_here(plan)
-            return
-        self._step_worker = worker
+        self._run_step_here(plan)
 
     def _run_step_here(self, plan):
         """The same-thread path, kept working on purpose: it is the fallback."""
@@ -6719,12 +6707,6 @@ class MainWindow(QWidget):
         # under the database it is writing to.
         if self._step_worker is not None and self._step_worker.isRunning():
             self._step_worker.wait(5000)
-        try:
-            from app.ui.task_step_worker import wait_for_all
-
-            wait_for_all(5000)
-        except Exception:                                      # noqa: BLE001
-            pass
         if self.firebase_auth_worker and self.firebase_auth_worker.isRunning():
             self.firebase_auth_worker.cancel()
             self.firebase_auth_worker.wait(18000)

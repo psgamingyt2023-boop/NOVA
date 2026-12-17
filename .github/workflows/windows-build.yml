@@ -195,19 +195,16 @@ jobs:
 
             **What changed in this build (0.18.7)**
 
-            - **The window does not freeze while a step runs.** Each step now runs on its
-              own thread, with its own database connections, and reports back to the
-              window when it is done. A step that copies a big folder or waits on the
-              network no longer stops the window repainting.
-            - **The fallback is part of the feature.** If that thread cannot be created,
-              does not start, or faults for any reason, the window runs the same step on
-              its own thread exactly as before. Both fallbacks are covered by tests, so a
-              run never stalls because the threaded path was unavailable.
             - **It talks at the ends, not at every step.** Out loud: when the run starts,
               when it finishes with the result, and when it fails with the cause. Nothing
-              in between. On screen every step still shows, that is what the line is for.
+              in between. Every step still shows on screen, that is what the line is for.
               If one step runs past twenty seconds it says so once, so silence is never
               mistaken for a hang.
+            - **A stopped run stays stopped.** Stop marks the steps that had not started,
+              so nothing picks them up later.
+            - **A run that outlived the window is offered back.** If NOVA closed part way
+              through something, the next start says what it was doing and carries on when
+              you say resume.
 
             **What changed in this build (0.18.6)**
 
