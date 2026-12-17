@@ -188,6 +188,28 @@ jobs:
             Windows installer for NOVA, built by GitHub Actions on `windows-latest`
             with Python 3.12, after the full test suite passed.
 
+            **What changed in this build (0.17.0)**
+
+            - **"Update yourself" reads the published release.** The update check asks
+              GitHub for the latest release with no key and no setup, compares it against
+              the version you are running, and before anything downloads it shows the build,
+              the download size and what the release says changed. Say yes and it downloads,
+              checks the byte count and hands it to Windows with the flags that keep your
+              memories, profile, models and settings. The Firebase path is parked and only
+              runs if you name it exactly.
+            - **You can watch a plan run.** Each step appears as it runs with done or failed
+              beside it, the chat gets one short line per step, and when it stops the reason
+              is in plain words - "the file or folder was not there", "Windows would not
+              allow it", "nothing changed on screen" - with the technical error underneath
+              and what was put back, if anything was.
+            - **A fact you repeat is one record.** Saying the same thing twice updates the
+              row it already has instead of adding a second, including facts about yourself,
+              which used to duplicate. A reworded version updates the same row too.
+            - **Stopped means quiet.** If a model answers late, after you told it to stop,
+              the answer appears in the chat and is not spoken. The wake word still needs
+              its phrase: ordinary sentences that happen to contain "nova" or "noah" do not
+              wake it.
+
             **What changed in this build (0.16.0)**
 
             - **A voice check he can run in one tap.** Settings, next to the voice picker,
