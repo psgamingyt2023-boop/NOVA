@@ -2464,8 +2464,7 @@ class MainWindow(QWidget):
         self._note_answer_context(answer)
         self.orb_status_label.setText("READY · RESPONSE COMPLETE")
         self._set_orb_state("idle")
-        if self.speak_replies.isChecked():
-            self.speak(answer)
+        self._speak_unless_stopped(answer, self.ai_worker)
 
     def on_ai_failed(self, message):
         self._append_chat("NOVA", friendly_provider_error(message))
@@ -2520,8 +2519,23 @@ class MainWindow(QWidget):
         self._note_answer_context(answer)
         self.orb_status_label.setText("READY · RESPONSE COMPLETE")
         self._set_orb_state("idle")
+        self._speak_unless_stopped(answer, self.fast_worker)
+
+    def _speak_unless_stopped(self, answer, worker):
+        """A slow answer that arrives after he said stop is shown, never spoken.
+
+        He asked it to stop, so it stays quiet even when the model was already
+        mid-request and finishes half a minute later. The words still land in the
+        chat, because he may want to read what he interrupted.
+        """
+        if worker is not None and getattr(worker, "suppressed", False):
+            worker.suppressed = False
+            self.status.setText("Stopped, sir. That answer was not spoken.")
+            return False
         if self.speak_replies.isChecked():
             self.speak(answer)
+            return True
+        return False
 
     def _show_route_line(self, provider):
         """Say which size answered and why, on a line he can read and turn off."""
@@ -2575,9 +2589,11 @@ class MainWindow(QWidget):
             stopped = True
         if self.fast_worker and self.fast_worker.isRunning():
             self.fast_worker.cancel()
+            self.fast_worker.suppressed = True
             stopped = True
         if self.ai_worker and self.ai_worker.isRunning():
             self.ai_worker.cancel()
+            self.ai_worker.suppressed = True
             stopped = True
         if self.agent_execution_worker and self.agent_execution_worker.isRunning():
             self.agent_execution_worker.stop()
