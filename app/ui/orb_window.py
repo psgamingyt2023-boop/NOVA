@@ -133,6 +133,17 @@ class OrbCanvas(QWidget):
         if not self.isVisible():
             self.stop_animation()
             return
+        try:
+            self._advance_frame()
+        except RuntimeError:
+            # The widget went away under a timer tick. Stop rather than paint into a
+            # deleted object; nothing on screen is waiting for this frame.
+            self.stop_animation()
+
+    def _advance_frame(self):
+        if not self.isVisible():
+            self.stop_animation()
+            return
         if self.elapsed.isValid():
             dt = min(self.elapsed.restart(), 100) / 1000.0
             speed = self.STATE_SPEED[self.state]
