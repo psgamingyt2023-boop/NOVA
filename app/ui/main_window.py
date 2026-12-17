@@ -4940,6 +4940,22 @@ class MainWindow(QWidget):
         self.audit.record("ota_update", "failed", "deny", "auto", detail=message,
                           ok=False)
 
+    def _describe_voice_choice(self):
+        """Say what the chosen voice needs, in one line, before he relies on it."""
+        if not hasattr(self, "voice_note"):
+            return
+        choice = self.voice_preference.currentData()
+        if choice == "neural":
+            text = ("The neural voice needs the internet and no key. If it cannot reach "
+                    "it, NOVA says so and speaks with the offline voice.")
+        elif choice == "piper":
+            text = "The offline voice works with no internet and no key."
+        elif choice == "elevenlabs":
+            text = "ElevenLabs needs a key and the internet."
+        else:
+            text = "A voice already installed in Windows. Works offline."
+        self.voice_note.setText(text)
+
     def voice_check_ask(self, prompt):
         """One answer from the same model a normal turn uses, with no history."""
         from app.intelligence.providers import stream_chat
@@ -5577,6 +5593,7 @@ class MainWindow(QWidget):
         voice_row = QHBoxLayout()
         voice_row.addWidget(QLabel("Voice"))
         self.voice_preference = QComboBox()
+        self.voice_preference.addItem("Neural · online · no key", "neural")
         self.voice_preference.addItem("Piper · male · offline", "piper")
         self.voice_preference.addItem("Windows male voice", "masculine")
         if elevenlabs_configured():
@@ -5586,7 +5603,7 @@ class MainWindow(QWidget):
             saved_voice = "piper"
             self.settings.setValue("voice/output_preference", saved_voice)
             self.settings.setValue("voice/piper_default_migrated", True)
-        allowed_voices = ["piper", "masculine"]
+        allowed_voices = ["neural", "piper", "masculine"]
         if elevenlabs_configured():
             allowed_voices.append("elevenlabs")
         if saved_voice not in allowed_voices:
@@ -5637,6 +5654,13 @@ class MainWindow(QWidget):
         self.voice_check_button.clicked.connect(self.check_voice)
         voice_row.addWidget(self.voice_check_button)
         layout.addLayout(voice_row)
+        self.voice_note = QLabel("")
+        self.voice_note.setObjectName("muted")
+        self.voice_note.setWordWrap(True)
+        layout.addWidget(self.voice_note)
+        self.voice_preference.currentIndexChanged.connect(
+            lambda _index: self._describe_voice_choice())
+        self._describe_voice_choice()
         if not elevenlabs_configured():
             cloud_note = QLabel(
                 "An ElevenLabs key adds a cloud voice to this list. Without one NOVA "
@@ -6189,6 +6213,13 @@ class MainWindow(QWidget):
             return
         self._start_speaking(clean)
 
+    def on_voice_fell_back(self, reason):
+        """The neural voice could not speak, so the offline one is speaking."""
+        self.status.setText("Offline voice: " + str(reason or "the neural voice is "
+                                                           "unavailable"))
+        self.audit.record("voice_fallback", "neural", "deny", "auto",
+                          detail=str(reason or "")[:200], ok=False)
+
     def on_voice_barge_in(self, reason):
         """He talked over NOVA. Stop the voice now, then listen.
 
@@ -6219,6 +6250,7 @@ class MainWindow(QWidget):
         budget = 20 + int(len(text) * 0.12)
         self._speech_deadline = time.monotonic() + max(20, min(180, budget))
         self._speech_watchdog.start()
+        self.speech_worker.fell_back.connect(self.on_voice_fell_back)
         self.speech_worker.failed.connect(
             lambda error: self.status.setText(friendly_speech_error(error))
         )

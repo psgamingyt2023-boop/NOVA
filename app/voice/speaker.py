@@ -128,6 +128,9 @@ class VoiceWarmupWorker(QThread):
 
 class SpeechWorker(QThread):
     failed = Signal(str)
+    # Said once when the neural voice could not be used, so the UI can show why the
+    # offline voice is speaking instead of leaving him guessing.
+    fell_back = Signal(str)
 
     def __init__(self, text, voice_preference="piper", parent=None, voice_id=""):
         super().__init__(parent)
@@ -137,6 +140,8 @@ class SpeechWorker(QThread):
         # automatic male choice.
         self.voice_id = str(voice_id or "")
         self._stop_requested = Event()
+        # Set when the neural voice was asked for but the offline one spoke.
+        self.used_offline_fallback = False
 
     def stop(self):
         self._stop_requested.set()
@@ -170,6 +175,34 @@ class SpeechWorker(QThread):
                                 + ". Offline Piper failed: " + str(piper_error)[:200]
                                 + ". Windows male fallback also failed: "
                                 + str(fallback_error)[:200]
+                            ) from fallback_error
+            elif self.voice_preference == "neural":
+                # The good voice, which needs the internet and no key at all. If it
+                # cannot be had, he is told once and the offline voice speaks.
+                from app.voice import neural_voice
+
+                try:
+                    if self._stop_requested.is_set():
+                        return
+                    neural_voice.speak(
+                        self.text, voice=self.voice_id or neural_voice.DEFAULT_VOICE,
+                        stop=self._stop_requested.is_set)
+                except Exception as neural_error:                # noqa: BLE001
+                    if self._stop_requested.is_set():
+                        return
+                    self.used_offline_fallback = True
+                    self.fell_back.emit(str(neural_error)[:200])
+                    try:
+                        self._speak_piper()
+                    except Exception as piper_error:
+                        try:
+                            self._speak_windows_male()
+                        except Exception as fallback_error:
+                            raise RuntimeError(
+                                "Neural voice failed: " + str(neural_error)[:160]
+                                + ". Offline Piper failed: " + str(piper_error)[:160]
+                                + ". Windows male fallback also failed: "
+                                + str(fallback_error)[:160]
                             ) from fallback_error
             elif self.voice_preference == "piper":
                 try:

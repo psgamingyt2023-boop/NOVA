@@ -36,6 +36,7 @@ class FakeSpeechWorker:
         self.text = text
         self.voice_id = voice_id
         self.failed = _Signal()
+        self.fell_back = _Signal()
         self.finished = _Signal()
         self.stopped = False
         self.running = True
