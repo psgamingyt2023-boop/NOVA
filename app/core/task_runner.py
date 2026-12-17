@@ -47,6 +47,33 @@ ALWAYS_ASK_TOOLS = {"send_email", "send_message", "purchase", "pay", "delete_fil
                     "send_hotkey_admin"}
 
 
+# What a failure means, in the words he would use. The technical error is kept
+# underneath for the log; this is the line he reads.
+PLAIN_FAILURES = (
+    ("StepVerificationFailed", "nothing changed on screen, so the step did not work"),
+    ("FileNotFoundError", "the file or folder was not there"),
+    ("FileExistsError", "something was already there and NOVA will not overwrite it"),
+    ("PermissionError", "Windows would not allow it"),
+    ("TimeoutError", "it took too long and was stopped"),
+    ("ConnectionError", "it could not reach the network"),
+)
+
+
+def plain_failure(error: str) -> str:
+    """Turn a stored error into one plain sentence about what went wrong."""
+    text = str(error or "").strip()
+    if not text:
+        return "it failed, and no reason was recorded"
+    name, _, detail = text.partition(":")
+    for key, sentence in PLAIN_FAILURES:
+        if key.casefold() in name.casefold():
+            return sentence
+    detail = detail.strip()
+    if detail:
+        return detail[:200].rstrip(".").lower()
+    return "it failed without saying why"
+
+
 class StepVerificationFailed(Exception):
     """A step that should have changed the screen did not."""
 

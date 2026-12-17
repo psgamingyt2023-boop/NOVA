@@ -4726,8 +4726,20 @@ class MainWindow(QWidget):
         if plan is None:
             return
         runner = self.task_runner()
+        before = {step.index: step.status for step in plan.steps}
         plan = runner.run_next(plan.plan_id)
         self._task_plan = plan
+        for step in plan.steps:
+            if before.get(step.index) != "done" and step.status == "done":
+                self._append_chat(
+                    "NOVA", "%d. %s — done. %s" % (step.index + 1, step.tool,
+                                                   (step.result or "").split("\n")[0][:120]))
+            elif before.get(step.index) != "failed" and step.status == "failed":
+                from app.core.task_runner import plain_failure
+
+                self._append_chat(
+                    "NOVA", "%d. %s — failed: %s." % (step.index + 1, step.tool,
+                                                      plain_failure(step.error)))
         self.tasks_tab.set_runs(self.plan_store.recent(20))
         self.tasks_tab.refresh()
         if plan.status == "running":

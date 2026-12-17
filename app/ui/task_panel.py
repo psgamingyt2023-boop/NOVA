@@ -98,7 +98,19 @@ class TaskPanel(QWidget):
         plan = runner.store.load(self.plan_id)
         if plan is None:
             return
+        from app.core.task_runner import plain_failure
+
         lines = ["Goal: " + plan.goal, "Status: " + plan.status, ""]
+        failed_steps = [step for step in plan.steps if step.status == "failed"]
+        if failed_steps:
+            first = failed_steps[0]
+            lines.append(
+                '<span style="color:#F87171">Stopped at step %d: %s.</span>'
+                % (first.index + 1, plain_failure(first.error)))
+            if len(failed_steps) == 1 and first.note.startswith("Put back:"):
+                lines.append('<span style="color:#4ADE80">It put back what it touched: '
+                             '%s</span>' % first.note[9:].strip())
+            lines.append("")
         for step in plan.steps:
             colour = STATUS_COLOURS.get(step.status, "#8CB9E8")
             lines.append('<span style="color:%s">[%s]</span> %s' %
