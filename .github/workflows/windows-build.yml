@@ -217,6 +217,23 @@ jobs:
             Windows installer for NOVA, built by GitHub Actions on `windows-latest`
             with Python 3.12, after the full test suite passed.
 
+            **What changed in this build (0.18.9)**
+
+            - **A step no longer freezes the window.** Each step runs on its own thread
+              with its own database connections, and reports the finished plan back to the
+              window. A step that copies a big folder or waits on the network no longer
+              stops the window repainting, which is what "keeps working while I do
+              something else" actually needed.
+            - **The fallback is part of the feature.** If that thread cannot be created,
+              does not start, or faults, the window runs the same step on its own thread
+              exactly as before. Both fallbacks are covered by tests, and so is the real
+              threaded run, so a run never stalls because the threaded path was unavailable.
+            - **A correction worth stating:** the version before this one pulled the
+              threaded path out because three Windows runs aborted at shutdown with every
+              test passing. That abort turned out to be the test suite leaving windows open
+              at process exit, not the step thread, and it is fixed. The threaded path was
+              never the fault.
+
             **What changed in this build (0.18.8)**
 
             - **Nothing important is written only at shutdown.** A scheduled job's result

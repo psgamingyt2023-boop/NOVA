@@ -40,13 +40,25 @@ def _close_everything():
     app.processEvents()
 
 
+def _wait_for_workers(timeout_ms=10_000):
+    """A step thread still running when the process ends is the same fault shape."""
+    try:
+        from app.ui.task_step_worker import wait_for_all
+    except Exception:                                          # noqa: BLE001
+        return []
+    return wait_for_all(timeout_ms)
+
+
 @pytest.fixture(autouse=True)
 def _no_window_outlives_its_test():
     yield
+    stuck = _wait_for_workers()
     _close_everything()
+    assert not stuck, "a step worker was still running after this test"
 
 
 def pytest_sessionfinish(session, exitstatus):
+    _wait_for_workers()
     _close_everything()
     try:
         from PySide6.QtWidgets import QApplication
