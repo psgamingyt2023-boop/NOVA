@@ -64,7 +64,8 @@ from app.core.attachments import attach as attach_file, prompt_block
 from app.core.care_plan import CarePlan
 from app.core.conversation import ConversationStore
 from app.core.updater import (UpdateError, apply_update, data_survives_note,
-                             download_installer, is_newer, latest_release)
+                             download_installer, is_newer, latest_release,
+                             update_prompt)
 from app.core.file_tools import register_file_tools
 from app.core.mail_tools import register_calendar_tool, register_mail_tools
 from app.core.task_runner import PlanError, Planner, PlanStore, Runner
@@ -1943,7 +1944,13 @@ class MainWindow(QWidget):
         if any(phrase in normalized_prompt for phrase in self.UPDATE_PHRASES):
             self.chat_input.clear()
             self._append_chat("Sir", prompt)
-            self.update_from_firebase()
+            # "Update yourself" reads the published GitHub release, which needs no
+            # key and no setup. The Firebase path is parked and only runs if he names
+            # it exactly.
+            if "firebase" in normalized_prompt:
+                self.update_from_firebase()
+            else:
+                self.check_for_updates()
             return
         goal = self.task_goal_from_prompt(prompt)
         if goal:
@@ -4938,9 +4945,7 @@ class MainWindow(QWidget):
                 "You are on the newest build (" + APP_VERSION + ").")
             return None
         answer = QMessageBox.question(
-            self, "Update NOVA",
-            "Build " + release.tag + " is out (you have " + APP_VERSION + ").\n\n"
-            + data_survives_note() + "\n\nDownload it and install now?",
+            self, "Update NOVA", update_prompt(release, APP_VERSION),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No)
         if answer != QMessageBox.StandardButton.Yes:

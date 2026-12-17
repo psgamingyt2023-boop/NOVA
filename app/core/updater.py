@@ -39,6 +39,9 @@ class Release:
     url: str
     size: int
     published: str = ""
+    # What the release says changed. Shown before he agrees, so "update" is a
+    # decision about something rather than a leap.
+    notes: str = ""
 
     @property
     def version(self) -> str:
@@ -79,8 +82,46 @@ def latest_release(timeout: int = 15) -> Release:
                            name=str(data.get("name", "")),
                            url=str(asset.get("browser_download_url", "")),
                            size=int(asset.get("size") or 0),
-                           published=str(data.get("published_at", "")))
+                           published=str(data.get("published_at", "")),
+                           notes=release_notes(data.get("body", "")))
     raise UpdateError("The latest release has no %s yet." % ASSET_NAME)
+
+
+def release_notes(body: str, limit: int = 1200) -> str:
+    """The release body, trimmed to what fits in a dialog, without the boilerplate."""
+    text = str(body or "").replace("\r\n", "\n").strip()
+    if not text:
+        return ""
+    keep = []
+    for line in text.split("\n"):
+        stripped = line.strip()
+        # The first paragraph of every release is the same build note; the changes
+        # are what he is deciding about.
+        if stripped.lower().startswith("windows installer for nova"):
+            continue
+        if stripped.lower().startswith("with python 3.12"):
+            continue
+        keep.append(line.rstrip())
+    text = "\n".join(keep).strip()
+    if len(text) > limit:
+        text = text[:limit].rsplit("\n", 1)[0].rstrip() + "\n..."
+    return text
+
+
+def update_prompt(release: Release, current: str) -> str:
+    """Exactly what he is shown before an update is downloaded."""
+    lines = ["Build " + release.tag + " is out. You have " + current + "."]
+    if release.size:
+        lines.append("Download size: %.1f MB." % (release.size / (1024.0 * 1024.0)))
+    if release.notes:
+        lines.append("")
+        lines.append("What changed:")
+        lines.append(release.notes)
+    lines.append("")
+    lines.append(data_survives_note())
+    lines.append("")
+    lines.append("Download it and install now?")
+    return "\n".join(lines)
 
 
 def download_installer(release: Release, destination: Path,
