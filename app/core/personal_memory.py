@@ -245,7 +245,7 @@ class PersonalMemory:
                 ).fetchone()
                 if row:
                     return dict(row)
-            if kind in ("preference", "commitment", "thread") and subject_key:
+            if kind in ("preference", "commitment", "thread", "self") and subject_key:
                 # A changed fact about the same thing replaces the old one: one
                 # row for "likes biryani", not one per mention.
                 row = connection.execute(
