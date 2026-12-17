@@ -43,7 +43,12 @@ jobs:
       - name: Run the test suite
         env:
           QT_QPA_PLATFORM: offscreen
-        run: python -m pytest -q --ignore=cloud
+          # A run that ends with every test passing and a non-zero exit is a crash
+          # during shutdown, and the exit code alone does not say where. This makes
+          # Python print the traceback for it.
+          PYTHONFAULTHANDLER: "1"
+          PYTHONUNBUFFERED: "1"
+        run: python -X faulthandler -m pytest -q --ignore=cloud
 
       - name: Bundle verified offline male Piper voice
         shell: pwsh

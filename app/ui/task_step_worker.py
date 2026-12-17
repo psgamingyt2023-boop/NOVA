@@ -16,10 +16,29 @@ because that is where they are connected.
 """
 from __future__ import annotations
 
+import weakref
+
 from PySide6.QtCore import QThread, Signal
 
 from app.core.task_runner import PlanStore, Runner
 from app.core.undo import UndoStore
+
+
+# Every worker that is alive, so a shutdown can wait for them instead of tearing a
+# running thread out from under the database it is writing to.
+_LIVE = weakref.WeakSet()
+
+
+def wait_for_all(timeout_ms: int = 10_000) -> list:
+    """Wait for every live step worker. Returns the ones that would not stop."""
+    stuck = []
+    for worker in list(_LIVE):
+        try:
+            if worker.isRunning() and not worker.wait(timeout_ms):
+                stuck.append(worker)
+        except RuntimeError:
+            continue
+    return stuck
 
 
 class TaskStepWorker(QThread):
@@ -38,6 +57,7 @@ class TaskStepWorker(QThread):
         self.registry = registry
         self.plan_id = plan_id
         self.audit = audit
+        _LIVE.add(self)
 
     def run(self):
         try:

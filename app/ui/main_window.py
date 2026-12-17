@@ -6715,6 +6715,16 @@ class MainWindow(QWidget):
     def stop_background_tasks(self):
         if self._job_timer is not None:
             self._job_timer.stop()
+        # A step in flight gets a moment to finish rather than being torn out from
+        # under the database it is writing to.
+        if self._step_worker is not None and self._step_worker.isRunning():
+            self._step_worker.wait(5000)
+        try:
+            from app.ui.task_step_worker import wait_for_all
+
+            wait_for_all(5000)
+        except Exception:                                      # noqa: BLE001
+            pass
         if self.firebase_auth_worker and self.firebase_auth_worker.isRunning():
             self.firebase_auth_worker.cancel()
             self.firebase_auth_worker.wait(18000)
