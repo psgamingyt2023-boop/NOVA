@@ -139,3 +139,108 @@ def test_naming_firebase_still_reaches_the_parked_path(monkeypatch):
     finally:
         window.close()
         app.processEvents()
+
+
+# -- the digest guard ------------------------------------------------------
+
+import hashlib
+
+
+def _written(tmp_path, payload=b"installer bytes"):
+    path = tmp_path / "NOVA-Setup-x64.exe"
+    path.write_bytes(payload)
+    return path, hashlib.sha256(payload).hexdigest()
+
+
+def test_a_matching_pinned_digest_is_accepted(tmp_path, monkeypatch):
+    from app.core import pinned_digests
+
+    path, digest = _written(tmp_path)
+    monkeypatch.setitem(pinned_digests.PINNED_SHA256, "0.18.0", digest)
+    release = updater.Release(tag="v0.18.0", name="NOVA", url="https://x/y.exe", size=1)
+    assert updater.verify_download(path, release) == digest
+
+
+def test_the_release_digest_is_used_when_we_pinned_none(tmp_path):
+    path, digest = _written(tmp_path)
+    release = updater.Release(tag="v0.99.0", name="NOVA", url="https://x/y.exe", size=1,
+                              digest="sha256:" + digest)
+    assert updater.verify_download(path, release) == digest
+
+
+def test_a_pinned_digest_beats_the_release_digest(tmp_path, monkeypatch):
+    from app.core import pinned_digests
+
+    path, digest = _written(tmp_path)
+    monkeypatch.setitem(pinned_digests.PINNED_SHA256, "0.18.0", "0" * 64)
+    release = updater.Release(tag="v0.18.0", name="NOVA", url="https://x/y.exe", size=1,
+                              digest="sha256:" + digest)
+    with pytest.raises(updater.UpdateError):
+        updater.verify_download(path, release)
+
+
+def test_a_wrong_digest_deletes_the_file_and_refuses(tmp_path):
+    path, _digest = _written(tmp_path)
+    release = updater.Release(tag="v0.99.0", name="NOVA", url="https://x/y.exe", size=1,
+                              digest="sha256:" + "1" * 64)
+    with pytest.raises(updater.UpdateError) as error:
+        updater.verify_download(path, release)
+    assert "does not match the digest" in str(error.value)
+    assert not path.exists()
+
+
+def test_a_build_with_no_digest_fails_closed(tmp_path):
+    path, _digest = _written(tmp_path)
+    release = updater.Release(tag="v0.99.0", name="NOVA", url="https://x/y.exe", size=1)
+    with pytest.raises(updater.UpdateError) as error:
+        updater.verify_download(path, release)
+    assert "publishes no digest" in str(error.value)
+    assert not path.exists()
+
+
+def test_size_alone_is_not_enough_to_run_anything(tmp_path, monkeypatch):
+    """The old path trusted the byte count; now an unverified file never runs."""
+    monkeypatch.setattr(updater.sys, "platform", "win32")
+    path, _digest = _written(tmp_path)
+    with pytest.raises(updater.UpdateError) as error:
+        updater.apply_update(path)
+    assert "not verified" in str(error.value)
+    with pytest.raises(updater.UpdateError):
+        updater.apply_update(path, verified_digest="")
+
+
+def test_a_verified_installer_is_run(tmp_path, monkeypatch):
+    started = []
+    monkeypatch.setattr(updater.sys, "platform", "win32")
+    monkeypatch.setattr(updater.subprocess, "Popen",
+                        lambda command, **kwargs: started.append(command))
+    path, digest = _written(tmp_path)
+    assert updater.apply_update(path, verified_digest=digest) is True
+    assert started and started[0][0] == str(path)
+
+
+def test_the_download_refuses_to_hand_back_an_unchecked_file(tmp_path, monkeypatch):
+    payload = b"real bytes"
+
+    class Response:
+        headers = {"Content-Length": str(len(payload))}
+
+        def read(self, size=-1):
+            if getattr(self, "_done", False):
+                return b""
+            self._done = True
+            return payload
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    monkeypatch.setattr("urllib.request.urlopen", lambda request, timeout=0: Response())
+    release = updater.Release(tag="v0.99.0", name="NOVA",
+                              url="https://x/y.exe", size=len(payload),
+                              digest="sha256:" + "2" * 64)
+    with pytest.raises(updater.UpdateError):
+        updater.download_installer(release, tmp_path / "out.exe")
+    assert not (tmp_path / "out.exe").exists()

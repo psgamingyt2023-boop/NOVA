@@ -1017,7 +1017,8 @@ def test_the_update_button_checks_and_offers_the_newer_build(monkeypatch):
     app, window = _open_window()
     try:
         newer = updater.Release(tag="v9.9.9", name="NOVA v9.9.9",
-                                url="https://example.test/NOVA.exe", size=10)
+                                url="https://example.test/NOVA.exe", size=10,
+                                digest="sha256:" + "a" * 64)
         monkeypatch.setattr("app.ui.main_window.latest_release", lambda: newer)
         monkeypatch.setattr("app.ui.main_window.is_newer", lambda a, b: True)
         offered = {}

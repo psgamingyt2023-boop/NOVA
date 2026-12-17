@@ -2,6 +2,8 @@
 import json
 from pathlib import Path
 
+import hashlib
+
 import pytest
 
 from app.core import updater
@@ -71,7 +73,8 @@ def test_a_download_of_the_wrong_size_is_thrown_away(tmp_path, monkeypatch):
 def test_a_good_download_is_kept(tmp_path, monkeypatch):
     payload = b"installer bytes"
     release = updater.Release(tag="v0.13.0", name="x", url="https://example.test/a.exe",
-                              size=len(payload))
+                              size=len(payload),
+                              digest="sha256:" + hashlib.sha256(payload).hexdigest())
     monkeypatch.setattr(updater.urllib.request, "urlopen",
                         lambda request, timeout=0: _Response(
                             payload, {"Content-Length": str(len(payload))}))

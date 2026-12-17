@@ -63,9 +63,9 @@ from app.core.care import CareEngine, MODES as CARE_MODES
 from app.core.attachments import attach as attach_file, prompt_block
 from app.core.care_plan import CarePlan
 from app.core.conversation import ConversationStore
-from app.core.updater import (UpdateError, apply_update, data_survives_note,
-                             download_installer, is_newer, latest_release,
-                             update_prompt)
+from app.core.updater import (REPO, UpdateError, apply_update, data_survives_note,
+                             download_installer, expected_digest, is_newer,
+                             latest_release, update_prompt, verify_download)
 from app.core.file_tools import register_file_tools
 from app.core.mail_tools import register_calendar_tool, register_mail_tools
 from app.core.task_runner import PlanError, Planner, PlanStore, Runner
@@ -4972,6 +4972,25 @@ class MainWindow(QWidget):
             self.update_status.setText(
                 "You are on the newest build (" + APP_VERSION + ").")
             return None
+        if not expected_digest(release):
+            # Nothing to check the bytes against, so nothing runs. He can still take
+            # the release himself.
+            self.update_button.setEnabled(True)
+            self.update_status.setText(
+                "Build " + release.tag + " is out, but it publishes no digest, so NOVA "
+                "will not install it for you.")
+            answer = QMessageBox.question(
+                self, "Update NOVA",
+                "Build " + release.tag + " is out (you have " + APP_VERSION + ").\n\n"
+                "It publishes no digest, so NOVA cannot check the download before "
+                "running it, and it will not run it.\n\nOpen the release page so you "
+                "can install it yourself?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No)
+            if answer == QMessageBox.StandardButton.Yes:
+                QDesktopServices.openUrl(
+                    QUrl("https://github.com/" + REPO + "/releases/tag/" + release.tag))
+            return None
         answer = QMessageBox.question(
             self, "Update NOVA", update_prompt(release, APP_VERSION),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
@@ -4991,7 +5010,10 @@ class MainWindow(QWidget):
             download_installer(
                 release, target,
                 progress=lambda done, total: self._update_progress(done, total))
-            apply_update(target)
+            # The download has already been checked against the digest. Read it again
+            # here and hand that value on, so the run is tied to a verified file.
+            verified = verify_download(target, release)
+            apply_update(target, verified_digest=verified)
         except UpdateError as error:
             self.update_progress.setVisible(False)
             self.update_button.setEnabled(True)

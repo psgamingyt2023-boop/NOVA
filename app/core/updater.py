@@ -18,6 +18,7 @@ import subprocess
 import sys
 import urllib.error
 import urllib.request
+import hashlib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Optional
@@ -42,6 +43,9 @@ class Release:
     # What the release says changed. Shown before he agrees, so "update" is a
     # decision about something rather than a leap.
     notes: str = ""
+    # The SHA-256 GitHub reports for the uploaded asset, as "sha256:<hex>". Empty
+    # when the release publishes none, which means nothing runs automatically.
+    digest: str = ""
 
     @property
     def version(self) -> str:
@@ -83,7 +87,8 @@ def latest_release(timeout: int = 15) -> Release:
                            url=str(asset.get("browser_download_url", "")),
                            size=int(asset.get("size") or 0),
                            published=str(data.get("published_at", "")),
-                           notes=release_notes(data.get("body", "")))
+                           notes=release_notes(data.get("body", "")),
+                           digest=str(asset.get("digest") or ""))
     raise UpdateError("The latest release has no %s yet." % ASSET_NAME)
 
 
@@ -124,6 +129,47 @@ def update_prompt(release: Release, current: str) -> str:
     return "\n".join(lines)
 
 
+def expected_digest(release: Release) -> str:
+    """The digest this download has to match: ours first, then the release's own.
+
+    A pinned digest inside the app is the stronger of the two, because it was written
+    down when the release was cut rather than read from the same place the file comes
+    from. Either one is a real check; neither existing means there is no check at all.
+    """
+    from app.core import pinned_digests
+
+    return pinned_digests.pinned(release.version) or pinned_digests.normalize(release.digest)
+
+
+def verify_download(path: Path, release: Release) -> str:
+    """Check the bytes on disk against the digest, and refuse when there is none.
+
+    Returns the verified hex digest. Raises UpdateError on a mismatch, on a missing
+    digest, or when the file cannot be read, and deletes the file in those cases: a
+    file that failed a check does not stay on disk to be run by hand later.
+    """
+    path = Path(path)
+    expected = expected_digest(release)
+    if not expected:
+        path.unlink(missing_ok=True)
+        raise UpdateError(
+            "This build publishes no digest, so NOVA will not run it for you. Open the "
+            "release page and install it yourself if you want it.")
+    try:
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError as error:
+        path.unlink(missing_ok=True)
+        raise UpdateError("The downloaded file could not be read back (%s), so it was "
+                          "deleted." % (error.strerror or type(error).__name__))
+    if digest != expected:
+        path.unlink(missing_ok=True)
+        raise UpdateError(
+            "The download does not match the digest for this build, so it was deleted "
+            "and nothing was run. Download it from the release page yourself if you "
+            "trust it.")
+    return digest
+
+
 def download_installer(release: Release, destination: Path,
                        progress: Optional[Callable[[int, int], None]] = None,
                        timeout: int = 60) -> Path:
@@ -152,6 +198,9 @@ def download_installer(release: Release, destination: Path,
         partial.unlink(missing_ok=True)
         raise UpdateError("The download was the wrong size (%d of %d bytes), so it was "
                           "thrown away." % (size, release.size))
+    # Size only says the transfer finished. The digest says the bytes are the ones we
+    # published, and nothing runs without it.
+    verify_download(partial, release)
     os.replace(partial, destination)
     return destination
 
@@ -162,9 +211,18 @@ def install_command(installer: Path) -> list:
             "/NORESTART"]
 
 
-def apply_update(installer: Path) -> bool:
-    """Hand the installer to Windows. False when it could not be started."""
+def apply_update(installer: Path, verified_digest: str = "") -> bool:
+    """Hand a verified installer to Windows. Refuses anything not checked.
+
+    The digest is the proof that this is the file we published. It is passed in rather
+    than assumed, so there is no code path that runs an installer nobody verified.
+    """
     installer = Path(installer)
+    from app.core import pinned_digests
+
+    if not pinned_digests.normalize(verified_digest):
+        raise UpdateError("That installer was not verified against its digest, so NOVA "
+                          "did not run it.")
     if not installer.is_file():
         raise UpdateError("The installer file is missing.")
     if sys.platform != "win32":

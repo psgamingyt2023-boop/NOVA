@@ -188,6 +188,25 @@ jobs:
             Windows installer for NOVA, built by GitHub Actions on `windows-latest`
             with Python 3.12, after the full test suite passed.
 
+            **What changed in this build (0.17.1)**
+
+            - **An update is checked before it runs.** The byte count only says a download
+              finished, so the update path now verifies the installer's SHA-256 against a
+              digest, and refuses on a mismatch, on a missing digest, and when the file
+              cannot be read back. A file that fails a check is deleted rather than left
+              on disk to be run by hand later.
+            - **Where the digest comes from.** First from a digest shipped inside NOVA
+              (`app/core/pinned_digests.py`, written when a release is cut), then from the
+              digest GitHub publishes for the uploaded asset. A pinned digest wins when
+              both exist. If neither exists, nothing runs and he is offered the release
+              page instead.
+            - **No unverified installer can be launched.** The launcher itself refuses any
+              file without a verified digest, so there is no code path left that runs an
+              unchecked download.
+            - **The installer is still unsigned.** This is integrity, not identity: it
+              proves the bytes are the ones we published, not who published them. When a
+              signing certificate is configured, Authenticode becomes the gate.
+
             **What changed in this build (0.17.0)**
 
             - **"Update yourself" reads the published release.** The update check asks
