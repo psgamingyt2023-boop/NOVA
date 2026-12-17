@@ -40,15 +40,36 @@ jobs:
           python -m pip install -r requirements.txt -r requirements-build.txt pytest
           python -m pip install -r cloud/requirements.txt
 
+      # A run that ends with every test passing and a non-zero exit is a crash during
+      # shutdown, and the exit code alone does not say where. These two steps split the
+      # question in half: does the interpreter exit cleanly, and which half of the
+      # suite takes it down.
+      - name: Does this Python exit cleanly on its own
+        env:
+          QT_QPA_PLATFORM: offscreen
+          PYTHONFAULTHANDLER: "1"
+          PYTHONUNBUFFERED: "1"
+        run: |
+          python -X faulthandler -c "print('interpreter ok')"
+          Write-Output "interpreter exit: $LASTEXITCODE"
+
       - name: Run the test suite
         env:
           QT_QPA_PLATFORM: offscreen
-          # A run that ends with every test passing and a non-zero exit is a crash
-          # during shutdown, and the exit code alone does not say where. This makes
-          # Python print the traceback for it.
           PYTHONFAULTHANDLER: "1"
           PYTHONUNBUFFERED: "1"
-        run: python -X faulthandler -m pytest -q --ignore=cloud
+        run: |
+          python -X faulthandler -m pytest -q --ignore=cloud --ignore=tests/test_ui_render.py
+          Write-Output "pytest (non-window tests) exit: $LASTEXITCODE"
+
+      - name: Run the window tests on their own
+        env:
+          QT_QPA_PLATFORM: offscreen
+          PYTHONFAULTHANDLER: "1"
+          PYTHONUNBUFFERED: "1"
+        run: |
+          python -X faulthandler -m pytest -q tests/test_ui_render.py
+          Write-Output "pytest (window tests) exit: $LASTEXITCODE"
 
       - name: Bundle verified offline male Piper voice
         shell: pwsh
