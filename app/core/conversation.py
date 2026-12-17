@@ -42,6 +42,37 @@ DONE_WORDS = re.compile(
     re.IGNORECASE)
 
 
+def describe_action(tool: str, args: dict, result: str = "") -> str:
+    """One action in a sentence a person would say, not a tool call."""
+    args = dict(args or {})
+    tool = str(tool or "")
+    if tool == "move_file":
+        return "moved %s to %s" % (args.get("source", "a file"),
+                                   args.get("destination", "somewhere else"))
+    if tool == "copy_file":
+        return "copied %s to %s" % (args.get("source", "a file"),
+                                    args.get("destination", "somewhere else"))
+    if tool == "make_folder":
+        return "created the folder %s" % args.get("path", "")
+    if tool == "list_folder":
+        return "listed %s" % args.get("path", "a folder")
+    if tool == "search_files":
+        return "searched %s for %s" % (args.get("path", "a folder"),
+                                       args.get("pattern", "files"))
+    if tool == "read_calendar":
+        return "read the calendar"
+    if tool == "search_mail":
+        return "searched the mail for %s" % (args.get("query", "something"),)
+    if tool == "read_mail":
+        return "read one email"
+    if tool in ("open_app", "open_website"):
+        return "opened %s" % (args.get("target") or args.get("url") or args.get("name")
+                              or tool.replace("_", " "))
+    detail = args.get("path") or args.get("source") or args.get("destination") or ""
+    text = tool.replace("_", " ")
+    return text + (" on " + str(detail) if detail else "")
+
+
 def _keywords(text: str) -> set:
     stop = {"the", "and", "that", "this", "with", "into", "some", "will", "have",
             "about", "when", "then", "just", "from", "your", "you", "for", "are",
@@ -58,6 +89,10 @@ class ConversationStore:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._clock = clock or time.time
         self._db = sqlite3.connect(str(self.path))
+        self._db.execute(
+            "CREATE TABLE IF NOT EXISTS actions (id INTEGER PRIMARY KEY AUTOINCREMENT, "
+            "tool TEXT, args TEXT, result TEXT, ts REAL)")
+        self._db.commit()
         self._db.execute(
             "CREATE TABLE IF NOT EXISTS turns (id INTEGER PRIMARY KEY AUTOINCREMENT, "
             "role TEXT, text TEXT, at REAL)")
@@ -163,6 +198,43 @@ class ConversationStore:
         self._db.commit()
 
     # -- the prompt block --------------------------------------------------
+    def note_action(self, tool: str, args: dict, result: str = "",
+                    now: Optional[float] = None) -> None:
+        """Remember what NOVA just did on this PC, in the words he would use.
+
+        "Do that again" and "no, the other one" are how people talk about the last thing
+        that happened. Without this the model has the conversation but not the actions,
+        so it asks which one he means about something it did ten seconds ago.
+        """
+        import json
+
+        try:
+            self._db.execute(
+                "INSERT INTO actions(tool, args, result, ts) VALUES (?, ?, ?, ?)",
+                (str(tool or ""), json.dumps(args or {}), str(result or "")[:300],
+                 now if now is not None else self._clock()))
+            # Three is enough to point at, and short enough to stay cheap.
+            self._db.execute("DELETE FROM actions WHERE id NOT IN "
+                             "(SELECT id FROM actions ORDER BY id DESC LIMIT 3)")
+            self._db.commit()
+        except sqlite3.Error:
+            pass
+
+    def recent_actions(self, limit: int = 3) -> list:
+        import json
+
+        rows = self._db.execute(
+            "SELECT tool, args, result FROM actions ORDER BY id DESC LIMIT ?",
+            (max(1, limit),)).fetchall()
+        out = []
+        for tool, args, result in rows:
+            try:
+                parsed = json.loads(args or "{}")
+            except ValueError:
+                parsed = {}
+            out.append({"tool": tool, "args": parsed, "result": result or ""})
+        return out
+
     def context_block(self, prompt: str = "") -> str:
         """What goes into the prompt: recent turns and every open thread."""
         turns = self.recent_turns()
@@ -183,6 +255,14 @@ class ConversationStore:
                 else:
                     lines.append("- You told him you would wait for: "
                                  + thread["text"][:200])
+        actions = self.recent_actions()
+        if actions:
+            lines.append("")
+            lines.append("What you just did on this PC, newest first. If he says \"again\" "
+                         "or \"the other one\", this is what he means:")
+            for action in actions:
+                lines.append("- " + describe_action(action["tool"], action["args"],
+                                                    action["result"]))
         block = "\n".join(lines)
         self._last_context = (
             "Context: %d recent turns · %d open thread%s" %

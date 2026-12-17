@@ -4803,6 +4803,8 @@ class MainWindow(QWidget):
         self._task_plan = plan
         for step in plan.steps:
             if before.get(step.index) != "done" and step.status == "done":
+                # So "do that again" and "no, the other one" land on the right thing.
+                self.conversation.note_action(step.tool, step.args, step.result)
                 self._append_chat(
                     "NOVA", "%d. %s — done. %s" % (step.index + 1, step.tool,
                                                    (step.result or "").split("\n")[0][:120]))
