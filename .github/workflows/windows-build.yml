@@ -188,6 +188,28 @@ jobs:
             Windows installer for NOVA, built by GitHub Actions on `windows-latest`
             with Python 3.12, after the full test suite passed.
 
+            **What changed in this build (0.18.6)**
+
+            - **Work it can do while you are somewhere else.** Give it a job and it keeps
+              going: the front screen says "Working on it", the line under the orb shows
+              the step it is on ("Step 2 of 4: moving invoice.pdf to Documents."), and a
+              Stop button appears next to Undo for as long as the run is live.
+            - **Ask it what it is doing and it answers from the run.** "What are you
+              doing", "how far along", "is it done yet" are answered from the live run
+              itself - the step, the total, and how long it has been going - without
+              asking the model anything.
+            - **The Jobs tab shows what is running now**, with the step it is on and a
+              Stop button, so a run left working is readable without scrolling the chat.
+            - **Stop means stop.** A stopped run marks the steps that had not started, so
+              nothing can pick them up later, and it is not offered as unfinished work on
+              the next start.
+            - **A run that outlived the window is offered back.** If NOVA closed part way
+              through something, the next start says what it was doing and carries on when
+              you say resume.
+            - **Approvals are untouched.** A background run that reaches a send, a spend, a
+              delete or an admin step still stops and asks, even when the whole plan was
+              approved up front.
+
             **What changed in this build (0.18.5)**
 
             - **The error line says what broke.** "Something went wrong." was the one line

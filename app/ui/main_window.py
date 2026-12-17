@@ -217,6 +217,8 @@ class MainWindow(QWidget):
         self.voice_warmup_worker = None
         self.agent_planning_worker = None
         self.agent_execution_worker = None
+        # The run this window is driving, if any: the plan the front screen reports on.
+        self._task_plan = None
         self.code_project_worker = None
         self.harness_worker = None
         self.harness_repo = ""
@@ -289,6 +291,9 @@ class MainWindow(QWidget):
         Nothing about the window itself is skipped here, only the timers that would
         pop a dialog or start audio behind it.
         """
+        # A run that outlived the window is picked up even in a headless build: it
+        # only writes a line, it does not ask anything.
+        QTimer.singleShot(0, self._note_unfinished_run)
         if os.environ.get("NOVA_SKIP_DEFERRED_STARTUP", "") == "1":
             return
         # One question about running normally or elevated, then never again.
@@ -595,7 +600,8 @@ class MainWindow(QWidget):
         self.diagnostics_tab = self._build_diagnostics_tab()
         self.tasks_tab = TaskPanel(runner_factory=self.task_runner)
         self.tabs.addTab(self.tasks_tab, "Tasks")
-        self.jobs_tab = JobsPanel(store=self.job_store, on_run_now=self.run_job_now)
+        self.jobs_tab = JobsPanel(store=self.job_store, on_run_now=self.run_job_now,
+                                  on_stop=self.cancel_run)
         self.tabs.addTab(self.jobs_tab, "Jobs")
         self.tabs.addTab(self.diagnostics_tab, "Diagnostics")
         self.settings_tab = self._build_settings_tab()
@@ -681,6 +687,14 @@ class MainWindow(QWidget):
         self.overview_undo_button.clicked.connect(self.undo_last_action)
         last_row.addWidget(self.overview_undo_button, 0,
                            Qt.AlignmentFlag.AlignTop)
+        # Only there while something is running, so the screen does not grow a
+        # button that does nothing.
+        self.home_stop = QPushButton("Stop")
+        self.home_stop.setMinimumWidth(96)
+        self.home_stop.setToolTip("Stop the run. Steps that have not started will not run.")
+        self.home_stop.clicked.connect(self.cancel_run)
+        self.home_stop.hide()
+        last_row.addWidget(self.home_stop, 0, Qt.AlignmentFlag.AlignTop)
         content.addLayout(last_row)
 
         layout.addWidget(column, 0, Qt.AlignmentFlag.AlignHCenter)
@@ -2073,6 +2087,17 @@ class MainWindow(QWidget):
         if not prompt or (self.ai_worker and self.ai_worker.isRunning()) or (self.agent_planning_worker and self.agent_planning_worker.isRunning()) or (self.agent_execution_worker and self.agent_execution_worker.isRunning()) or (self.code_project_worker and self.code_project_worker.isRunning()):
             return
         normalized_prompt = " ".join(prompt.lower().split())
+        if self._asks_whats_running(normalized_prompt):
+            self.chat_input.clear()
+            self._append_chat("Sir", prompt)
+            self._answer_whats_running()
+            return
+        if any(normalized_prompt == phrase or normalized_prompt.startswith(phrase + " ")
+               for phrase in self.RESUME_PHRASES):
+            self.chat_input.clear()
+            self._append_chat("Sir", prompt)
+            self._resume_run()
+            return
         if any(phrase in normalized_prompt for phrase in self.UPDATE_PHRASES):
             self.chat_input.clear()
             self._append_chat("Sir", prompt)
@@ -4897,6 +4922,7 @@ class MainWindow(QWidget):
                                                       plain_failure(step.error)))
         self.tasks_tab.set_runs(self.plan_store.recent(20))
         self.tasks_tab.refresh()
+        self._say_run_progress(plan)
         if plan.status == "running":
             QTimer.singleShot(0, self._advance_task)
         elif plan.status == "finished":
@@ -4915,6 +4941,162 @@ class MainWindow(QWidget):
                     "tell me what to change." % (failed[0].index + 1, failed[0].tool,
                                                  failed[0].error, put_back))
                 self.status.setText("Run paused at step %d" % (failed[0].index + 1))
+
+    def _say_run_progress(self, plan):
+        """Where the run is, on the front screen and in the Jobs tab.
+
+        He asked to be able to leave it working and still see what it is doing, so the
+        line under the orb is the run's own progress and the Jobs tab lists the runs
+        that are live. Nothing here is on a timer: it changes when a step changes.
+        """
+        from app.core.task_runner import progress_sentence
+
+        sentence = progress_sentence(plan)
+        try:
+            self.overview_last.setText(sentence)
+            self.overview_last.setToolTip(plan.goal)
+            self.home_stop.setVisible(plan.status in ("running", "paused"))
+        except RuntimeError:
+            return
+        if plan.status == "running":
+            self._set_orb_state("working")
+        elif plan.status == "finished":
+            self._set_orb_state("idle")
+        elif plan.status == "cancelled":
+            self._set_orb_state("stopped")
+        try:
+            self.jobs_tab.set_live_runs(self._live_runs())
+        except RuntimeError:
+            return
+
+    def _live_runs(self):
+        """The runs that are live right now, for the Jobs tab."""
+        from app.core.task_runner import progress_sentence
+
+        plan = getattr(self, "_task_plan", None)
+        if plan is None or plan.status not in ("running", "paused"):
+            return []
+        return [{"goal": plan.goal, "sentence": progress_sentence(plan),
+                 "plan_id": plan.plan_id}]
+
+    def cancel_run(self):
+        """Stop the run that is going. Steps that had not started will not run."""
+        plan = getattr(self, "_task_plan", None)
+        if plan is None or plan.status not in ("running", "paused"):
+            self.status.setText("Nothing is running.")
+            try:
+                self.home_stop.setVisible(False)
+            except RuntimeError:
+                pass
+            return None
+        stopped = self.task_runner().cancel(plan.plan_id)
+        self._task_plan = stopped
+        self._append_chat("NOVA", "Stopped, sir. The steps that had not run will not run.")
+        self._say_run_progress(stopped)
+        self._set_orb_state("stopped")
+        self.status.setText("Run stopped · %d of %d steps had finished"
+                            % (stopped.done_count(), len(stopped.steps)))
+        self.tasks_tab.set_runs(self.plan_store.recent(20))
+        self.tasks_tab.refresh()
+        self.jobs_tab.set_live_runs([])
+        return stopped
+
+    # -- answering "what are you doing" from the run itself ------------------
+    RUN_STATUS_PHRASES = (
+        "what are you doing", "what's it doing", "what is it doing", "whats it doing",
+        "what are you working on", "what is running", "what's running", "whats running",
+        "is it done yet", "how's it going", "how is it going", "what's the status",
+        "whats the status", "status of the run", "kya kar raha", "kya chal raha",
+        "how far along", "how long will it take",
+    )
+
+    def _asks_whats_running(self, text):
+        body = " ".join(str(text or "").lower().split())
+        if not body:
+            return False
+        return any(phrase in body for phrase in self.RUN_STATUS_PHRASES)
+
+    def _answer_whats_running(self):
+        """Answer from the live run, not from a memory of it."""
+        from app.core.task_runner import status_answer
+
+        plan = getattr(self, "_task_plan", None)
+        if plan is None or plan.status not in ("running", "paused"):
+            live = [item for item in self.plan_store.unfinished()
+                    if item.status in ("running", "paused")]
+            plan = live[0] if live else None
+        if plan is None:
+            recent = self.plan_store.recent(1)
+            answer = (status_answer(recent[0]) if recent
+                      else "Nothing is running, sir. Tell me what to do and I will start.")
+        else:
+            answer = status_answer(plan)
+        self._append_chat("NOVA", answer)
+        self.chat_history.append({"role": "assistant", "content": answer})
+        self._save_chat()
+        try:
+            self._say_home(answer)
+        except RuntimeError:
+            pass
+        return answer
+
+    def _note_unfinished_run(self):
+        """A run that outlived the window is picked up, not forgotten."""
+        from app.core.task_runner import progress_sentence
+
+        try:
+            unfinished = [item for item in self.plan_store.unfinished()
+                          if item.status in ("running", "paused")]
+        except Exception:                                      # noqa: BLE001
+            return []
+        live = getattr(self, "_task_plan", None)
+        if live is not None and live.status in ("running", "paused"):
+            # This window is already driving a run; it is not a leftover.
+            unfinished = [item for item in unfinished if item.plan_id != live.plan_id]
+        if not unfinished:
+            return []
+        plan = unfinished[0]
+        # Nothing is driving it in this session yet, so it is a stopped run that can
+        # be carried on, not a live one: a run left behind must not hold the job
+        # timer hostage or pretend on screen that it is working.
+        if plan.status == "running":
+            plan.status = "paused"
+            self.plan_store.save(plan)
+        self._append_chat(
+            "NOVA", "I was part way through something when the window closed: %s. "
+                    "Say resume and I will carry on from step %d."
+                    % (plan.goal, (plan.next_step().index + 1) if plan.next_step() else 1))
+        try:
+            self.overview_last.setText(progress_sentence(plan))
+            self.overview_last.setToolTip(plan.goal)
+            self.home_stop.setVisible(False)
+            self.jobs_tab.set_live_runs([])
+        except RuntimeError:
+            pass
+        return unfinished
+
+    RESUME_PHRASES = ("resume", "carry on", "continue the run", "carry on with that",
+                      "pick it up", "aage badho")
+
+    def _resume_run(self):
+        """Carry on with the run that was interrupted."""
+        plan = getattr(self, "_task_plan", None)
+        if plan is None or plan.status not in ("running", "paused", "pending"):
+            live = self.plan_store.unfinished()
+            plan = live[0] if live else None
+        if plan is None:
+            self._append_chat("NOVA", "There is nothing to carry on with, sir.")
+            return None
+        if plan.status != "running":
+            plan.status = "running"
+            self.plan_store.save(plan)
+        self._task_plan = plan
+        step = plan.next_step()
+        self._append_chat("NOVA", "Carrying on from step %d of %d."
+                          % ((step.index + 1) if step else len(plan.steps), len(plan.steps)))
+        self._say_run_progress(plan)
+        QTimer.singleShot(0, self._advance_task)
+        return plan
 
     def _task_summary(self, plan):
         done = [step for step in plan.steps if step.status == "done"]

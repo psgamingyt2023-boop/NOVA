@@ -19,15 +19,30 @@ from app.core import jobs as jobs_module
 class JobsPanel(QWidget):
     """Jobs listed with their schedule; add one by saying when and what."""
 
-    def __init__(self, store=None, on_run_now=None, parent=None):
+    def __init__(self, store=None, on_run_now=None, on_stop=None, parent=None):
         super().__init__(parent)
         self.store = store
         self.on_run_now = on_run_now
+        self.on_stop = on_stop
         self._job_ids = []
         layout = QVBoxLayout(self)
         heading = QLabel("JOBS")
         heading.setObjectName("heading")
         layout.addWidget(heading)
+
+        # What is running right now, so he can leave something working and come back
+        # to find it here instead of hunting through the chat.
+        self.live_label = QLabel("Nothing running right now.")
+        self.live_label.setObjectName("muted")
+        self.live_label.setWordWrap(True)
+        layout.addWidget(self.live_label)
+        self.stop_live_button = QPushButton("Stop it")
+        self.stop_live_button.clicked.connect(self.stop_live)
+        self.stop_live_button.hide()
+        live_row = QHBoxLayout()
+        live_row.addWidget(self.stop_live_button)
+        live_row.addStretch()
+        layout.addLayout(live_row)
         hint = QLabel("Say when and what, once. \"Every Monday at 9 summarise my week.\" "
                       "A switched-off job never runs.")
         hint.setObjectName("muted")
@@ -65,6 +80,27 @@ class JobsPanel(QWidget):
         self.note.setWordWrap(True)
         layout.addWidget(self.note)
         self.refresh()
+
+    # -- live runs ---------------------------------------------------------
+    def set_live_runs(self, rows):
+        """Show the runs that are live: what each one is doing, and a way to stop it."""
+        rows = list(rows or [])
+        try:
+            if not rows:
+                self.live_label.setText("Nothing running right now.")
+                self.stop_live_button.hide()
+                return rows
+            lines = [row["sentence"] + "  (" + row["goal"][:80] + ")" for row in rows]
+            self.live_label.setText("RUNNING NOW\n" + "\n".join(lines))
+            self.stop_live_button.show()
+        except RuntimeError:
+            return rows
+        return rows
+
+    def stop_live(self):
+        if self.on_stop is not None:
+            self.on_stop()
+        return True
 
     # -- data --------------------------------------------------------------
     def refresh(self):

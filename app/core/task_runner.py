@@ -27,6 +27,8 @@ from pathlib import Path
 from typing import Any, Callable, Mapping, Optional
 
 PENDING = "pending"
+# A step that will not run because he stopped the run, and the run itself.
+CANCELLED = "cancelled"
 RUNNING = "running"
 DONE = "done"
 FAILED = "failed"
@@ -74,6 +76,96 @@ def plain_failure(error: str) -> str:
     return "it failed without saying why"
 
 
+# How a step reads out loud. The tool name is for the log; this is for him.
+_SPEECH_VERBS = {
+    "move_file": "moving {name} to {where}",
+    "copy_file": "copying {name} to {where}",
+    "delete_file": "deleting {name}",
+    "open_app": "opening {app}",
+    "open_file": "opening {name}",
+    "read_file": "reading {name}",
+    "write_file": "writing {name}",
+    "create_folder": "making the folder {where}",
+    "list_folder": "looking in {where}",
+    "search_files": "searching for {name}",
+    "send_email": "sending the email",
+    "send_message": "sending the message",
+    "run_command": "running a command",
+    "type_text": "typing on screen",
+    "click_screen": "clicking on screen",
+    "send_hotkey": "pressing keys",
+}
+
+
+def _short(value, fallback=""):
+    text = str(value or "").replace("\\", "/").rstrip("/")
+    if not text:
+        return fallback
+    return text.rsplit("/", 1)[-1] or text
+
+
+def step_speech(step) -> str:
+    """What one step is doing, in the words he would use for it."""
+    args = step.args if isinstance(step.args, dict) else {}
+    name = _short(args.get("source") or args.get("path") or args.get("file")
+                  or args.get("name") or args.get("query"), "the file")
+    where = _short(args.get("destination") or args.get("folder") or args.get("target")
+                   or args.get("directory"), "that folder")
+    app = str(args.get("app") or args.get("application") or args.get("command")
+              or "the app")
+    destination = str(args.get("destination") or args.get("target") or "")
+    if destination and where == name:
+        # "moving invoice.pdf to invoice.pdf" says nothing; the folder is the news.
+        parent = destination.replace("\\", "/").rstrip("/").rsplit("/", 1)[0]
+        folder = parent.rsplit("/", 1)[-1] if parent else ""
+        if folder:
+            where = folder
+    shape = _SPEECH_VERBS.get(step.tool)
+    if shape is None:
+        return step.tool.replace("_", " ")
+    try:
+        return shape.format(name=name, where=where, app=app)
+    except (KeyError, IndexError):
+        return step.tool.replace("_", " ")
+
+
+def progress_sentence(plan) -> str:
+    """One line for the front screen: where the run is, said plainly."""
+    total = len(plan.steps)
+    step = plan.next_step()
+    if plan.status == CANCELLED:
+        return "Stopped after %d of %d steps." % (plan.done_count(), total)
+    if step is None or plan.status == FINISHED:
+        return "Finished, %d of %d steps." % (plan.done_count(), total)
+    doing = step_speech(step)
+    if plan.status == PAUSED:
+        return "Stopped at step %d of %d, %s." % (step.index + 1, total, doing)
+    return "Step %d of %d: %s." % (step.index + 1, total, doing)
+
+
+def status_answer(plan, now=None) -> str:
+    """What "what are you doing" answers, from the run itself and nothing else."""
+    if plan is None:
+        return ""
+    now = time.time() if now is None else float(now)
+    total = len(plan.steps)
+    step = plan.next_step()
+    if plan.status == CANCELLED:
+        return "I stopped that run after %d of %d steps." % (plan.done_count(), total)
+    if step is None or plan.status == FINISHED:
+        return "That run is done, sir: %d of %d steps." % (plan.done_count(), total)
+    elapsed = max(0, int(now - (plan.created_at or now)))
+    if elapsed < 60:
+        span = "%d seconds" % elapsed
+    else:
+        minutes = elapsed // 60
+        span = "%d minute%s" % (minutes, "" if minutes == 1 else "s")
+    head = "I am on step %d of %d, %s" % (step.index + 1, total, step_speech(step))
+    if plan.status == PAUSED:
+        return head + ", and I am waiting for your yes. It has been %s." % span
+    return head + ". It has been going %s." % span
+
+
 class StepVerificationFailed(Exception):
     """A step that should have changed the screen did not."""
 
@@ -118,8 +210,9 @@ class Plan:
         return [step.describe() for step in self.steps]
 
     def next_step(self) -> Optional[Step]:
+        """The first step that still has to run. A stopped step never comes back."""
         for step in self.steps:
-            if step.status != DONE:
+            if step.status not in (DONE, CANCELLED):
                 return step
         return None
 
@@ -562,6 +655,28 @@ class Runner:
                        needs="NOVA stopped here. Fix this step or tell it to try again.")
             self.speak("Step %d failed. I have stopped." % (step.index + 1))
             return plan
+
+    def cancel(self, plan_id: str) -> Plan:
+        """Stop a run: the steps that had not run will not run.
+
+        Cancelling is not a pause. A paused run waits for a decision; a cancelled one
+        is over, and its remaining steps are marked so nothing can pick them up later.
+        """
+        plan = self.store.load(plan_id)
+        if plan is None:
+            raise PlanError("That run no longer exists.")
+        for step in plan.steps:
+            if step.status in (PENDING, RUNNING, WAITING):
+                step.status = CANCELLED
+        plan.status = CANCELLED
+        self.store.save(plan)
+        self._record("task_cancelled", plan.goal,
+                     detail="stopped after %d of %d steps" % (plan.done_count(),
+                                                               len(plan.steps)),
+                     ok=False)
+        self._emit("run_cancelled", plan)
+        self.speak("Stopped, Sir.")
+        return plan
 
     def approve(self, plan_id: str, index: int) -> Plan:
         """The user said yes to one gated step; continue the run."""
