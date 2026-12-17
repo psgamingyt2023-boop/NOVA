@@ -786,6 +786,9 @@ class MainWindow(QWidget):
             # The day goes under the state line, and only when there is one.
             if day and not day.startswith("Nothing"):
                 self.home_detail.setText(day)
+                # The state line hides this when it is empty; a day that exists
+                # has to bring it back.
+                self.home_detail.setVisible(True)
 
     def _overview_now_line(self):
         for worker, line in (
