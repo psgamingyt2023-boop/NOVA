@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
 
 from app.core.brief import build_morning_brief, read_calendar
 from app.core.checkpoints import CheckpointStore, set_default_store
+from app.ui.failure_words import failure_sentence
 from app.core.version import APP_VERSION
 from app.file_intelligence.indexer import search_index, list_files_by_extension
 from app.file_intelligence.worker import FileIndexWorker
@@ -449,12 +450,18 @@ class MainWindow(QWidget):
         self.settings.setValue("onboarding/health_shown", True)
         self.show_health_check()
 
-    def _set_orb_state(self, state):
-        """Keep every orb in the same visual state: the floating one and the home one."""
+    def _set_orb_state(self, state, reason="", doing=""):
+        """Keep every orb in the same visual state: the floating one and the home one.
+
+        On a failure, `reason` is the technical text the code already has and `doing` is
+        what NOVA was trying to do; the line says the failure in speech and the tooltip
+        keeps the technical text.
+        """
         if hasattr(self, "main_orb"):
             self.main_orb.set_state(state)
         self._set_home_state(str(state), self.home_detail.text()
-                             if hasattr(self, "home_detail") else "")
+                             if hasattr(self, "home_detail") else "",
+                             reason=reason, doing=doing)
         self.orb_state_changed.emit(str(state))
 
     def offer_elevation_once(self):
@@ -633,7 +640,7 @@ class MainWindow(QWidget):
         self.home_orb.clicked.connect(self._start_from_overview)
         content.addWidget(self.home_orb, 0, Qt.AlignmentFlag.AlignHCenter)
 
-        content.addSpacing(26)
+        content.addSpacing(34)
         self.home_state = QLabel("Ready, sir.")
         self.home_state.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.home_state.setFont(QFont("Segoe UI", 20, QFont.Weight.Medium))
@@ -646,7 +653,7 @@ class MainWindow(QWidget):
         self.home_detail.setWordWrap(True)
         content.addWidget(self.home_detail)
 
-        content.addSpacing(22)
+        content.addSpacing(16)
         ask_row = QHBoxLayout()
         ask_row.setSpacing(10)
         self.home_input = QLineEdit()
@@ -707,11 +714,15 @@ class MainWindow(QWidget):
         self.send_chat()
         return True
 
-    def _set_home_state(self, state, detail=""):
+    def _set_home_state(self, state, detail="", reason="", doing=""):
         """The orb and the one line under it, from the same state everything else uses.
 
         Guarded, because this is called from worker callbacks and during teardown: a
         widget that is already gone must not be painted.
+
+        The error line carries the failure itself, because that is the one state where a
+        vague line costs him the fact he needs. The technical text goes in the tooltip
+        with the time.
         """
         if not hasattr(self, "home_orb"):
             return
@@ -727,11 +738,31 @@ class MainWindow(QWidget):
             "working": "Working on it.",
             "approval": "Waiting for your yes.",
             "stopped": "Stopped.",
-            "error": "Something went wrong.",
+            "error": failure_sentence(reason, doing),
         }.get(state, "Ready, sir.")
+        tip = ""
+        if state == "error":
+            stamp = datetime.now().strftime("%I:%M %p").lstrip("0")
+            tip = ("Trying to " + (doing or "do that") + " at " + stamp + ".")
+            if str(reason or "").strip():
+                tip += " " + " ".join(str(reason).split())[:400]
         try:
             self.home_state.setText(words)
+            self.home_state.setToolTip(tip)
             self.home_detail.setText(detail or "")
+            self.home_detail.setVisible(bool((detail or "").strip()))
+        except RuntimeError:
+            return
+
+    def _say_home(self, text, tip=""):
+        """Say one line on the front screen without moving the orb's state.
+
+        Used when something degraded but nothing failed, so he hears it out loud
+        instead of finding it later.
+        """
+        try:
+            self.home_state.setText(text)
+            self.home_state.setToolTip(tip)
         except RuntimeError:
             return
 
@@ -2568,7 +2599,7 @@ class MainWindow(QWidget):
         self._append_chat("NOVA", friendly_provider_error(message))
         self.status.setText("AI request failed")
         self.orb_status_label.setText("ERROR · RETRY AVAILABLE")
-        self._set_orb_state("error")
+        self._set_orb_state("error", message, "answer that")
 
     def on_ai_finished(self):
         self.send_button.setEnabled(True)
@@ -2658,7 +2689,7 @@ class MainWindow(QWidget):
         self._append_chat("NOVA", friendly_provider_error(message))
         self.status.setText("AI request failed")
         self.orb_status_label.setText("ERROR · RETRY AVAILABLE")
-        self._set_orb_state("error")
+        self._set_orb_state("error", message, "answer that")
 
     def on_fast_finished(self):
         self._streaming = False
@@ -3311,7 +3342,7 @@ class MainWindow(QWidget):
     def on_project_dependencies_failed(self, message):
         self.code_project_status.setText("Dependency installation failed.")
         self.status.setText("Project files are safe; dependency setup needs attention.")
-        self._set_orb_state("error")
+        self._set_orb_state("error", message, "install the project's packages")
         QMessageBox.warning(self, "Project dependency setup", message)
 
     def _clear_dependency_worker(self, worker):
@@ -3324,7 +3355,7 @@ class MainWindow(QWidget):
     def on_code_project_failed(self, message):
         self.code_project_status.setText("Project generation failed.")
         self._record_code_activity("Coding task stopped or failed · " + str(message)[:180])
-        self._set_orb_state("error")
+        self._set_orb_state("error", message, "write that project")
         QMessageBox.warning(self, "NOVA Code Studio", message)
 
     # -- building a new app from a description -----------------------------
@@ -3424,14 +3455,19 @@ class MainWindow(QWidget):
         self.code_project_status.setText(headline)
         self.code_stream.finish(headline)
         self._record_code_activity("App build finished · " + status)
-        self._set_orb_state("idle" if status in ("ok", "unverified") else "error")
+        if status in ("ok", "unverified"):
+            self._set_orb_state("idle")
+        elif status == "blocked":
+            self._set_orb_state("stopped")
+        else:
+            self._set_orb_state("error", "", "run the app it built")
         if status == "ok" and self.speak_replies.isChecked():
             self.speak("Done, Sir. It runs, and the check passed.")
 
     def on_build_failed(self, message):
         self.code_project_status.setText("Build error · " + str(message)[:200])
         self._record_code_activity("App build error · " + str(message)[:200])
-        self._set_orb_state("error")
+        self._set_orb_state("error", message, "build that app")
         QMessageBox.warning(self, "NOVA app builder", str(message))
 
     def _clear_build_worker(self, worker):
@@ -3562,7 +3598,7 @@ class MainWindow(QWidget):
         self.harness_progress.setValue(100 if status == "ok" else self.harness_progress.value())
         self.code_stream.finish(headline)
         self._record_code_activity("Harness finished · " + status)
-        self._set_orb_state("idle" if status == "ok" else "error")
+        self._set_orb_state("idle" if status == "ok" else "error", "", "run the tests")
         if status == "ok" and self.speak_replies.isChecked():
             self.speak("Done, Sir. The tests pass.")
 
@@ -3570,7 +3606,7 @@ class MainWindow(QWidget):
         self.code_project_status.setText("The coding harness could not finish.")
         self.code_stream.finish("Failed · " + str(message)[:160])
         self._record_code_activity("Harness error · " + str(message)[:200])
-        self._set_orb_state("error")
+        self._set_orb_state("error", message, "run the tests")
         QMessageBox.warning(self, "NOVA coding harness", str(message))
 
     def _clear_harness_worker(self, worker):
@@ -6291,7 +6327,7 @@ class MainWindow(QWidget):
     def on_voice_failed(self, message):
         self.voice_status.setText(message)
         self.voice_enabled.setChecked(False)
-        self._set_orb_state("error")
+        self._set_orb_state("error", message, "start the microphone")
         QMessageBox.warning(self, "NOVA voice", message)
 
     def speak(self, text):
@@ -6319,6 +6355,9 @@ class MainWindow(QWidget):
                                                            "unavailable"))
         self.audit.record("voice_fallback", "neural", "deny", "auto",
                           detail=str(reason or "")[:200], ok=False)
+        # Said out loud rather than left in a status line he is not looking at.
+        self._say_home("No internet, using the offline voice.",
+                       "Neural voice unavailable: " + str(reason or "")[:300])
 
     def on_voice_barge_in(self, reason):
         """He talked over NOVA. Stop the voice now, then listen.

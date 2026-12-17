@@ -188,6 +188,20 @@ jobs:
             Windows installer for NOVA, built by GitHub Actions on `windows-latest`
             with Python 3.12, after the full test suite passed.
 
+            **What changed in this build (0.18.5)**
+
+            - **The error line says what broke.** "Something went wrong." was the one line
+              that told him nothing at the moment he needed the fact. It now names the
+              cause in speech - "That folder needs admin rights.", "No internet right
+              now.", "That file is open in another program.", "The key was refused." -
+              and when the cause is not one it recognises, it says what NOVA was trying
+              to do. The technical text and the time sit in the tooltip.
+            - **A fallback is said out loud.** When the neural voice cannot reach the
+              network, the front screen says "No internet, using the offline voice."
+              instead of leaving it in a status line.
+            - **Spacing at the top of the window.** The state line sits closer to the
+              orb than to the input box, because the words belong to the orb.
+
             **What changed in this build (0.18.4)**
 
             - **Each state has a body, not just a colour.** Idle sits wide and calm. Listening

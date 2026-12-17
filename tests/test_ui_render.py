@@ -192,9 +192,11 @@ def test_the_orb_and_the_state_line_follow_the_real_state():
     app, window = _open_window()
     try:
         for state, words in (("thinking", "Thinking."), ("speaking", "Speaking."),
-                             ("listening", "Listening."), ("error", "Something went wrong."),
+                             ("listening", "Listening."),
+                             ("error", "Couldn't answer that."),
                              ("idle", "Ready, sir.")):
-            window._set_orb_state(state)
+            window._set_orb_state(state, "ValueError: bad plan" if state == "error" else "",
+                                  "answer that")
             app.processEvents()
             assert window.home_orb.state == state
             assert window.home_state.text() == words
