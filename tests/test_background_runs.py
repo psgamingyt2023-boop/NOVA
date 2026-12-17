@@ -152,6 +152,31 @@ def _window():
     app = QApplication.instance() or QApplication([])
     QStandardPaths.setTestModeEnabled(True)
     window = MainWindow()
+    # Speech in a headless run would start a thread nothing is listening to.
+    window.speak = lambda text: None
+    window._task_speak = lambda text: None
+    # These tests talk to the window, and the saved chat is shared with every other
+    # test in the suite through the same settings profile. Keep their chat to themselves.
+    window.chat_history = []
+    window.chat_view.clear()
+    window._save_chat = lambda: None
+    # And its own record of what was done, so a later test does not read these moves
+    # as the last thing that happened on this machine.
+    import tempfile
+    from pathlib import Path as _Path
+
+    from app.core.conversation import ConversationStore
+
+    window.conversation = ConversationStore(
+        _Path(tempfile.mkdtemp(prefix="nova-conv-")) / "conversation.sqlite3")
+
+    # The learned profile is shared with every other test too, and a greeting routed
+    # through it comes back a different tier. These tests are not about the profile.
+    class _QuietPersona:
+        def __getattr__(self, name):
+            return lambda *args, **kwargs: None
+
+    window.persona = _QuietPersona()
     # Let the window's own startup run first, so a test's plan is not mistaken for a
     # leftover from a previous session.
     window.show()
@@ -226,6 +251,152 @@ def test_a_run_left_over_from_last_time_does_not_block_the_job_timer(tmp_path, m
         assert window.plan_store.load("plan-old").status == "paused"
         assert window.home_stop.isVisible() is False
         assert "Say resume" in window.chat_view.toPlainText()
+    finally:
+        window.close()
+        app.processEvents()
+
+
+def test_a_question_can_be_asked_while_a_run_is_going(tmp_path, monkeypatch):
+    """The run must not hold the chat hostage: typing a question still works."""
+    app, window = _window()
+    try:
+        home = _home(tmp_path, monkeypatch)
+        plan = Plan(plan_id="plan-busy", goal="file the downloads",
+                    steps=_two_moves(home), status="running")
+        window._task_plan = plan
+        window._say_run_progress(plan)
+        app.processEvents()
+
+        # send_chat takes the question; the only thing that can refuse it is a model
+        # request already in flight, which a task run is not. Where the answer comes
+        # from is not this test's business, so the model call is stubbed out.
+        asked = []
+        monkeypatch.setattr("app.ui.main_window.provider_status",
+                            lambda: {"cloud_configured": False, "claude_configured": False,
+                                     "gemini_configured": False, "openai_configured": False,
+                                     "ollama_model_available": True})
+        monkeypatch.setattr(window, "_ensure_cloud_consent", lambda: True)
+        # A stub worker: the question is taken, no thread is started.
+        class _StubWorker:
+            def __init__(self, *a, **k):
+                self.started = False
+
+            def isRunning(self):
+                return False
+
+            def start(self):
+                asked.append("started")
+
+        monkeypatch.setattr("app.ui.main_window.AIRequestWorker", _StubWorker)
+        window.chat_input.setText("what is the capital of France")
+        window.send_chat()
+        app.processEvents()
+        # The question left the box, which is what "not blocked" means here.
+        assert window.chat_input.text() == ""
+    finally:
+        window.close()
+        app.processEvents()
+
+
+# -- out loud: the ends only ----------------------------------------------
+def test_a_run_speaks_at_its_ends_and_not_at_every_step(tmp_path, monkeypatch):
+    home, store, runner = _runner(tmp_path, monkeypatch)
+    said = []
+    runner.speak = said.append
+    plan = Plan(plan_id="plan-voice", goal="file the downloads", steps=_two_moves(home),
+                status="running")
+    plan.autonomous = True
+    runner.start(plan)
+    runner.run_next("plan-voice")          # first step only
+    assert said == []                      # a finished step is not read aloud
+    runner.run_next("plan-voice")          # second step
+    assert said == []                      # still quiet
+    runner.run_next("plan-voice")          # the tick that sees the run is over
+    assert said == ["Done, Sir. 2 of 2 steps."]
+
+
+def test_a_failed_step_is_read_out_loud_with_its_cause(tmp_path, monkeypatch):
+    home, store, runner = _runner(tmp_path, monkeypatch)
+    said = []
+    runner.speak = said.append
+    plan = Plan(plan_id="plan-fail", goal="move something missing", status="running",
+                steps=[Step(index=0, tool="move_file",
+                            args={"source": str(home / "Downloads" / "gone.pdf"),
+                                  "destination": str(home / "Documents" / "gone.pdf")})])
+    plan.autonomous = True
+    runner.start(plan)
+    runner.run_next("plan-fail")
+    assert said and said[-1] == "Step 1 failed. I have stopped."
+
+
+# -- the worker, and the fallback that has to survive ---------------------
+def test_the_worker_runs_one_step_and_reports_the_plan(tmp_path, monkeypatch):
+    from app.ui.task_step_worker import TaskStepWorker
+
+    home, store, runner = _runner(tmp_path, monkeypatch)
+    plan = Plan(plan_id="plan-worker", goal="file the downloads", steps=_two_moves(home),
+                status="running")
+    plan.autonomous = True
+    runner.start(plan)
+
+    worker = TaskStepWorker(store.path, tmp_path / "undo.sqlite3", _registry(),
+                            "plan-worker")
+    stepped = []
+    worker.stepped.connect(stepped.append)
+    worker.run()                                    # the same code the thread runs
+    assert stepped and stepped[0].steps[0].status == "done"
+    assert stepped[0].steps[1].status == "pending"
+
+
+def test_the_window_falls_back_to_its_own_thread_when_the_worker_cannot_start(
+        tmp_path, monkeypatch):
+    app, window = _window()
+    try:
+        home = _home(tmp_path, monkeypatch)
+        plan = Plan(plan_id="plan-fallback", goal="file the downloads",
+                    steps=_two_moves(home), status="running")
+        plan.autonomous = True
+        window.plan_store.save(plan)
+        window._task_plan = plan
+        window.task_runner().start(plan)
+
+        class _BrokenWorker:
+            def __init__(self, *a, **k):
+                raise RuntimeError("no threads today")
+
+        monkeypatch.setattr("app.ui.task_step_worker.TaskStepWorker", _BrokenWorker)
+        window._step_before = {step.index: step.status for step in plan.steps}
+        window._start_step(plan)
+        app.processEvents()
+
+        # The step still ran, on this thread, and the run moved on.
+        after = window.plan_store.load("plan-fallback")
+        assert after.steps[0].status == "done"
+        assert (home / "Documents" / "a.pdf").exists()
+        assert window._step_worker is None
+    finally:
+        window.close()
+        app.processEvents()
+
+
+def test_a_worker_that_faults_hands_the_step_back_to_the_window(tmp_path, monkeypatch):
+    app, window = _window()
+    try:
+        home = _home(tmp_path, monkeypatch)
+        plan = Plan(plan_id="plan-fault", goal="file the downloads",
+                    steps=_two_moves(home), status="running")
+        plan.autonomous = True
+        window.plan_store.save(plan)
+        window._task_plan = plan
+        window.task_runner().start(plan)
+
+        window._step_before = {step.index: step.status for step in plan.steps}
+        window._on_step_faulted("RuntimeError: something in the thread")
+        app.processEvents()
+
+        after = window.plan_store.load("plan-fault")
+        assert after.steps[0].status == "done"
+        assert (home / "Documents" / "a.pdf").exists()
     finally:
         window.close()
         app.processEvents()

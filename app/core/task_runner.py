@@ -623,7 +623,6 @@ class Runner:
             step.result = str(result)[:2000]
             self.store.save(plan)
             self._emit("step_done", plan, step, verified=verified)
-            self.speak("Step %d done." % (step.index + 1))
             return plan
         except Exception as error:                             # noqa: BLE001
             message = "%s: %s" % (type(error).__name__, error)
@@ -639,7 +638,6 @@ class Runner:
                 step.result = str(result)[:2000]
                 self.store.save(plan)
                 self._emit("step_done", plan, step, retried=True, verified=verified)
-                self.speak("Step %d done after a retry." % (step.index + 1))
                 return plan
             except Exception as second:                        # noqa: BLE001
                 message = "%s: %s" % (type(second).__name__, second)

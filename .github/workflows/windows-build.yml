@@ -188,6 +188,22 @@ jobs:
             Windows installer for NOVA, built by GitHub Actions on `windows-latest`
             with Python 3.12, after the full test suite passed.
 
+            **What changed in this build (0.18.7)**
+
+            - **The window does not freeze while a step runs.** Each step now runs on its
+              own thread, with its own database connections, and reports back to the
+              window when it is done. A step that copies a big folder or waits on the
+              network no longer stops the window repainting.
+            - **The fallback is part of the feature.** If that thread cannot be created,
+              does not start, or faults for any reason, the window runs the same step on
+              its own thread exactly as before. Both fallbacks are covered by tests, so a
+              run never stalls because the threaded path was unavailable.
+            - **It talks at the ends, not at every step.** Out loud: when the run starts,
+              when it finishes with the result, and when it fails with the cause. Nothing
+              in between. On screen every step still shows, that is what the line is for.
+              If one step runs past twenty seconds it says so once, so silence is never
+              mistaken for a hang.
+
             **What changed in this build (0.18.6)**
 
             - **Work it can do while you are somewhere else.** Give it a job and it keeps

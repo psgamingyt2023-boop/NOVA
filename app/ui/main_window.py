@@ -219,6 +219,10 @@ class MainWindow(QWidget):
         self.agent_execution_worker = None
         # The run this window is driving, if any: the plan the front screen reports on.
         self._task_plan = None
+        self._step_worker = None
+        self._step_before = {}
+        self._slow_step_timer = None
+        self._slow_step_index = None
         self.code_project_worker = None
         self.harness_worker = None
         self.harness_repo = ""
@@ -4889,6 +4893,7 @@ class MainWindow(QWidget):
                                   detail="%d routine steps approved together" % len(routine))
         # Written down before a single step runs, so a closed window can resume.
         runner.start(plan)
+        self.speak("Starting, sir. %d steps." % len(plan.steps))
         self.tasks_tab.set_runs(self.plan_store.recent(20))
         self._task_plan = plan
         self.tabs.setCurrentWidget(self.tasks_tab)
@@ -4899,13 +4904,102 @@ class MainWindow(QWidget):
         self.status.setText("Planning failed")
 
     def _advance_task(self):
-        """One step per tick, so the window stays live and every step is visible."""
+        """One step at a time, off the window's thread when that is possible."""
         plan = getattr(self, "_task_plan", None)
         if plan is None:
             return
-        runner = self.task_runner()
-        before = {step.index: step.status for step in plan.steps}
-        plan = runner.run_next(plan.plan_id)
+        if self._step_worker is not None and self._step_worker.isRunning():
+            return
+        self._step_before = {step.index: step.status for step in plan.steps}
+        self._start_step(plan)
+
+    def _start_step(self, plan):
+        """Hand one step to the worker, or run it here if the worker cannot take it."""
+        from app.ui.task_step_worker import TaskStepWorker
+
+        step = plan.next_step()
+        self._slow_step_index = step.index if step is not None else None
+        self._arm_slow_step_watch()
+        worker = None
+        try:
+            worker = TaskStepWorker(self.plan_store.path, self.undo_store.path,
+                                    self.task_registry(), plan.plan_id, audit=self.audit)
+            worker.stepped.connect(self._on_step_done)
+            worker.spoke.connect(self.speak)
+            worker.event_raised.connect(self._on_task_event)
+            worker.faulted.connect(self._on_step_faulted)
+            worker.start()
+            if not worker.isRunning():
+                raise RuntimeError("the step thread did not start")
+        except Exception as error:                             # noqa: BLE001
+            self._disarm_slow_step_watch()
+            self.status.setText("Running that step in the window instead.")
+            self.audit.record("task_step_fallback", plan.goal, "allow", "auto",
+                              detail=str(error)[:200])
+            self._run_step_here(plan)
+            return
+        self._step_worker = worker
+
+    def _run_step_here(self, plan):
+        """The same-thread path, kept working on purpose: it is the fallback."""
+        self._step_worker = None
+        try:
+            done = self.task_runner().run_next(plan.plan_id)
+        except Exception as error:                             # noqa: BLE001
+            self._disarm_slow_step_watch()
+            self.status.setText("That run could not continue: " + str(error)[:120])
+            return
+        self._after_step(done)
+
+    def _on_step_done(self, plan):
+        self._step_worker = None
+        self._after_step(plan)
+
+    def _on_step_faulted(self, reason):
+        """The worker could not do it. The window does the same step itself."""
+        self._step_worker = None
+        plan = getattr(self, "_task_plan", None)
+        if plan is None:
+            return
+        self.audit.record("task_step_fallback", plan.goal, "allow", "auto",
+                          detail=str(reason)[:200])
+        self.status.setText("Running that step in the window instead.")
+        self._run_step_here(plan)
+
+    # -- one line when a single step is taking a long time -------------------
+    def _arm_slow_step_watch(self):
+        """If one step runs past twenty seconds, say so once. Silence is not a hang."""
+        from PySide6.QtCore import QTimer
+
+        self._disarm_slow_step_watch()
+        timer = QTimer(self)
+        timer.setSingleShot(True)
+        timer.setInterval(20_000)
+        timer.timeout.connect(self._note_slow_step)
+        timer.start()
+        self._slow_step_timer = timer
+
+    def _disarm_slow_step_watch(self):
+        timer = getattr(self, "_slow_step_timer", None)
+        self._slow_step_timer = None
+        if timer is not None:
+            try:
+                timer.stop()
+                timer.deleteLater()
+            except RuntimeError:
+                pass
+
+    def _note_slow_step(self):
+        plan = getattr(self, "_task_plan", None)
+        index = getattr(self, "_slow_step_index", None)
+        if plan is None or index is None or plan.status != "running":
+            return
+        self.speak("Step %d is still going, sir." % (index + 1))
+
+    def _after_step(self, plan):
+        """Everything that follows one finished step, on the window thread."""
+        self._disarm_slow_step_watch()
+        before = getattr(self, "_step_before", {}) or {}
         self._task_plan = plan
         for step in plan.steps:
             if before.get(step.index) != "done" and step.status == "done":
