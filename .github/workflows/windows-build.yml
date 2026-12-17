@@ -217,11 +217,18 @@ jobs:
             Windows installer for NOVA, built by GitHub Actions on `windows-latest`
             with Python 3.12, after the full test suite passed.
 
-            **Known issue**
+            **What changed in this build (0.18.8)**
 
-            The test process exits non-zero after the suite finishes, with every test
-            passing. It is under investigation and may affect shutdown. Nothing else in
-            this build depends on it.
+            - **Nothing important is written only at shutdown.** A scheduled job's result
+              is recorded the moment its run finishes or stops, with the plain reason when
+              it fails, instead of only "started". Settings are written as they change.
+              Memory, the run journal, the last-action record and the chat already wrote
+              as they went.
+            - **The shutdown fault in the test process is found and gone.** Every test
+              passed and the process then aborted at exit with 0xC0000409, which is what a
+              window or a timer still alive when Qt tears the application down does. The
+              suite now closes every window it opened and quits the application on purpose,
+              and the same run exits clean: 1048 passed, 1 skipped, exit 0.
 
             **What changed in this build (0.18.7)**
 
