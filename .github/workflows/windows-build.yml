@@ -217,6 +217,28 @@ jobs:
             Windows installer for NOVA, built by GitHub Actions on `windows-latest`
             with Python 3.12, after the full test suite passed.
 
+            **What changed in this build (0.19.0)**
+
+            Three voice faults, each with its cause rather than a guess.
+
+            - **It answers "hey nova" and then stops hearing you.** NOVA quiets the
+              microphone while it speaks so it cannot hear itself, and that quiet ended
+              only when a "finished speaking" signal arrived. If that signal never came -
+              a speech worker that died, a player that hung - the microphone stayed quiet
+              for the rest of the session. The quiet now expires on its own after ninety
+              seconds, and a speech failure ends it immediately.
+            - **"Open google chrome" came back as "voovle mrome".** When the wake word was
+              recognised, the code wiped the other recogniser's buffer - which held the
+              first words of the command he had already started saying. The command was
+              then decoded from a cut-off start. That reset is gone; the wake phrase is
+              stripped from the front of the recognised sentence instead.
+            - **Sometimes it answered very late, or not at all.** Two causes. A message
+              that arrived while a request was in flight was dropped in silence, which on a
+              voice command looks exactly like being ignored: it is now kept and answered
+              next, with one line saying so. And a failed request was written into the chat
+              but never spoken - including the most common one on this machine, no AI key
+              set up - so the failure is now said out loud in one sentence he can act on.
+
             **What changed in this build (0.18.9)**
 
             - **A step no longer freezes the window.** Each step runs on its own thread

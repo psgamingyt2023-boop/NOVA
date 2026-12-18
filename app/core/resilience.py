@@ -83,6 +83,35 @@ def friendly_speech_error(message):
     return clip_text(text, 300)
 
 
+# What he hears when a request fails. The chat line can carry setup instructions; a
+# spoken one has to be a sentence he can act on without looking at the screen.
+_SPOKEN_FAILURES = (
+    ("no ai engine configured", "No AI key is set up yet, sir. Add a free Groq key in "
+                                "Settings and I can answer."),
+    ("no api key", "No AI key is set up yet, sir. Add a free Groq key in Settings and I "
+                   "can answer."),
+    ("rate limit", "The free tier is rate limited right now, sir. Give it a few seconds."),
+    ("rejected", "That API key was refused, sir. Check it in Settings."),
+    ("could not reach", "I cannot reach the internet, sir. Check the connection."),
+    ("connection", "I cannot reach the internet, sir. Check the connection."),
+    ("timed out", "That took too long and timed out, sir."),
+)
+
+
+def spoken_failure(message, friendly=""):
+    """One sentence he can act on, from a failure that would otherwise be silent."""
+    text = str(message or "").lower()
+    for fragment, words in _SPOKEN_FAILURES:
+        if fragment in text:
+            return words
+    line = " ".join(str(friendly or message or "").split())
+    if not line:
+        return "That did not work, sir."
+    # Speech is not the place for a paragraph of setup instructions.
+    line = line.split(". ")[0].rstrip(".")
+    return line[:140] + "."
+
+
 def friendly_provider_error(message):
     """The one line shown in chat when an AI call fails."""
     text = str(message or "").strip()

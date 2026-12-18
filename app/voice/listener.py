@@ -148,13 +148,23 @@ class VoiceListener(QThread):
     # stops the voice on this, before anything else happens.
     barge_in = Signal(str)
 
-    def __init__(self, model_path, device_index=None, parent=None, wake_phrase=None):
+    # NOVA's own voice suppresses the microphone so it cannot hear itself. If the
+    # "it stopped talking" signal never arrives - a speech worker that dies, a player
+    # that hangs - that suppression must expire on its own, or the listener is deaf
+    # for the rest of the session, which is exactly what "it answers and then stops
+    # taking my voice" was.
+    SPEECH_SUPPRESSION_LIMIT_SECONDS = 90.0
+
+    def __init__(self, model_path, device_index=None, parent=None, wake_phrase=None,
+                 clock=time.monotonic):
         super().__init__(parent)
         self.model_path = model_path
         self.device_index = device_index
         self.wake_phrase = wake_phrase or DEFAULT_WAKE_PHRASE
         self._stop = False
         self._speech_active = False
+        self._speech_started_at = 0.0
+        self._clock = clock
         self._flush = False
         self.gate = WakeGate()
 
@@ -171,11 +181,22 @@ class VoiceListener(QThread):
         # survives the acknowledgement and is re-armed when NOVA stops talking.
         active = bool(active)
         if active and not self._speech_active:
+            self._speech_started_at = self._clock()
             self.gate.speech_started()
         if self._speech_active and not active:
             self._flush = True
             self.gate.speech_finished()
         self._speech_active = active
+
+    def speech_suppressed(self):
+        """Is NOVA's own voice still keeping the microphone quiet?
+
+        True while it is speaking, and false once that has gone on too long: a
+        suppression that never ends is a listener that never listens again.
+        """
+        if not self._speech_active:
+            return False
+        return (self._clock() - self._speech_started_at) < self.SPEECH_SUPPRESSION_LIMIT_SECONDS
 
     def _clean(self, result_text):
         return normalize_phrase(result_text)
@@ -303,7 +324,7 @@ class VoiceListener(QThread):
                         self._flush = False
 
                     audio = bytes(data)
-                    if self._speech_active:
+                    if self.speech_suppressed():
                         # While NOVA speaks, only two things count: "nova stop" and
                         # the wake word. Both cut the voice off through barge_in.
                         if recognizer.AcceptWaveform(audio):
@@ -324,7 +345,12 @@ class VoiceListener(QThread):
                         if wake_text and pattern.search(wake_text):
                             self.gate.wake()
                             self.wake_detected.emit(False)
-                            recognizer.Reset()
+                            # The general recogniser is NOT reset here. He says "hey nova
+                            # open google chrome" in one breath, and its buffer holds the
+                            # first words of that command; wiping it decoded the rest from
+                            # a cut-off start, which is how "open google chrome" came back
+                            # as "voovle mrome". handle_phrase already strips the wake
+                            # phrase from the front of a recognised phrase.
                         wake_recognizer.Reset()
         except Exception as error:
             self.failed.emit(explain_audio_error("Voice is unavailable: " + str(error)))

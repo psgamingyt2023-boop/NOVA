@@ -1,0 +1,70 @@
+"""Two things that made NOVA stop hearing him, at the level they happened.
+
+He reported: "if i say hey nova then it says yes sir how may i help you and then stops
+taking my voice", and "it dosent listen correctly like if i say google chrome it listens
+voovle mrome". Both are in the listener's own state machine, not in the model:
+
+  * the wake branch wiped the general recogniser's buffer, so a command said in the same
+    breath as the wake word was decoded from a cut-off start;
+  * NOVA's own voice suppressed the microphone, and if the "it stopped talking" signal
+    never arrived, that suppression never ended.
+"""
+
+import os
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from app.voice.listener import VoiceListener
+
+
+class _Clock:
+    def __init__(self):
+        self.now = 1000.0
+
+    def __call__(self):
+        return self.now
+
+
+def _listener(clock=None):
+    return VoiceListener("/nonexistent", clock=clock or _Clock())
+
+
+def test_a_command_said_with_the_wake_word_comes_through_whole():
+    listener = _listener()
+    heard = []
+    listener.command_recognized.connect(heard.append)
+    listener.wake_detected.connect(lambda has_command: heard.append("wake:" + str(has_command)))
+
+    listener.handle_phrase("hey nova open google chrome")
+    assert heard == ["wake:True", "open google chrome"]
+
+
+def test_speech_suppression_expires_even_if_nobody_says_it_ended():
+    clock = _Clock()
+    listener = _listener(clock)
+    listener.set_speech_active(True)
+    assert listener.speech_suppressed() is True
+
+    # The "speech finished" signal never comes. It must not deafen the listener.
+    clock.now += listener.SPEECH_SUPPRESSION_LIMIT_SECONDS + 1
+    assert listener.speech_suppressed() is False
+
+
+def test_speech_ending_early_still_ends_the_suppression():
+    clock = _Clock()
+    listener = _listener(clock)
+    listener.set_speech_active(True)
+    clock.now += 2
+    listener.set_speech_active(False)
+    assert listener.speech_suppressed() is False
+
+
+def test_the_wake_branch_does_not_wipe_the_general_recogniser():
+    """Read the code, not the behaviour: the reset that cut commands in half is gone."""
+    import inspect
+
+    from app.voice import listener as listener_module
+
+    source = inspect.getsource(listener_module.VoiceListener.run)
+    wake_branch = source[source.index("wake_recognizer.AcceptWaveform"):]
+    assert "recognizer.Reset()" not in wake_branch.split("wake_recognizer.Reset()")[0]

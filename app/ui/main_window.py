@@ -54,7 +54,7 @@ from app.intelligence.worker import (
 from app.brain.tool_router import looks_actionable
 from app.intelligence.ensemble import is_hard
 from app.core.resilience import (
-    clip_text, friendly_provider_error, friendly_speech_error,
+    clip_text, friendly_provider_error, friendly_speech_error, spoken_failure,
 )
 from app.core.learned_profile import PersonaStore
 from app.core.persona import persona_block, voice_card
@@ -2093,9 +2093,45 @@ class MainWindow(QWidget):
             + "\n\n" + str(prompt)
             + "\n\n" + voice_card())
 
+    def _answer_in_flight(self):
+        """Is a request already being worked on? Then a new one has to wait its turn."""
+        return bool(
+            (self.ai_worker and self.ai_worker.isRunning())
+            or (self.agent_planning_worker and self.agent_planning_worker.isRunning())
+            or (self.agent_execution_worker and self.agent_execution_worker.isRunning())
+            or (self.code_project_worker and self.code_project_worker.isRunning())
+        )
+
+    def _take_next_prompt(self):
+        """Answer what he said while NOVA was busy, instead of swallowing it.
+
+        This used to return silently, which on a voice command looks exactly like NOVA
+        ignoring him. One message is kept - the newest - because an answer that has been
+        overtaken is not worth giving.
+        """
+        pending = getattr(self, "_pending_prompt", None)
+        self._pending_prompt = None
+        if not pending:
+            return None
+        self.chat_input.setText(pending)
+        from PySide6.QtCore import QTimer
+
+        QTimer.singleShot(0, self.send_chat)
+        return pending
+
     def send_chat(self):
         prompt = self.chat_input.text().strip()
-        if not prompt or (self.ai_worker and self.ai_worker.isRunning()) or (self.agent_planning_worker and self.agent_planning_worker.isRunning()) or (self.agent_execution_worker and self.agent_execution_worker.isRunning()) or (self.code_project_worker and self.code_project_worker.isRunning()):
+        if not prompt:
+            return
+        if self._answer_in_flight():
+            self.chat_input.clear()
+            self._pending_prompt = prompt
+            self._append_chat("Sir", prompt)
+            self._append_chat(
+                "NOVA", "One moment, sir. I am still on the last one and I will take this "
+                        "next, rather than drop it.")
+            if self.speak_replies.isChecked():
+                self.speak("One moment, sir. I will take that next.")
             return
         normalized_prompt = " ".join(prompt.lower().split())
         if self._asks_whats_running(normalized_prompt):
@@ -2635,12 +2671,18 @@ class MainWindow(QWidget):
         self._speak_unless_stopped(answer, self.ai_worker)
 
     def on_ai_failed(self, message):
-        self._append_chat("NOVA", friendly_provider_error(message))
+        friendly = friendly_provider_error(message)
+        self._append_chat("NOVA", friendly)
         self.status.setText("AI request failed")
         self.orb_status_label.setText("ERROR · RETRY AVAILABLE")
         self._set_orb_state("error", message, "answer that")
+        # He asked with his voice and got silence. Say it.
+        if self.speak_replies.isChecked():
+            self.speak(spoken_failure(message, friendly))
+        self._take_next_prompt()
 
     def on_ai_finished(self):
+        self._take_next_prompt()
         self.send_button.setEnabled(True)
         if not ((self.agent_planning_worker and self.agent_planning_worker.isRunning()) or (self.agent_execution_worker and self.agent_execution_worker.isRunning())):
             self.stop_ai_button.setEnabled(False)
@@ -2725,12 +2767,17 @@ class MainWindow(QWidget):
     def on_fast_failed(self, message):
         self._streaming = False
         self._stream_text = ""
-        self._append_chat("NOVA", friendly_provider_error(message))
+        friendly = friendly_provider_error(message)
+        self._append_chat("NOVA", friendly)
         self.status.setText("AI request failed")
         self.orb_status_label.setText("ERROR · RETRY AVAILABLE")
         self._set_orb_state("error", message, "answer that")
+        if self.speak_replies.isChecked():
+            self.speak(spoken_failure(message, friendly))
+        self._take_next_prompt()
 
     def on_fast_finished(self):
+        self._take_next_prompt()
         self._streaming = False
         self.send_button.setEnabled(True)
         self.stop_ai_button.setEnabled(False)

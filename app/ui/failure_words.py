@@ -19,6 +19,10 @@ FAILURE_WORDS = (
     (("filenotfound", "no such file", "cannot find the file", "does not exist",
       "couldn't find"),
      "Couldn't find that file."),
+    # A key that was never set up is not a key that was refused: it needs adding, not
+    # checking, and it was the most common failure on his machine.
+    (("no api key", "no ai engine configured", "not configured", "missing api key"),
+     "No AI key is set up yet."),
     (("401", "403", "unauthorized", "forbidden", "invalid api key", "api key",
       "bad credentials", "token"),
      "The key was refused."),
