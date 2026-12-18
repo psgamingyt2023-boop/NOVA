@@ -217,6 +217,15 @@ jobs:
             Windows installer for NOVA, built by GitHub Actions on `windows-latest`
             with Python 3.12, after the full test suite passed.
 
+            **What changed in this build (0.19.1)**
+
+            - **The second door on the same deafness.** If the voice could not even start -
+              no audio device, a player that refuses - the microphone had already been
+              quieted and nothing ever un-quieted it. Every way out of speaking now gives
+              the microphone back: a voice that cannot be created, one that fails mid-line,
+              one that finishes, and the watchdog that stops a stuck one. That was the
+              remaining path for "it greets me and then stops hearing me".
+
             **What changed in this build (0.19.0)**
 
             Three voice faults, each with its cause rather than a guess.
