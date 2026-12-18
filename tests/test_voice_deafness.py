@@ -68,3 +68,72 @@ def test_the_wake_branch_does_not_wipe_the_general_recogniser():
     source = inspect.getsource(listener_module.VoiceListener.run)
     wake_branch = source[source.index("wake_recognizer.AcceptWaveform"):]
     assert "recognizer.Reset()" not in wake_branch.split("wake_recognizer.Reset()")[0]
+
+
+def test_a_voice_that_cannot_start_does_not_leave_the_microphone_quiet(monkeypatch):
+    """The exact path of "it greets me and then stops hearing me"."""
+    from PySide6.QtCore import QStandardPaths
+    from PySide6.QtWidgets import QApplication
+
+    from app.ui.main_window import MainWindow
+
+    app = QApplication.instance() or QApplication([])
+    QStandardPaths.setTestModeEnabled(True)
+    window = MainWindow()
+    try:
+        window.chat_history = []
+        window._save_chat = lambda: None
+        states = []
+
+        class _Listener:
+            def isRunning(self):
+                return True
+
+            def set_speech_active(self, active):
+                states.append(bool(active))
+
+        window.voice_worker = _Listener()
+
+        class _BrokenSpeech:
+            def __init__(self, *a, **k):
+                raise RuntimeError("no audio device")
+
+        monkeypatch.setattr("app.ui.main_window.SpeechWorker", _BrokenSpeech)
+        window._start_speaking("Haan?")
+
+        # It asked the microphone to go quiet, and then took that back itself.
+        assert states == [True, False]
+        assert window.speech_worker is None
+    finally:
+        window.close()
+        app.processEvents()
+
+
+def test_a_speech_failure_ends_the_quiet_too(monkeypatch):
+    from PySide6.QtCore import QStandardPaths
+    from PySide6.QtWidgets import QApplication
+
+    from app.ui.main_window import MainWindow
+
+    app = QApplication.instance() or QApplication([])
+    QStandardPaths.setTestModeEnabled(True)
+    window = MainWindow()
+    try:
+        window.chat_history = []
+        window._save_chat = lambda: None
+        states = []
+
+        class _Listener:
+            def isRunning(self):
+                return True
+
+            def set_speech_active(self, active):
+                states.append(bool(active))
+
+        window.voice_worker = _Listener()
+        window.speech_worker = None
+        window.on_speech_failed("the voice could not play")
+        assert states[-1] is False
+    finally:
+        window.close()
+        app.processEvents()

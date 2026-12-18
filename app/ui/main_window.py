@@ -6747,9 +6747,17 @@ class MainWindow(QWidget):
     def _start_speaking(self, text):
         if self.voice_worker and self.voice_worker.isRunning():
             self.voice_worker.set_speech_active(True)
-        self.speech_worker = SpeechWorker(
-            text, self.voice_preference.currentData(), self,
-            voice_id=self.settings.value("voice/windows_voice_id", "", str) or "")
+        try:
+            worker = SpeechWorker(
+                text, self.voice_preference.currentData(), self,
+                voice_id=self.settings.value("voice/windows_voice_id", "", str) or "")
+        except Exception as error:                             # noqa: BLE001
+            # A voice that cannot even start must not leave the microphone quiet: that
+            # is the "it greets me and then stops hearing me" fault.
+            log.warning("Speech worker could not be created: %s", error)
+            self._end_speech_session()
+            return
+        self.speech_worker = worker
         self._set_orb_state("speaking")
         # A voice that never finishes must not silence every reply after it. The
         # budget is generous - about twelve characters a second - so a long answer
@@ -6758,9 +6766,7 @@ class MainWindow(QWidget):
         self._speech_deadline = time.monotonic() + max(20, min(180, budget))
         self._speech_watchdog.start()
         self.speech_worker.fell_back.connect(self.on_voice_fell_back)
-        self.speech_worker.failed.connect(
-            lambda error: self.status.setText(friendly_speech_error(error))
-        )
+        self.speech_worker.failed.connect(self.on_speech_failed)
         self.speech_worker.finished.connect(self.on_speech_finished)
         self.speech_worker.start()
 
@@ -6788,6 +6794,28 @@ class MainWindow(QWidget):
             self.speech_worker = None
             self._speech_stop_requested = False
             self.on_speech_finished()
+
+    def on_speech_failed(self, error):
+        """A speech failure still ends the speaking session, and the queue with it."""
+        self.status.setText(friendly_speech_error(error))
+        self._end_speech_session()
+
+    def _end_speech_session(self):
+        """Stop suppressing the microphone, whatever happened to the voice.
+
+        Every path out of speaking goes through here, so the listener can never be left
+        waiting for a signal that will not come.
+        """
+        self.speech_worker = None
+        self._speech_queue = []
+        try:
+            self._speech_watchdog.stop()
+        except RuntimeError:
+            pass
+        self.orb_status_label.setText("READY · WAITING FOR YOU")
+        self._set_orb_state("idle")
+        if self.voice_worker and self.voice_worker.isRunning():
+            self.voice_worker.set_speech_active(False)
 
     def on_speech_finished(self):
         self._speech_stop_requested = False
