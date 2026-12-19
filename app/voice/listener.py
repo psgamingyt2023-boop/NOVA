@@ -18,6 +18,7 @@ import time
 from PySide6.QtCore import QSettings, QThread, Signal
 
 from app.core.resilience import explain_audio_error
+from app.voice.commands import normalize_command
 
 DEFAULT_WAKE_PHRASE = "hey nova"
 # How long the conversation stays open after the wake phrase. Long enough to
@@ -29,6 +30,10 @@ AWAKE_WINDOW_SECONDS = 12.0
 # in a few predictable ways. Only the wake word itself needs aliases.
 WAKE_WORD_ALIASES = {
     "nova": ("nova", "noah", "noba", "novah"),
+    # His own accent came back as "he nova open notepad" in a measured sample, so the
+    # short form has to count. The grammar recogniser only listens for these phrases,
+    # so this cannot make NOVA wake on ordinary speech.
+    "hey": ("hey", "he", "hay", "hai"),
 }
 
 
@@ -222,7 +227,7 @@ class VoiceListener(QThread):
             self.wake_detected.emit(bool(remainder))
             if remainder:
                 self.gate.consume()
-                self.command_recognized.emit(remainder)
+                self.command_recognized.emit(normalize_command(remainder))
             return True
         if is_stop_phrase(text):
             self.gate.consume()
@@ -230,7 +235,7 @@ class VoiceListener(QThread):
             return False
         if self.gate.is_awake():
             self.gate.consume()
-            self.command_recognized.emit(text)
+            self.command_recognized.emit(normalize_command(text))
         return False
 
     def is_own_voice(self, phrase):
@@ -285,7 +290,7 @@ class VoiceListener(QThread):
             # repeat himself.
             self.gate.consume()
             self.barge_in.emit("command")
-            self.command_recognized.emit(text)
+            self.command_recognized.emit(normalize_command(text))
             return "command"
         return ""
 

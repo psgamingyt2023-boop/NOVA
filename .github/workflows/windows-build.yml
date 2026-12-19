@@ -217,6 +217,19 @@ jobs:
             Windows installer for NOVA, built by GitHub Actions on `windows-latest`
             with Python 3.12, after the full test suite passed.
 
+            **What changed in this build (0.19.3)**
+
+            - **"Chrome kholo" now means open Chrome.** He speaks Hinglish, and the
+              recogniser hears English words in Hinglish order: "google chrome kholo" came
+              through perfectly and then reached nothing that understood it. The verb now
+              moves to the front - kholo/khol do is open, band karo is close, dikhao is
+              show, khojo is search for, chalao is play, bhejo is send - and a sentence
+              with none of those words is left exactly as it was heard.
+            - **The wake word survives his accent.** In a measured sample his own
+              pronunciation came back as "he nova", which did not wake it. "he" and "hay"
+              now count alongside "hey". The wake recogniser only listens for those
+              phrases, so this cannot make NOVA wake on ordinary speech.
+
             **What changed in this build (0.19.2)**
 
             - **A command said over the greeting is taken, not dropped.** He says "hey nova
