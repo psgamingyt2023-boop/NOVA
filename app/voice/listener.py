@@ -164,6 +164,7 @@ class VoiceListener(QThread):
         self._stop = False
         self._speech_active = False
         self._speech_started_at = 0.0
+        self._speaking_text = ""
         self._clock = clock
         self._flush = False
         self.gate = WakeGate()
@@ -175,13 +176,14 @@ class VoiceListener(QThread):
         value = " ".join(str(wake_phrase or "").split())
         self.wake_phrase = value or DEFAULT_WAKE_PHRASE
 
-    def set_speech_active(self, active):
+    def set_speech_active(self, active, text=""):
         # The UI toggles this while NOVA speaks so the microphone cannot mistake
         # its own TTS output for the user's next command. The conversation window
         # survives the acknowledgement and is re-armed when NOVA stops talking.
         active = bool(active)
         if active and not self._speech_active:
             self._speech_started_at = self._clock()
+            self._speaking_text = normalize_phrase(text)
             self.gate.speech_started()
         if self._speech_active and not active:
             self._flush = True
@@ -231,6 +233,27 @@ class VoiceListener(QThread):
             self.command_recognized.emit(text)
         return False
 
+    def is_own_voice(self, phrase):
+        """Is this phrase just NOVA hearing the line it is saying?
+
+        He says "hey nova open google chrome" in one breath. NOVA starts answering
+        "Haan?" while he is still talking, and the rest of his sentence arrives at the
+        microphone underneath NOVA's own voice. Telling the two apart by the words is
+        cheap and exact: what NOVA is saying, it knows.
+        """
+        heard = normalize_phrase(phrase)
+        said = normalize_phrase(self._speaking_text)
+        if not heard:
+            return True
+        if not said:
+            return False
+        heard_words = heard.split()
+        said_words = set(said.split())
+        if not heard_words:
+            return True
+        overlap = sum(1 for word in heard_words if word in said_words) / len(heard_words)
+        return overlap >= 0.6
+
     def handle_while_speaking(self, phrase, pattern=None):
         """What a phrase means while NOVA is talking: cut it off, or nothing.
 
@@ -255,6 +278,15 @@ class VoiceListener(QThread):
             self.barge_in.emit("wake")
             self.wake_detected.emit(False)
             return "wake"
+        if self.gate.is_awake() and not self.is_own_voice(text):
+            # The conversation window is open and this is not NOVA's own line coming
+            # back: it is the command he was already saying when NOVA answered. Take
+            # it and cut the acknowledgement, instead of dropping it and making him
+            # repeat himself.
+            self.gate.consume()
+            self.barge_in.emit("command")
+            self.command_recognized.emit(text)
+            return "command"
         return ""
 
     def run(self):

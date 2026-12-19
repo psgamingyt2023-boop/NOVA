@@ -217,6 +217,20 @@ jobs:
             Windows installer for NOVA, built by GitHub Actions on `windows-latest`
             with Python 3.12, after the full test suite passed.
 
+            **What changed in this build (0.19.2)**
+
+            - **A command said over the greeting is taken, not dropped.** He says "hey nova
+              open google chrome" in one breath. NOVA starts answering "Haan?" while he is
+              still talking, and the rest of his sentence used to be thrown away because
+              the microphone is quiet while NOVA speaks. Now, with the conversation window
+              open, anything recognised that is not NOVA's own line is taken as the command
+              and the greeting is cut. Its own words are told apart exactly, because NOVA
+              knows what it is saying.
+            - **The first question no longer pays the model's load time.** If an offline
+              model is installed, it is started while the window is still opening instead
+              of on his first question. Nothing is downloaded, and nothing starts when no
+              model is on disk.
+
             **What changed in this build (0.19.1)**
 
             - **The second door on the same deafness.** If the voice could not even start -

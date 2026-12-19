@@ -308,6 +308,9 @@ class MainWindow(QWidget):
         QTimer.singleShot(900, self.offer_elevation_once)
         QTimer.singleShot(900, self.initialize_voice_setup)
         QTimer.singleShot(1200, self.preload_speech_voice)
+        # The offline model takes seconds to load, and that load used to land on his
+        # first question. Pay it while the window is still opening instead.
+        QTimer.singleShot(2500, self.preload_local_brain)
         self.cloud_delivery_timer = QTimer(self)
         self.cloud_delivery_timer.setInterval(60_000)
         self.cloud_delivery_timer.timeout.connect(self.check_cloud_deliveries)
@@ -6508,6 +6511,33 @@ class MainWindow(QWidget):
         if answer == QMessageBox.StandardButton.Yes:
             self.voice_enabled.setChecked(True)
 
+    def preload_local_brain(self):
+        """Warm the offline model in the background, if one is actually installed.
+
+        Nothing is downloaded here and nothing is started when no model is on disk.
+        This exists because the first question paid the model's whole load time, which
+        is most of what "it sometimes replies very very late" was.
+        """
+        import threading
+
+        threading.Thread(target=self._preload_local_brain_work,
+                         name="nova-brain-preload", daemon=True).start()
+
+    def _preload_local_brain_work(self):
+        """The warm-up, on its own thread so the window never waits for it."""
+        try:
+            from app.intelligence import local_brain
+
+            brain = local_brain.shared_brain()
+            if not getattr(brain, "available", False):
+                return False
+            started = bool(brain.start(timeout=120))
+            log.info("Offline brain preload: %s", "ready" if started else "not started")
+            return started
+        except Exception as error:                             # noqa: BLE001
+            log.warning("Offline brain preload failed: %s", error)
+            return False
+
     def preload_speech_voice(self):
         """Warm the local Piper model off the UI thread for fast first speech."""
         if self.voice_warmup_worker and self.voice_warmup_worker.isRunning():
@@ -6746,7 +6776,9 @@ class MainWindow(QWidget):
 
     def _start_speaking(self, text):
         if self.voice_worker and self.voice_worker.isRunning():
-            self.voice_worker.set_speech_active(True)
+            # It is told what it is about to say, so its own line is never mistaken
+            # for his next command.
+            self.voice_worker.set_speech_active(True, text)
         try:
             worker = SpeechWorker(
                 text, self.voice_preference.currentData(), self,

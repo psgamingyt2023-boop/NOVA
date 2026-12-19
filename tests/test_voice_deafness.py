@@ -89,7 +89,7 @@ def test_a_voice_that_cannot_start_does_not_leave_the_microphone_quiet(monkeypat
             def isRunning(self):
                 return True
 
-            def set_speech_active(self, active):
+            def set_speech_active(self, active, text=""):
                 states.append(bool(active))
 
         window.voice_worker = _Listener()
@@ -127,7 +127,7 @@ def test_a_speech_failure_ends_the_quiet_too(monkeypatch):
             def isRunning(self):
                 return True
 
-            def set_speech_active(self, active):
+            def set_speech_active(self, active, text=""):
                 states.append(bool(active))
 
         window.voice_worker = _Listener()
@@ -137,3 +137,40 @@ def test_a_speech_failure_ends_the_quiet_too(monkeypatch):
     finally:
         window.close()
         app.processEvents()
+
+
+def test_a_command_spoken_over_the_greeting_is_taken_not_dropped():
+    """He says "hey nova open chrome" in one breath; NOVA answers "Haan?" over him."""
+    clock = _Clock()
+    listener = _listener(clock)
+    heard = []
+    cut = []
+    listener.command_recognized.connect(heard.append)
+    listener.barge_in.connect(cut.append)
+
+    listener.handle_phrase("hey nova")              # wake only, no command yet
+    listener.set_speech_active(True, "Haan?")       # NOVA starts answering
+    result = listener.handle_while_speaking("open google chrome")
+
+    assert result == "command"
+    assert heard == ["open google chrome"]
+    assert cut == ["command"]
+
+
+def test_nova_hearing_its_own_line_is_not_a_command():
+    listener = _listener()
+    heard = []
+    listener.command_recognized.connect(heard.append)
+    listener.handle_phrase("hey nova")
+    listener.set_speech_active(True, "Haan, main sun raha hoon, kya karna hai?")
+    assert listener.handle_while_speaking("main sun raha hoon") == ""
+    assert heard == []
+
+
+def test_a_command_with_no_window_open_is_still_ignored_while_speaking():
+    listener = _listener()
+    heard = []
+    listener.command_recognized.connect(heard.append)
+    listener.set_speech_active(True, "Your downloads folder has twelve files.")
+    assert listener.handle_while_speaking("open google chrome") == ""
+    assert heard == []
