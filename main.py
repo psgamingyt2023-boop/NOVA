@@ -63,7 +63,16 @@ def main() -> int:
                         help="Open the main window immediately")
     parser.add_argument("--orb", action="store_true",
                         help=argparse.SUPPRESS)
+    parser.add_argument("--install-brain", action="store_true",
+                        help="Download NOVA's model and exit. Used by the setup.")
     args = parser.parse_args()
+
+    if args.install_brain:
+        # The setup runs this before it finishes, so the app is complete when the
+        # install is: one setup, everything in it, nothing arriving later.
+        from app.ui.brain_install_window import run_install
+
+        return run_install()
 
     app = QApplication(sys.argv[:1])
     app.setApplicationName("NOVA")

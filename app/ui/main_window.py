@@ -5792,9 +5792,6 @@ class MainWindow(QWidget):
         big = local_brain.MODELS.get("smart")
         if big is None or local_brain.is_installed(big):
             return False
-        if not local_brain.installed_models():
-            # Nothing to answer with yet: the small one is the priority, not this.
-            return False
         self.brain_progress.setVisible(True)
         self.brain_progress.setRange(0, 0)
         self.brain_status.setText("Fetching the bigger brain in the background...")
@@ -5811,9 +5808,9 @@ class MainWindow(QWidget):
         if not quiet:
             self._append_chat(
                 "NOVA",
-                "I am fetching the bigger brain in the background: %s, %s. "
-                "I answer with the small one meanwhile, and nothing waits for this. "
-                "Say pause the brain to stop it." % (big.label, big.gigabytes))
+                "My brain did not finish arriving during the install, so I am fetching "
+                "the rest now: %s, %s. Nothing waits for this, and a key still works "
+                "meanwhile. Say pause the brain to stop it." % (big.label, big.gigabytes))
         return True
 
     def toggle_brain_fetch(self):
