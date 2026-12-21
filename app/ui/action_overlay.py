@@ -181,8 +181,16 @@ class ActionOverlay(QWidget):
             metrics = painter.fontMetrics()
             width = metrics.horizontalAdvance(self._caption) + 34
             height = metrics.height() + 18
-            left = (self.width() - width) / 2.0
-            top = self.height() - height - 72
+            if self._cursor is not None:
+                # Near the pointer, where the eye already is, and never off the edge.
+                origin = self._cursor - self.geometry().topLeft()
+                left = origin.x() + 22.0
+                top = origin.y() + 62.0
+                left = max(12.0, min(left, self.width() - width - 12.0))
+                top = max(12.0, min(top, self.height() - height - 12.0))
+            else:
+                left = (self.width() - width) / 2.0
+                top = self.height() - height - 72
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(QColor(12, 18, 32, 226))
             painter.drawRoundedRect(QRectF(left, top, width, height), height / 2.0,

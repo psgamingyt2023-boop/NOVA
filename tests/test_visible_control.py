@@ -160,3 +160,29 @@ def test_the_pointer_is_a_saturated_accent_not_a_pale_marker():
     assert colour.blue() > 200
     assert colour.blue() - colour.red() > 100
     assert ActionOverlay.NAME == "NOVA"
+
+
+def test_the_caption_sits_near_the_pointer_rather_than_far_away():
+    """The eye is on the pointer; a caption at the bottom of the screen is a second
+    place to look."""
+    from PySide6.QtCore import QPoint
+    from PySide6.QtGui import QImage, QColor
+    from PySide6.QtWidgets import QApplication
+
+    from app.ui import action_overlay
+
+    app = QApplication.instance() or QApplication([])
+    action_overlay.reset()
+    view = action_overlay.overlay()
+    view.resize(400, 300)
+    view.show_action("Clicking 90, 70", QPoint(90, 70))
+    view.resize(400, 300)
+    canvas = QImage(400, 300, QImage.Format.Format_ARGB32)
+    canvas.fill(QColor(12, 16, 24))
+    view.render(canvas)
+    # The caption band is drawn under the pointer, in the upper half of the screen.
+    lit_below_pointer = sum(
+        1 for x in range(80, 300) for y in range(100, 170)
+        if canvas.pixelColor(x, y) != QColor(12, 16, 24))
+    assert lit_below_pointer > 200, "nothing was drawn near the pointer"
+    action_overlay.reset()

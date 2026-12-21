@@ -3285,6 +3285,30 @@ class MainWindow(QWidget):
 
         self._show_desktop_action(caption, QPoint(x, y) if x >= 0 and y >= 0 else None)
 
+    def _follow_opened_window(self, name, tries=8):
+        """Move NOVA's pointer onto the app it just opened, once the window is there.
+
+        A launch that leaves nothing on screen is indistinguishable from nothing
+        happening, so the pointer goes and stands on the new window.
+        """
+        from PySide6.QtCore import QPoint as _QPoint
+
+        from app.platform import desktop_automation as _desktop
+
+        def look(remaining=tries):
+            rect = _desktop.rect_for_title(name)
+            if rect is not None:
+                left, top, right, bottom = rect
+                if right - left > 80 and bottom - top > 60:
+                    self._show_desktop_action(
+                        str(name) + " is open",
+                        _QPoint(int((left + right) / 2), int(top + (bottom - top) * 0.18)))
+                    return
+            if remaining > 0:
+                QTimer.singleShot(250, lambda: look(remaining - 1))
+
+        QTimer.singleShot(400, look)
+
     def _announce_task_action(self, tool, args):
         """One caption and, when the step names a place, one point, per step."""
         caption = TASK_ACTION_CAPTIONS.get(tool, "Working: " + str(tool).replace("_", " "))
@@ -6857,6 +6881,7 @@ class MainWindow(QWidget):
         self._append_chat("NOVA", sentence)
         if self.speak_replies.isChecked():
             self.speak(sentence)
+        self._follow_opened_window(name)
         try:
             self.conversation.note_action("open_app", {"target": name}, sentence)
             self.audit.record("open_app", str(name), "allow", "voice", detail=sentence)

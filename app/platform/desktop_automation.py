@@ -110,6 +110,47 @@ def remembered_window_rect():
         return None
 
 
+def rect_for_title(fragment, own_titles=("NOVA",)):
+    """Where a window whose title contains this text is, or None. (l, t, r, b).
+
+    Used to put NOVA's pointer on the app it has just opened, so opening something is
+    something he watches happen rather than something he takes on trust.
+    """
+    user32 = _windows()
+    if user32 is None or not fragment:
+        return None
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        wanted = str(fragment).casefold()
+        found = []
+
+        @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+        def callback(handle, _):
+            if not user32.IsWindowVisible(handle):
+                return True
+            length = user32.GetWindowTextLengthW(handle)
+            if not length:
+                return True
+            buffer = ctypes.create_unicode_buffer(length + 1)
+            user32.GetWindowTextW(handle, buffer, length + 1)
+            title = (buffer.value or "").casefold()
+            if not title or any(own.casefold() in title for own in own_titles):
+                return True
+            if wanted in title:
+                rect = wintypes.RECT()
+                if user32.GetWindowRect(handle, ctypes.byref(rect)):
+                    found.append((rect.left, rect.top, rect.right, rect.bottom))
+                return False
+            return True
+
+        user32.EnumWindows(callback, 0)
+        return found[0] if found else None
+    except Exception:                                          # noqa: BLE001
+        return None
+
+
 def remembered_window():
     """The handle being remembered, for tests and for honest reporting."""
     return _REMEMBERED_WINDOW
