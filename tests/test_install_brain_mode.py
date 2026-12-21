@@ -98,3 +98,30 @@ def test_the_build_does_not_pack_the_model_into_the_release_asset():
     assert "llama-b13265-bin-win-cpu-x64.zip" in workflow
     assert "qwen2.5-1.5b" not in workflow
     assert "qwen2.5-3b" not in workflow.lower()
+
+
+def test_the_download_mode_exits_without_starting_the_app(monkeypatch):
+    """The setup runs NOVA.exe --install-brain and waits for it to return.
+
+    If that path fell through to the tray and the main window, the setup would hang
+    with an assistant running behind it.
+    """
+    import sys
+
+    import main as nova_main
+
+    called = {}
+
+    def fake_run_install(model_key="smart"):
+        called["model"] = model_key
+        return 0
+
+    import app.ui.brain_install_window as window_module
+
+    monkeypatch.setattr(window_module, "run_install", fake_run_install)
+    monkeypatch.setattr(sys, "argv", ["NOVA.exe", "--install-brain"])
+    # If anything below the install mode runs, this raises and the test fails loudly.
+    monkeypatch.setattr("app.platform.single_instance.acquire",
+                        lambda: (_ for _ in ()).throw(AssertionError("started the app")))
+    assert nova_main.main() == 0
+    assert called.get("model") == "smart"
