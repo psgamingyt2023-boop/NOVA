@@ -11,11 +11,20 @@ class BrainInstallWorker(QThread):
     current = Signal(str)                # the model being fetched right now
     completed = Signal(str)              # what was installed
     failed = Signal(str)
+    paused = Signal(str)                 # stopped on purpose, bytes kept
 
     def __init__(self, model_key="all", base=None, parent=None):
         super().__init__(parent)
         self.model_key = str(model_key or "all")
         self.base = base
+        self._stop = False
+
+    def stop(self):
+        """Pause. The bytes already here stay, and the next run continues from them."""
+        self._stop = True
+
+    def _stopping(self):
+        return self._stop
 
     def run(self):
         from app.intelligence import local_brain
@@ -25,12 +34,16 @@ class BrainInstallWorker(QThread):
             local_brain.install_server(self.base, self.progress.emit)
             if self.model_key == "all":
                 models = local_brain.install_all(
-                    self.base, self.progress.emit, self.current.emit)
+                    self.base, self.progress.emit, self.current.emit,
+                    should_stop=self._stopping)
                 self.completed.emit(", ".join(model.label for model in models))
                 return
             model = local_brain.install_model(
-                self.model_key, self.base, self.progress.emit)
+                self.model_key, self.base, self.progress.emit,
+                should_stop=self._stopping)
             self.completed.emit(model.label)
+        except local_brain.DownloadStopped:
+            self.paused.emit("Paused. It picks up where it left off.")
         except Exception as error:                             # noqa: BLE001
             self.failed.emit(f"{type(error).__name__}: {error}")
 

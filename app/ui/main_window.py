@@ -312,6 +312,9 @@ class MainWindow(QWidget):
         # The offline model takes seconds to load, and that load used to land on his
         # first question. Pay it while the window is still opening instead.
         QTimer.singleShot(2500, self.preload_local_brain)
+        # The bigger brain arrives in the background on a fresh install. Late enough
+        # that it never competes with the first answer.
+        QTimer.singleShot(25_000, lambda: self.start_big_brain_fetch())
         self.cloud_delivery_timer = QTimer(self)
         self.cloud_delivery_timer.setInterval(60_000)
         self.cloud_delivery_timer.timeout.connect(self.check_cloud_deliveries)
@@ -1076,23 +1079,24 @@ class MainWindow(QWidget):
             return
         dialog = QMessageBox(self)
         dialog.setWindowTitle("Welcome to NOVA")
-        dialog.setText("Welcome, Sir. Let's connect your assistant.")
+        dialog.setText("Welcome, Sir. NOVA is ready to answer now.")
         dialog.setInformativeText(
-            "Google sign-in connects NOVA to your Firebase identity. AI reasoning is a "
-            "separate setup and may use free-tier quotas. You can also start in local mode "
-            "and connect services later from the menu."
+            "The brain is already installed on this PC: no account, no key, no internet.\n\n"
+            "If you want faster cloud answers as well, the Groq key is free and one click "
+            "from here. Google sign-in is only needed for the optional cloud features."
         )
-        continue_button = dialog.addButton(
-            "Continue with Google", QMessageBox.ButtonRole.AcceptRole
-        )
-        local_button = dialog.addButton(
-            "Use local mode", QMessageBox.ButtonRole.RejectRole
-        )
+        start_button = dialog.addButton("Start using NOVA", QMessageBox.ButtonRole.AcceptRole)
+        key_button = dialog.addButton("Add a free Groq key",
+                                      QMessageBox.ButtonRole.ActionRole)
+        google_button = dialog.addButton("Sign in with Google",
+                                         QMessageBox.ButtonRole.DestructiveRole)
+        dialog.setDefaultButton(start_button)
         dialog.exec()
-        if dialog.clickedButton() is continue_button:
+        self.settings.setValue("onboarding/completed", True)
+        if dialog.clickedButton() is key_button:
+            self.configure_groq_key()
+        elif dialog.clickedButton() is google_button:
             self.configure_and_sign_in()
-        elif dialog.clickedButton() is local_button:
-            self.settings.setValue("onboarding/completed", True)
 
     def _on_primary_page_changed(self, index):
         if self.tabs.widget(index) is self.chat_tab:
@@ -5826,6 +5830,13 @@ class MainWindow(QWidget):
         self.brain_install_button.clicked.connect(lambda: self.install_local_brain("all"))
         self.brain_install_button.setVisible(not local_brain.installed_models())
         controls.addWidget(self.brain_install_button)
+        self.brain_pause_button = QPushButton("Pause download")
+        self.brain_pause_button.setToolTip(
+            "Stops the bigger brain arriving for now. The bytes already here are kept, "
+            "and it continues from them next time.")
+        self.brain_pause_button.setVisible(False)
+        self.brain_pause_button.clicked.connect(self.toggle_brain_fetch)
+        controls.addWidget(self.brain_pause_button)
         self.brain_speed_button = QPushButton("Measure speed")
         self.brain_speed_button.setToolTip(
             "Time a short answer on this CPU and show tokens per second.")
@@ -5879,6 +5890,68 @@ class MainWindow(QWidget):
         self.brain_install_worker.failed.connect(self.on_brain_install_failed)
         self.brain_install_worker.start()
         return True
+
+    def start_big_brain_fetch(self, quiet=False):
+        """Fetch the bigger model in the background, without asking and without blocking.
+
+        The everyday model is already inside the setup, so NOVA answers from the first
+        minute. This only makes the answers better once the bigger one lands, and it
+        never touches the thread that answers a question.
+        """
+        from app.intelligence import local_brain
+
+        if self.brain_install_worker is not None and self.brain_install_worker.isRunning():
+            return False
+        big = local_brain.MODELS.get("smart")
+        if big is None or local_brain.is_installed(big):
+            return False
+        if not local_brain.installed_models():
+            # Nothing to answer with yet: the small one is the priority, not this.
+            return False
+        self.brain_progress.setVisible(True)
+        self.brain_progress.setRange(0, 0)
+        self.brain_status.setText("Fetching the bigger brain in the background...")
+        self.brain_pause_button.setText("Pause download")
+        self.brain_pause_button.setVisible(True)
+        self.brain_install_worker = BrainInstallWorker("smart", None, self)
+        self.brain_install_worker.progress.connect(self.on_brain_progress)
+        self.brain_install_worker.current.connect(self.on_brain_current)
+        self.brain_install_worker.completed.connect(
+            lambda label, key="smart": self.on_brain_installed(label, key))
+        self.brain_install_worker.failed.connect(self.on_brain_fetch_failed)
+        self.brain_install_worker.paused.connect(self.on_brain_fetch_paused)
+        self.brain_install_worker.start()
+        if not quiet:
+            self._append_chat(
+                "NOVA",
+                "I am fetching the bigger brain in the background: %s, %s. "
+                "I answer with the small one meanwhile, and nothing waits for this. "
+                "Say pause the brain to stop it." % (big.label, big.gigabytes))
+        return True
+
+    def toggle_brain_fetch(self):
+        worker = getattr(self, "brain_install_worker", None)
+        if worker is None:
+            return False
+        if worker.isRunning():
+            worker.stop()
+            self.brain_pause_button.setEnabled(False)
+            self.brain_status.setText("Pausing after the current piece...")
+            return True
+        return self.start_big_brain_fetch()
+
+    def on_brain_fetch_paused(self, note):
+        self.brain_pause_button.setEnabled(True)
+        self.brain_pause_button.setText("Continue download")
+        self.brain_progress.setVisible(False)
+        self.brain_status.setText(note + " Say continue the brain when you want it to resume.")
+
+    def on_brain_fetch_failed(self, message):
+        self.brain_pause_button.setVisible(False)
+        self.brain_progress.setVisible(False)
+        self.brain_status.setText("The bigger brain did not arrive: " + message)
+        # Retried quietly later rather than asking him to fix anything.
+        QTimer.singleShot(15 * 60 * 1000, lambda: self.start_big_brain_fetch(quiet=True))
 
     def on_brain_progress(self, done, total):
         if total > 0:
@@ -6753,6 +6826,17 @@ class MainWindow(QWidget):
                 sentence = quick_actions.open_site(payload)
             elif kind == "volume":
                 sentence = quick_actions.press_volume(payload)
+            elif kind == "brain_pause":
+                worker = getattr(self, "brain_install_worker", None)
+                if worker is None or not worker.isRunning():
+                    sentence = "Nothing of the bigger brain is arriving right now, sir."
+                else:
+                    worker.stop()
+                    sentence = "Pausing the bigger brain. The part already here is kept."
+            elif kind == "brain_resume":
+                sentence = ("Fetching the bigger brain again, sir."
+                            if self.start_big_brain_fetch()
+                            else "There is nothing left to fetch, sir.")
             elif kind == "lock":
                 sentence = quick_actions.lock_screen()
             elif kind == "screenshot":

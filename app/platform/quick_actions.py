@@ -51,6 +51,17 @@ _SCREENSHOT = re.compile(
 _SITE = re.compile(r"^(?:open|launch|start|kholo)\s+(?P<site>[a-z ]+?)(?:\s+please)?[.!]?$",
                    re.IGNORECASE)
 
+# The bigger brain arrives on its own. These let him stop it and start it again in
+# plain words, without opening settings.
+_BRAIN_PAUSE = re.compile(
+    r"^(?:pause|stop|hold|band karo)\s+(?:the\s+)?(?:bigger\s+)?(?:brain|model)"
+    r"(?:\s+(?:download|fetch))?(?:\s+please)?[.!]?$"
+    r"|^pause the brain download[.!]?$", re.IGNORECASE)
+
+_BRAIN_RESUME = re.compile(
+    r"^(?:resume|continue|start|carry on|shuru karo)\s+(?:the\s+)?(?:bigger\s+)?"
+    r"(?:brain|model)(?:\s+(?:download|fetch))?(?:\s+please)?[.!]?$", re.IGNORECASE)
+
 
 def parse_quick_action(text):
     """("time"|"volume"|"lock"|"screenshot"|"site", payload) or None."""
@@ -59,6 +70,10 @@ def parse_quick_action(text):
         return None
     if _TIME_QUESTIONS.match(phrase):
         return ("time", None)
+    if _BRAIN_PAUSE.match(phrase):
+        return ("brain_pause", None)
+    if _BRAIN_RESUME.match(phrase):
+        return ("brain_resume", None)
     if _LOCK.match(phrase):
         return ("lock", None)
     if _SCREENSHOT.match(phrase):

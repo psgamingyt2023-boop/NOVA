@@ -274,23 +274,49 @@ def _sha256(path: Path, progress: Optional[Callable[[int, int], None]] = None) -
     return digest.hexdigest()
 
 
+class DownloadStopped(RuntimeError):
+    """The person paused the download. The bytes so far are kept for next time."""
+
+
 def download(url: str, destination: Path, expected_sha256: str, expected_bytes: int = 0,
              progress: Optional[Callable[[int, int], None]] = None,
-             timeout: int = 60) -> Path:
+             timeout: int = 60,
+             should_stop: Optional[Callable[[], bool]] = None,
+             resume: bool = True) -> Path:
     """Fetch one file to a temporary name, verify it, then move it into place.
 
     A half-downloaded file is never left where the app would load it, and a file
-    that fails its checksum is deleted rather than used.
+    that fails its checksum is deleted rather than used. An interrupted transfer
+    keeps its bytes and asks the server for the rest next time, so a stopped
+    download costs the pause, not the whole file.
     """
     destination = Path(destination)
     destination.parent.mkdir(parents=True, exist_ok=True)
     partial = destination.with_suffix(destination.suffix + ".part")
-    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    have = partial.stat().st_size if (resume and partial.exists()) else 0
+    if expected_bytes and have > expected_bytes:
+        partial.unlink(missing_ok=True)
+        have = 0
+    headers = {"User-Agent": USER_AGENT}
+    if have:
+        headers["Range"] = "bytes=%d-" % have
+    request = urllib.request.Request(url, headers=headers)
     with urllib.request.urlopen(request, timeout=timeout) as response:
-        total = int(response.headers.get("Content-Length") or expected_bytes or 0)
-        done = 0
-        with partial.open("wb") as handle:
+        # A server that ignores Range answers 200 with the whole file, so the
+        # partial bytes are thrown away rather than appended to.
+        if have and getattr(response, "status", 200) != 206:
+            have = 0
+        total = int(response.headers.get("Content-Length") or 0) + have
+        if not total:
+            total = expected_bytes or 0
+        done = have
+        if progress:
+            progress(done, total)
+        mode = "ab" if have else "wb"
+        with partial.open(mode) as handle:
             while True:
+                if should_stop and should_stop():
+                    raise DownloadStopped("The download was paused.")
                 chunk = response.read(1024 * 256)
                 if not chunk:
                     break
@@ -333,24 +359,27 @@ def install_server(base: Optional[str | Path] = None,
 
 
 def install_model(key: str = DEFAULT_MODEL, base: Optional[str | Path] = None,
-                  progress: Optional[Callable[[int, int], None]] = None) -> Model:
+                  progress: Optional[Callable[[int, int], None]] = None,
+                  should_stop: Optional[Callable[[], bool]] = None) -> Model:
     model = MODELS[key]
     for part, path in zip(model.parts, part_paths(model, base)):
         if _part_is_whole(part, path):
             continue
-        download(part.url, path, part.sha256, part.bytes, progress)
+        download(part.url, path, part.sha256, part.bytes, progress,
+                 should_stop=should_stop)
     return model
 
 
 def install_all(base: Optional[str | Path] = None,
                 progress: Optional[Callable[[int, int], None]] = None,
-                current: Optional[Callable[[str], None]] = None):
+                current: Optional[Callable[[str], None]] = None,
+                should_stop: Optional[Callable[[], bool]] = None):
     """Every size, once. The app decides which one answers, not him."""
     installed = []
     for key in MODEL_ORDER:
         if current:
             current(key)
-        installed.append(install_model(key, base, progress))
+        installed.append(install_model(key, base, progress, should_stop=should_stop))
     return installed
 
 
