@@ -266,6 +266,16 @@ jobs:
             Windows installer for NOVA, built by GitHub Actions on `windows-latest`
             with Python 3.12, after the full test suite passed.
 
+            **What changed in this build (0.19.15)**
+
+            - **The cursor is rebuilt to look like a real one.** A filled pointer in a
+              saturated blue, a dark hairline outside and a light keyline inside so it
+              reads on a white document and on a dark app, the name NOVA on a rounded pill
+              tucked at the pointer's shoulder, and a soft shadow under both so it sits
+              above the desktop instead of on it. It travels with an ease-out curve, the
+              way a hand moves to a target, and a click ripples from the tip while the
+              pointer dips.
+
             **What changed in this build (0.19.14)**
 
             - **If the brain download fails during the install, the setup says so.** The

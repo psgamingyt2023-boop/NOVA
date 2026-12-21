@@ -124,3 +124,39 @@ def test_the_pointer_goes_away_when_the_action_is_over():
     assert view.cursor_position() is None
     assert not view.isVisible(), "a ghost cursor left on his desktop"
     action_overlay.reset()
+
+
+def test_the_pointer_paints_even_with_no_caption_and_no_click():
+    """It had a hole: a bare move painted nothing, because the early return only
+    looked at the caption and the click point."""
+    from PySide6.QtGui import QImage, QPainter, QColor
+    from PySide6.QtWidgets import QApplication
+
+    from app.ui import action_overlay
+
+    app = QApplication.instance() or QApplication([])
+    action_overlay.reset()
+    view = action_overlay.overlay()
+    view.resize(200, 160)
+    view.move_cursor_to(60, 40)
+    view._glide = 1.0
+    canvas = QImage(200, 160, QImage.Format.Format_ARGB32)
+    canvas.fill(QColor(10, 12, 20))
+    view.render(canvas)
+    painted = sum(1 for x in range(40, 110) for y in range(30, 90)
+                  if canvas.pixelColor(x, y) != QColor(10, 12, 20))
+    assert painted > 50, "the pointer drew nothing at all"
+    action_overlay.reset()
+
+
+def test_the_pointer_is_a_saturated_accent_not_a_pale_marker():
+    from PySide6.QtGui import QColor
+
+    from app.ui.action_overlay import ActionOverlay
+
+    colour = ActionOverlay.CURSOR_COLOR
+    assert colour.isValid()
+    # Saturated blue: plenty of colour, little grey in it.
+    assert colour.blue() > 200
+    assert colour.blue() - colour.red() > 100
+    assert ActionOverlay.NAME == "NOVA"
