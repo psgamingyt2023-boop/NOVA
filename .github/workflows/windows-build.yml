@@ -284,6 +284,18 @@ jobs:
             Windows installer for NOVA, built by GitHub Actions on `windows-latest`
             with Python 3.12, after the full test suite passed.
 
+            **What changed in this build (0.19.9)**
+
+            - **The orb moves more, and the movement means something.** A change of state
+              now sends a ring out from the core, a fourth ring turns the other way so the
+              shape reads as a gyroscope rather than a disc with lines on it, and a few
+              specks drift outward and fade so it is alive when it is only waiting. It
+              still costs about one millisecond a frame, so it stays smooth on integrated
+              graphics and does not burn the battery.
+            - **The Study page is gone.** It was a list-and-plan page in the middle of an
+              assistant. `/study add`, `/study list` and `/study plan` still work from the
+              chat, so nothing was lost by removing it.
+
             **What changed in this build (0.19.8)**
 
             - **The bigger brain arrives on its own, in the background.** A fresh install

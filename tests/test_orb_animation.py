@@ -33,3 +33,35 @@ def test_floating_orb_is_taskbar_sized():
     assert orb.size().height() == 52
     orb.close()
     app.processEvents()
+
+
+def test_a_state_change_leaves_a_visible_ring_that_fades(monkeypatch):
+    """The change should be something he sees, not something he has to notice."""
+    import os
+
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtWidgets import QApplication
+
+    from app.ui.orb_window import OrbCanvas
+
+    app = QApplication.instance() or QApplication([])
+    orb = OrbCanvas()
+    orb.resize(240, 240)
+    orb.show()
+    app.processEvents()
+    orb._burst = 0.0
+    orb.set_state("thinking")
+    assert orb._burst == 1.0
+    # Frames at a real 60 Hz, because a tight loop gives microseconds and the
+    # burst is measured in seconds.
+    monkeypatch.setattr(orb.elapsed, "restart", lambda: 16)
+    orb.start_animation()
+    for _ in range(10):
+        orb._advance_frame()
+    assert 0.0 < orb._burst < 1.0, "the burst should be fading, not stuck"
+    for _ in range(60):
+        orb._advance_frame()
+    assert orb._burst == 0.0
+    orb.stop_animation()
+    orb.close()
+    app.processEvents()

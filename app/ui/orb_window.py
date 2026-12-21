@@ -50,6 +50,11 @@ class OrbCanvas(QWidget):
     }
     # Orbit tilt and squash, in degrees and as a fraction of the radius.
     ORBITS = ((18.0, 0.40), (-52.0, 0.40), (72.0, 0.40))
+    # A fourth ring, almost edge-on and turning the other way, so the whole shape
+    # reads as a gyroscope rather than a disc with lines on it.
+    GYRO = (84.0, 0.16)
+    # How long the burst that answers a state change lasts, in seconds.
+    BURST_SECONDS = 0.62
 
     # Each state gets its own body, not just its own colour, so a still frame says
     # which state it is. core and orbit are fractions of the orb's size; halo is the
@@ -98,6 +103,8 @@ class OrbCanvas(QWidget):
         self.timer.timeout.connect(self.advance)
         self._color = QColor(*self.STATE_COLORS["idle"])
         self._target = QColor(*self.STATE_COLORS["idle"])
+        self._burst = 0.0          # 1.0 the instant the state changes, down to 0
+        self._gyro = 0.0           # the edge-on ring's own angle
 
     # -- state ------------------------------------------------------------
     def touch(self):
@@ -115,6 +122,9 @@ class OrbCanvas(QWidget):
         if state != self.state:
             self.state = state
             self._state_mix = 0.0
+            # A ring leaves the core the moment the state changes, so a change is
+            # something he sees rather than something he has to notice.
+            self._burst = 1.0
             self._target = QColor(*self.STATE_COLORS[state])
             self.update()
         if self.isVisible():
@@ -166,6 +176,9 @@ class OrbCanvas(QWidget):
             # flat spinning disc.
             shape = self.STATE_SHAPE.get(self.state, self.STATE_SHAPE["idle"])
             self._spin = (self._spin + dt * speed * 26.0 * float(shape["spin"])) % 360.0
+            self._gyro = (self._gyro - dt * speed * 9.0) % 360.0
+            if self._burst > 0.0:
+                self._burst = max(0.0, self._burst - dt / self.BURST_SECONDS)
             # Presence: full while anything is happening, easing down after a
             # quiet stretch, and back to full the moment he touches it.
             if self.state == "idle":
@@ -306,6 +319,53 @@ class OrbCanvas(QWidget):
                                     max(1.0, size * 0.006)))
                 painter.drawEllipse(QRectF(cx - ring_r, cy - ring_r,
                                            ring_r * 2, ring_r * 2))
+
+        # The burst: two rings leaving the core when the state changes, and a short
+        # overshoot of the core itself. One change, one visible answer.
+        if self._burst > 0.0:
+            travel = 1.0 - self._burst
+            for step in (0.0, 0.22):
+                reach = min(1.0, travel + step)
+                ring_r = orbit_r * (0.45 + 1.35 * reach)
+                alpha = int(150 * (1.0 - reach) * self._burst)
+                if alpha > 0:
+                    painter.setBrush(Qt.BrushStyle.NoBrush)
+                    painter.setPen(QPen(QColor(235, 250, 255, alpha),
+                                        max(1.0, size * 0.007)))
+                    painter.drawEllipse(QRectF(cx - ring_r, cy - ring_r,
+                                               ring_r * 2, ring_r * 2))
+            nucleus_r *= 1.0 + 0.22 * self._burst
+
+        # The edge-on gyro ring, turning against the orbits.
+        painter.save()
+        painter.translate(cx, cy)
+        painter.rotate(self.GYRO[0])
+        gyro_r = orbit_r * 0.98
+        gyro_rect = QRectF(-gyro_r, -gyro_r * self.GYRO[1], gyro_r * 2,
+                           gyro_r * 2 * self.GYRO[1])
+        gyro_width = max(0.8, size * 0.0055)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.setPen(QPen(QColor(170, 220, 255, 34), gyro_width))
+        painter.drawArc(gyro_rect, 0, 360 * 16)
+        painter.setPen(QPen(QColor(215, 240, 255, 95), gyro_width * 1.4))
+        painter.drawArc(gyro_rect, int(self._gyro * 16) % (360 * 16), 54 * 16)
+        painter.restore()
+
+        # Motes: a few specks drifting out from the nucleus and fading. Slow enough
+        # to read as life, not as a screensaver.
+        if state != "error":
+            painter.setPen(Qt.PenStyle.NoPen)
+            for index in range(7):
+                life = ((self.phase / (2 * math.pi)) * 0.55 + index * 0.143) % 1.0
+                angle = math.radians(self._spin * 0.35 + index * 51.4)
+                radius = orbit_r * (0.30 + 0.95 * life)
+                mx = cx + math.cos(angle) * radius
+                my = cy + math.sin(angle) * radius * 0.92
+                mote = max(0.9, size * 0.006 * (1.0 - 0.4 * life))
+                alpha = int(105 * (1.0 - life) * (0.45 + 0.55 * self.presence))
+                if alpha > 0:
+                    painter.setBrush(QColor(226, 244, 255, alpha))
+                    painter.drawEllipse(QRectF(mx - mote, my - mote, mote * 2, mote * 2))
 
         # Three orbits, each a thin ellipse with a brighter leading arc.
         painter.setBrush(Qt.BrushStyle.NoBrush)

@@ -35,7 +35,6 @@ TABS = [
     "Automation",
     "Cloud tasks",
     "Memory",
-    "Study",
     "Tasks",
     "Jobs",
     "Diagnostics",
@@ -460,20 +459,21 @@ def test_the_brief_command_says_plainly_when_there_is_nothing_to_say(monkeypatch
         app.processEvents()
 
 
-def test_the_study_tab_takes_a_topic_and_builds_a_plan_from_it():
+def test_the_study_page_is_gone_and_the_command_still_works():
+    """He asked for the page to go. The feature stays reachable by typing."""
     app, window = _open_window()
     try:
-        assert window.study_list.hint, "the empty study list says nothing"
-        window.study_topic_input.setText("thermodynamics")
-        window.study_due_input.setText("2026-12-20")
-        window.add_study_topic()
-        app.processEvents()
-        assert window.study_list.count() >= 1
-        assert window.study_topic_input.text() == ""
+        names = [window.tabs.tabText(i) for i in range(window.tabs.count())]
+        assert "Study" not in names
+        assert not hasattr(window, "study_list")
 
-        plan = window.build_study_plan()
-        assert "thermodynamics" in plan
-        assert "thermodynamics" in window.study_plan_view.toPlainText()
+        window.chat_input.setText("/study add thermodynamics by 2026-12-20")
+        window.send_chat()
+        app.processEvents()
+        window.chat_input.setText("/study plan")
+        window.send_chat()
+        app.processEvents()
+        assert "thermodynamics" in window.chat_view.toPlainText()
     finally:
         window.close()
         app.processEvents()
