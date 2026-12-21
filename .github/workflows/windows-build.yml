@@ -266,6 +266,14 @@ jobs:
             Windows installer for NOVA, built by GitHub Actions on `windows-latest`
             with Python 3.12, after the full test suite passed.
 
+            **What changed in this build (0.19.14)**
+
+            - **If the brain download fails during the install, the setup says so.** The
+              setup now waits for the download and checks the result instead of moving on
+              regardless: a failed download gets a plain message that NOVA will finish it
+              next time it starts and that a free key works meanwhile. An install that
+              quietly produced an app with no brain would have been the worst outcome.
+
             **What changed in this build (0.19.13)**
 
             - **NOVA has its own cursor, with its name on it.** While it works on the PC

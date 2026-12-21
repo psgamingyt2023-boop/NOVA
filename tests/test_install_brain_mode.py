@@ -86,7 +86,9 @@ def test_the_setup_actually_runs_the_download_mode():
     script = pathlib.Path(__file__).resolve().parents[1] / "installer" / "NOVA.iss"
     text = script.read_text(encoding="utf-8", errors="replace")
     assert "--install-brain" in text
-    assert "waituntilterminated" in text, "the setup must wait for the model"
+    assert "ewWaitUntilTerminated" in text, "the setup must wait for the model"
+    assert "ResultCode <> 0" in text, "a failed download must be noticed, not ignored"
+    assert "mbInformation" in text, "and it must be said out loud"
     main = pathlib.Path(__file__).resolve().parents[1] / "main.py"
     assert "--install-brain" in main.read_text(encoding="utf-8")
 
