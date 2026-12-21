@@ -94,3 +94,38 @@ def test_the_provider_path_passes_the_delta_through(monkeypatch):
     assert seen == ["a", "b"]
     assert text == "ab"
     assert "NOVA Local" in label
+
+
+def test_threads_follow_physical_cores_not_hyperthreads(monkeypatch):
+    """More threads than real cores makes llama.cpp slower, not faster."""
+    from app.intelligence import local_brain
+
+    monkeypatch.delenv("NOVA_BRAIN_THREADS", raising=False)
+    monkeypatch.setattr(local_brain.os, "cpu_count", lambda: 8)
+    monkeypatch.setattr(local_brain, "physical_cores", lambda: 4)
+    assert local_brain.brain_threads() == 4
+
+
+def test_without_topology_half_of_an_hyperthreaded_machine_is_the_guess(monkeypatch):
+    from app.intelligence import local_brain
+
+    monkeypatch.delenv("NOVA_BRAIN_THREADS", raising=False)
+    monkeypatch.setattr(local_brain.os, "cpu_count", lambda: 8)
+    monkeypatch.setattr(local_brain, "physical_cores", lambda: None)
+    assert local_brain.brain_threads() == 4
+
+
+def test_a_single_core_machine_is_not_given_two_threads(monkeypatch):
+    from app.intelligence import local_brain
+
+    monkeypatch.delenv("NOVA_BRAIN_THREADS", raising=False)
+    monkeypatch.setattr(local_brain.os, "cpu_count", lambda: 1)
+    monkeypatch.setattr(local_brain, "physical_cores", lambda: None)
+    assert local_brain.brain_threads() == 1
+
+
+def test_he_can_override_the_thread_count(monkeypatch):
+    from app.intelligence import local_brain
+
+    monkeypatch.setenv("NOVA_BRAIN_THREADS", "6")
+    assert local_brain.brain_threads() == 6

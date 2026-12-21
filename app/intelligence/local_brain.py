@@ -258,6 +258,57 @@ def total_download_bytes() -> int:
     return sum(MODELS[key].bytes for key in MODEL_ORDER)
 
 
+def physical_cores() -> Optional[int]:
+    """How many real cores this machine has, or None when it cannot be told.
+
+    llama.cpp gets slower, not faster, when it is given more threads than there are
+    physical cores: hyperthreads contend for the same execution units. On his i7 that
+    is the difference between 4 workers and 7 workers doing 4 workers' worth of work.
+    """
+    try:
+        import ctypes
+
+        if sys.platform == "win32":
+            class _Info(ctypes.Structure):
+                _fields_ = [("Relationship", ctypes.c_uint),
+                            ("Reserved0", ctypes.c_uint),
+                            ("Reserved1", ctypes.c_ulonglong * 2),
+                            ("Flags", ctypes.c_ubyte),
+                            ("Reserved2", ctypes.c_ubyte * 27)]
+
+            count = ctypes.c_ulong(0)
+            kernel32 = ctypes.windll.kernel32
+            # The first call fails on purpose and fills in how much room is needed.
+            kernel32.GetLogicalProcessorInformation(None, ctypes.byref(count))
+            entries = count.value // ctypes.sizeof(_Info)
+            if entries <= 0:
+                return None
+            buffer = (_Info * entries)()
+            if not kernel32.GetLogicalProcessorInformation(buffer, ctypes.byref(count)):
+                return None
+            # RelationProcessorCore == 0
+            return sum(1 for entry in buffer if entry.Relationship == 0) or None
+    except Exception:                                          # noqa: BLE001
+        return None
+    return None
+
+
+def brain_threads() -> int:
+    """The thread count to give the model server."""
+    override = os.getenv("NOVA_BRAIN_THREADS", "").strip()
+    if override.isdigit() and int(override) > 0:
+        return int(override)
+    logical = os.cpu_count() or 4
+    real = physical_cores()
+    if real:
+        return max(1, min(real, logical))
+    # No topology available: on a machine with enough logical processors to be
+    # hyperthreaded, half of them is the honest guess.
+    if logical >= 8 and logical % 2 == 0:
+        return max(1, logical // 2)
+    return max(1, logical)
+
+
 def _sha256(path: Path, progress: Optional[Callable[[int, int], None]] = None) -> str:
     digest = hashlib.sha256()
     total = path.stat().st_size
@@ -560,7 +611,7 @@ class LocalBrain:
             str(server_path(self.base)),
             "-m", str(model_path(self.model, self.base)),
             "--host", "127.0.0.1", "--port", str(self.port),
-            "-c", "4096", "-t", str(max(2, (os.cpu_count() or 4) - 1)),
+            "-c", "4096", "-t", str(brain_threads()),
             "--no-webui", "--jinja",
         ]
         if draft_model is not None:

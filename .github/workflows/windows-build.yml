@@ -266,6 +266,14 @@ jobs:
             Windows installer for NOVA, built by GitHub Actions on `windows-latest`
             with Python 3.12, after the full test suite passed.
 
+            **What changed in this build (0.19.18)**
+
+            - **The model is given the number of real cores, not the number of threads the
+              CPU pretends to have.** llama.cpp gets slower, not faster, when it is handed
+              more workers than there are physical cores, which on an i7 is the difference
+              between four workers and seven workers doing four workers' worth of work.
+              NOVA_BRAIN_THREADS overrides it if he wants to try.
+
             **What changed in this build (0.19.17)**
 
             - **The local brain's answer appears as it is written, not after it is
