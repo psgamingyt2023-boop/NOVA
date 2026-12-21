@@ -284,6 +284,24 @@ jobs:
             Windows installer for NOVA, built by GitHub Actions on `windows-latest`
             with Python 3.12, after the full test suite passed.
 
+            **What changed in this build (0.19.8)**
+
+            - **The bigger brain arrives on its own, in the background.** A fresh install
+              answers immediately from the model inside the setup; twenty-five seconds
+              later the 2.0 GB one starts arriving behind it. Nothing waits for it, and
+              the first answer is never held up by it.
+            - **A pause costs the pause.** Stopping the download keeps the bytes already
+              here and asks the server for the rest next time, so an interruption on a home
+              connection does not restart two gigabytes. A server that ignores that request
+              is detected, so a half file cannot be glued onto a whole one.
+            - **It is visible and it can be stopped.** A progress bar and a Pause button in
+              Settings, one plain sentence in the chat when it starts, and "pause the
+              brain" / "continue the brain" work by voice. A pause survives a restart; a
+              failure retries quietly later instead of asking him to fix anything.
+            - **The welcome panel no longer leads with an account.** It says NOVA is ready
+              to answer now, with the free Groq key one button away and Google sign-in
+              kept for the optional cloud features.
+
             **What changed in this build (0.19.7)**
 
             - **A question is never dropped in silence again.** Sending a message read a

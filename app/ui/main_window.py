@@ -5902,6 +5902,8 @@ class MainWindow(QWidget):
 
         if self.brain_install_worker is not None and self.brain_install_worker.isRunning():
             return False
+        if quiet and self.settings.value("brain/big_fetch_paused", False, bool):
+            return False
         big = local_brain.MODELS.get("smart")
         if big is None or local_brain.is_installed(big):
             return False
@@ -5935,10 +5937,14 @@ class MainWindow(QWidget):
             return False
         if worker.isRunning():
             worker.stop()
+            self.settings.setValue("brain/big_fetch_paused", True)
             self.brain_pause_button.setEnabled(False)
             self.brain_status.setText("Pausing after the current piece...")
             return True
-        return self.start_big_brain_fetch()
+        started = self.start_big_brain_fetch()
+        if started:
+            self.settings.setValue("brain/big_fetch_paused", False)
+        return started
 
     def on_brain_fetch_paused(self, note):
         self.brain_pause_button.setEnabled(True)
