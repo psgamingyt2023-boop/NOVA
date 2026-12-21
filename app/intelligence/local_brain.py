@@ -644,6 +644,71 @@ class LocalBrain:
             raise RuntimeError("The offline brain returned nothing.")
         return str(choices[0].get("message", {}).get("content") or "").strip()
 
+    def chat_stream(self, prompt: str, history=None, timeout: float = 120.0,
+                    max_tokens: int = 512, on_delta=None) -> str:
+        """The same answer, a piece at a time.
+
+        A 3B model on a laptop CPU takes seconds to finish a sentence. Waiting for the
+        last token to show the first one is most of what "it takes too long to respond"
+        means, so the words go to the screen as they are produced. If the server
+        ignores the stream flag and answers in one piece, that answer is used as it is.
+        """
+        if self.process is None and not self.start():
+            raise RuntimeError("The offline brain is not running.")
+        messages = []
+        for item in (history or [])[-8:]:
+            role = item.get("role")
+            text = item.get("content")
+            if role in ("user", "assistant") and text:
+                messages.append({"role": role, "content": str(text)[:4000]})
+        messages.append({"role": "user", "content": str(prompt)})
+        payload = json.dumps({
+            "messages": messages,
+            "max_tokens": max_tokens,
+            "temperature": 0.7,
+            "top_p": 0.9,
+            "stream": True,
+        }).encode("utf-8")
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{self.port}/v1/chat/completions",
+            data=payload,
+            headers={"Content-Type": "application/json", "User-Agent": USER_AGENT},
+            method="POST",
+        )
+        pieces = []
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            content_type = str(response.headers.get("Content-Type") or "")
+            if "event-stream" not in content_type:
+                body = json.loads(response.read(4 * 1024 * 1024).decode("utf-8"))
+                choices = body.get("choices") or []
+                if not choices:
+                    raise RuntimeError("The offline brain returned nothing.")
+                text = str(choices[0].get("message", {}).get("content") or "").strip()
+                if text and on_delta:
+                    on_delta(text)
+                return text
+            for raw in response:
+                line = raw.decode("utf-8", "replace").strip()
+                if not line or not line.startswith("data:"):
+                    continue
+                data = line[5:].strip()
+                if data == "[DONE]":
+                    break
+                try:
+                    event = json.loads(data)
+                except ValueError:
+                    continue
+                choices = event.get("choices") or []
+                if not choices:
+                    continue
+                delta = choices[0].get("delta") or {}
+                piece = delta.get("content")
+                if piece:
+                    pieces.append(piece)
+                    if on_delta:
+                        on_delta(piece)
+        return "".join(pieces).strip()
+
 
 @dataclass
 class Answer:
@@ -683,7 +748,8 @@ class BrainPool:
                 except Exception:                          # noqa: BLE001
                     pass
 
-    def answer(self, prompt: str, history=None, tier: Optional[str] = None) -> Answer:
+    def answer(self, prompt: str, history=None, tier: Optional[str] = None,
+               on_delta=None) -> Answer:
         if not installed_models(self.base):
             raise RuntimeError("No offline model is installed yet.")
         from app.intelligence.router import describe, route
@@ -716,7 +782,7 @@ class BrainPool:
         self._unload_except(model.key)
         server = self._server_for(model, draft)
         try:
-            text = server.chat(prompt, history=history)
+            text = server.chat_stream(prompt, history=history, on_delta=on_delta)
         except Exception:                                  # noqa: BLE001
             # The big one may have been refused by the OS for memory. Say so and
             # answer with the next size down rather than failing the turn.
@@ -725,7 +791,8 @@ class BrainPool:
                     smaller = MODELS[key]
                     if smaller in installed_models(self.base):
                         self._unload_except(key)
-                        text = self._server_for(smaller).chat(prompt, history=history)
+                        text = self._server_for(smaller).chat_stream(
+                            prompt, history=history, on_delta=on_delta)
                         note = ("The %s would not load on this machine, so I answered with "
                                 "the %s instead." % (model.label, smaller.label))
                         model, draft = smaller, None
@@ -750,8 +817,9 @@ def pool() -> BrainPool:
     return _POOL
 
 
-def answer(prompt: str, history=None, tier: Optional[str] = None) -> Answer:
-    return pool().answer(prompt, history=history, tier=tier)
+def answer(prompt: str, history=None, tier: Optional[str] = None,
+           on_delta=None) -> Answer:
+    return pool().answer(prompt, history=history, tier=tier, on_delta=on_delta)
 
 
 _SHARED: Optional[LocalBrain] = None

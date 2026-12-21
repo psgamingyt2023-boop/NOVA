@@ -785,9 +785,8 @@ def stream_chat(prompt, history=None, on_delta=None):
                              retrieved=local_brain._TURN_SIGNALS["retrieved"],
                              corrected=local_brain._TURN_SIGNALS["corrected"],
                              installed=[model.key for model in local_brain.installed_models()])
-            result = local_brain.answer(prompt, history=history)
-            if on_delta is not None and result.text:
-                on_delta(result.text)
+            # Words go to the screen as they are produced, not after the last one.
+            result = local_brain.answer(prompt, history=history, on_delta=on_delta)
             return "NOVA Local " + decision.label, result.text
         except (ProviderNotConfigured, RuntimeError, OSError, ValueError) as error:
             failures.append("NOVA Local: " + str(error))

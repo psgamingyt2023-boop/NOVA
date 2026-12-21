@@ -16,6 +16,13 @@ class FakeServer:
         self.asked = []
         FakeServer.instances.append(self)
 
+    def chat_stream(self, prompt, history=None, timeout=120.0, max_tokens=512,
+                    on_delta=None):
+        text = self.chat(prompt, history=history)
+        if on_delta and text:
+            on_delta(text)
+        return text
+
     def start(self, timeout=60, draft_model=None):
         self.draft = draft_model
         return True

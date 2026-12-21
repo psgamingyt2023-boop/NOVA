@@ -266,6 +266,17 @@ jobs:
             Windows installer for NOVA, built by GitHub Actions on `windows-latest`
             with Python 3.12, after the full test suite passed.
 
+            **What changed in this build (0.19.17)**
+
+            - **The local brain's answer appears as it is written, not after it is
+              finished.** A 3B model on a laptop CPU takes seconds to complete a sentence;
+              waiting for the last word to show the first was most of what "it takes too
+              long to respond" meant. The words now arrive while it is still writing them.
+            - **A run is visible too, not just a single command.** Every step of a longer
+              job says what it is doing on screen before it does it, and the pointer moves
+              to the place a step names, so an autonomous run looks like someone working.
+            - **The pointer works on every screen**, not only the primary one.
+
             **What changed in this build (0.19.16)**
 
             - **A run is visible too, not just a single command.** Every step of a longer
