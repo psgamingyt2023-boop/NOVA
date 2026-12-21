@@ -4824,6 +4824,16 @@ class MainWindow(QWidget):
             self.speak(line)
 
     TASK_PREFIXES = ("/run ", "run ", "task:", "do this:", "steps:")
+    # The verbs that mean "do something to the machine". Two of them in one sentence,
+    # joined by a sequencing word, is a job rather than a question.
+    ACTION_VERBS = (
+        "open", "launch", "close", "quit", "type", "click", "press", "move", "copy",
+        "rename", "delete", "remove", "download", "install", "create", "make", "write",
+        "save", "search", "find", "organise", "organize", "sort", "clean", "send",
+        "upload", "zip", "unzip", "extract", "convert", "screenshot", "switch",
+        "summarise", "summarize", "print", "backup", "schedule",
+    )
+    SEQUENCE_WORDS = (" and then ", " then ", " after that ", " and ", ", then ")
     UPDATE_PHRASES = ("update yourself", "update nova", "update from firebase")
 
     def task_goal_from_prompt(self, prompt):
@@ -4840,6 +4850,15 @@ class MainWindow(QWidget):
                 return goal or ""
         if " and then " in lowered and len(lowered.split()) >= 6:
             return text
+        # "open chrome and search for flights" is a job, and he should not have to know
+        # to put "run" in front of it. Two different actions joined by a sequencing word
+        # is the signal; one action is just a command and is handled elsewhere.
+        words = lowered.split()
+        if len(words) >= 6 and any(mark in lowered for mark in self.SEQUENCE_WORDS):
+            verbs = {verb for verb in self.ACTION_VERBS
+                     if re.search(r"\b" + verb + r"\b", lowered)}
+            if len(verbs) >= 2:
+                return text
         return ""
 
     def start_job_scheduler(self):
