@@ -116,15 +116,39 @@ from app.repositories.knowledge import RepositoryKnowledge
 from app.repositories.worker import RepositoryIndexWorker
 
 
+# What a run's step says on screen while it happens. Plain words, because the point
+# of showing it is that he can read it at a glance without opening anything.
+TASK_ACTION_CAPTIONS = {
+    "open_app": "Opening the app",
+    "open_website": "Opening the site",
+    "click": "Clicking",
+    "type_text": "Typing",
+    "hotkey": "Pressing the shortcut",
+    "focus_window": "Bringing a window forward",
+    "list_windows": "Looking at the open windows",
+    "move_file": "Moving a file",
+    "copy_file": "Copying a file",
+    "write_file": "Writing a file",
+    "read_file": "Reading a file",
+    "delete_file": "Deleting a file",
+    "screenshot": "Taking a screenshot",
+    "capture_screen": "Taking a screenshot",
+}
+
+
 class MainWindow(QWidget):
     voice_wake = Signal()
     orb_state_changed = Signal(str)
+    # (caption, x, y) with -1 for a point that does not exist. A step of a run is
+    # announced from the runner's thread, so it crosses to the window as a signal.
+    desktop_action = Signal(str, int, int)
 
     def __init__(self):
         super().__init__()
         self.setWindowTitle("NOVA")
         self.resize(1040, 740)
         self.setMinimumSize(800, 600)
+        self.desktop_action.connect(self._on_desktop_action)
         self.settings = QSettings("NOVA", "NOVA")
         self.language_mode = self.settings.value("conversation/language", "hinglish", str) or "hinglish"
         app_data = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppLocalDataLocation)
@@ -3255,6 +3279,26 @@ class MainWindow(QWidget):
             self._record_code_activity("Background mode enabled by user · NOVA window hidden")
             self.hide()
 
+    def _on_desktop_action(self, caption, x, y):
+        """A desktop action announced from another thread, shown on the UI thread."""
+        from PySide6.QtCore import QPoint
+
+        self._show_desktop_action(caption, QPoint(x, y) if x >= 0 and y >= 0 else None)
+
+    def _announce_task_action(self, tool, args):
+        """One caption and, when the step names a place, one point, per step."""
+        caption = TASK_ACTION_CAPTIONS.get(tool, "Working: " + str(tool).replace("_", " "))
+        x = y = -1
+        try:
+            if args.get("x") is not None and args.get("y") is not None:
+                x, y = int(args["x"]), int(args["y"])
+        except (TypeError, ValueError):
+            x = y = -1
+        try:
+            self.desktop_action.emit(caption, x, y)
+        except RuntimeError:
+            pass
+
     def _show_desktop_action(self, caption, point=None, at_target_window=False):
         """Put the action on screen while it happens. Never let it break the action.
 
@@ -4770,7 +4814,8 @@ class MainWindow(QWidget):
             self._task_runner_instance = Runner(
                 self.plan_store, self.task_registry(), audit=self.audit,
                 on_event=self._on_task_event, speak=self._task_speak,
-                undo_store=self.undo_store)
+                undo_store=self.undo_store,
+                action_notifier=self._announce_task_action)
         return self._task_runner_instance
 
     def _task_speak(self, line):

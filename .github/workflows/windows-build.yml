@@ -266,6 +266,16 @@ jobs:
             Windows installer for NOVA, built by GitHub Actions on `windows-latest`
             with Python 3.12, after the full test suite passed.
 
+            **What changed in this build (0.19.16)**
+
+            - **A run is visible too, not just a single command.** Every step of a longer
+              job now says what it is doing on screen before it does it, and the cursor
+              moves to the place a step names, so an autonomous run looks like someone
+              working rather than a spinner.
+            - **The pointer works on every screen.** The layer covers the whole virtual
+              desktop, so on a laptop with a second monitor an action on the other screen
+              is not invisible.
+
             **What changed in this build (0.19.15)**
 
             - **The cursor is rebuilt to look like a real one.** A filled pointer in a

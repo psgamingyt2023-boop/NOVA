@@ -386,7 +386,8 @@ class Runner:
                  on_confirm: Optional[Callable[[dict], bool]] = None,
                  speak: Optional[Callable[[str], None]] = None,
                  elevation_confirm: Optional[Callable[[str], bool]] = None,
-                 screen_check=None, windows_check=None, undo_store=None):
+                 screen_check=None, windows_check=None, undo_store=None,
+                 action_notifier: Optional[Callable[[str, dict], None]] = None):
         self.store = store
         self.registry = registry
         self.audit = audit
@@ -400,6 +401,10 @@ class Runner:
         self.windows_check = windows_check
         # Every step that changes a file leaves a way back here, before it runs.
         self.undo_store = undo_store
+        # Told before each step runs, so the window can put the action on screen
+        # while it happens instead of after. A run he cannot watch is a run he has to
+        # trust blindly.
+        self.action_notifier = action_notifier
 
     # -- helpers -----------------------------------------------------------
     def _emit(self, kind: str, plan: Plan, step: Optional[Step] = None, **extra) -> None:
@@ -436,10 +441,21 @@ class Runner:
         return (step.tool in GATED_TOOLS or step.tool in OUTWARD_TOOLS
                 or risk in GATED_RISKS)
 
+    def _announce(self, step: Step) -> None:
+        """Say what is about to happen, before it happens."""
+        if self.action_notifier is None:
+            return
+        try:
+            self.action_notifier(step.tool, dict(step.args or {}))
+        except Exception:                                      # noqa: BLE001
+            # A caption must never stop the work it describes.
+            pass
+
     def _run_step(self, step: Step):
         """Run one step, and for a screen action look before and after."""
         from app.core import screen_check
 
+        self._announce(step)
         handler = self.registry.get(step.tool).handler
         if step.tool not in screen_check.VISUAL_TOOLS:
             return handler(**step.args), None

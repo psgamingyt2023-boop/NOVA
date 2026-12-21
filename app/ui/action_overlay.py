@@ -62,11 +62,22 @@ class ActionOverlay(QWidget):
         self._cover_screen()
 
     def _cover_screen(self):
-        screen = QApplication.primaryScreen()
-        if screen is None:
+        """Cover every screen, so a click on a second monitor is not invisible.
+
+        The layer is one rectangle over the whole virtual desktop: on a laptop with an
+        external screen, the primary screen alone would silently drop half the work.
+        """
+        from PySide6.QtGui import QGuiApplication
+
+        screens = QGuiApplication.screens()
+        if not screens:
             self.resize(1, 1)
             return
-        self.setGeometry(screen.geometry())
+        union = screens[0].geometry()
+        for screen in screens[1:]:
+            union = union.united(screen.geometry())
+        if self.geometry() != union:
+            self.setGeometry(union)
 
     # -- what it shows -----------------------------------------------------
     def show_action(self, caption, point=None):
