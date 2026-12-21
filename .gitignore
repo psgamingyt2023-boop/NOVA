@@ -14,3 +14,4 @@ data/*.sqlite3-wal
 # OTA deploy output
 ota-deploy/
 ota-deploy.zip
+installer/brain/

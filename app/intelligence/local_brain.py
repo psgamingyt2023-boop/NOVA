@@ -161,9 +161,52 @@ def brain_dir(base: Optional[str | Path] = None) -> Path:
     return Path(root) / "brain"
 
 
+def bundled_brain_dir() -> Optional[Path]:
+    """The brain that came with the installer, if this build has one.
+
+    The setup carries the everyday model and the runtime, so NOVA answers with no key
+    and nothing to configure. A model he downloaded later, in the writable folder,
+    still wins: it is the one he chose.
+    """
+    explicit = os.getenv("NOVA_BUNDLED_BRAIN_DIR", "").strip()
+    if explicit:
+        return Path(explicit)
+    candidates = []
+    if getattr(sys, "frozen", False):
+        candidates.append(Path(sys.executable).resolve().parent / "brain")
+    here = Path(__file__).resolve()
+    candidates.append(here.parents[2] / "brain")            # repo layout
+    candidates.append(here.parents[2] / "installer" / "brain")
+    for candidate in candidates:
+        if candidate.is_dir():
+            return candidate
+    return None
+
+
+def brain_roots(base: Optional[str | Path] = None):
+    """Where a model or the runtime may be, in the order they are trusted."""
+    roots = [brain_dir(base)]
+    bundled = bundled_brain_dir()
+    if bundled is not None and bundled not in roots:
+        roots.append(bundled)
+    return roots
+
+
+def _find(filename: str, base: Optional[str | Path] = None) -> Optional[Path]:
+    for root in brain_roots(base):
+        candidate = root / filename
+        if candidate.is_file():
+            return candidate
+    return None
+
+
 def part_paths(model: Model, base: Optional[str | Path] = None):
-    root = brain_dir(base)
-    return [root / part.filename for part in model.parts]
+    """Where each part is, whichever folder it is in."""
+    paths = []
+    for part in model.parts:
+        found = _find(part.filename, base)
+        paths.append(found if found is not None else brain_dir(base) / part.filename)
+    return paths
 
 
 def model_path(model: Model, base: Optional[str | Path] = None) -> Path:
@@ -172,7 +215,8 @@ def model_path(model: Model, base: Optional[str | Path] = None) -> Path:
 
 
 def server_path(base: Optional[str | Path] = None) -> Path:
-    return brain_dir(base) / SERVER_EXE
+    found = _find(SERVER_EXE, base)
+    return found if found is not None else brain_dir(base) / SERVER_EXE
 
 
 def _part_is_whole(part: Part, path: Path) -> bool:
@@ -183,8 +227,14 @@ def _part_is_whole(part: Part, path: Path) -> bool:
 
 
 def is_installed(model: Model, base: Optional[str | Path] = None) -> bool:
-    return all(_part_is_whole(part, path)
-               for part, path in zip(model.parts, part_paths(model, base)))
+    """Whole and usable: either the bundled copy or one he downloaded."""
+    for part, path in zip(model.parts, part_paths(model, base)):
+        if not path.is_file():
+            return False
+        if path.parent == brain_dir(base) and not _part_is_whole(part, path):
+            # A download is only trusted when it is exactly the size it should be.
+            return False
+    return True
 
 
 def installed_models(base: Optional[str | Path] = None):
@@ -193,7 +243,7 @@ def installed_models(base: Optional[str | Path] = None):
 
 def installed_model(base: Optional[str | Path] = None) -> Optional[Model]:
     """The model that is on disk and whole, preferring the one that is set."""
-    for key in (preferred(), DEFAULT_MODEL, "smart", "big", "fast"):
+    for key in (preferred(), "smart", DEFAULT_MODEL, "big", "fast"):
         model = MODELS.get(key)
         if model is not None and is_installed(model, base):
             return model
@@ -494,7 +544,7 @@ class LocalBrain:
             creation = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         self.process = subprocess.Popen(
             command,
-            cwd=str(brain_dir(self.base)),
+            cwd=str(server_path(self.base).parent),
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             creationflags=creation,

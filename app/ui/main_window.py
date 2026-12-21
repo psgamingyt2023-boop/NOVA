@@ -2382,9 +2382,29 @@ class MainWindow(QWidget):
         # preserve the explicit consent gate before any automatic cloud fallback is possible.
         provider_state = provider_status()
         cloud_ready = any(provider_state.get(key) for key in (
-            "cloud_configured", "claude_configured", "gemini_configured", "openai_configured"
+            "cloud_configured", "claude_configured", "gemini_configured", "openai_configured",
+            "groq_configured", "openrouter_configured",
         ))
-        if (cloud_ready or not provider_state["ollama_model_available"]) and not self._ensure_cloud_consent():
+        # A brain on this PC needs no consent and no key. This line used to read a key
+        # that provider_status does not return, so it raised KeyError and the question
+        # was dropped in silence: that is "it sometimes does not reply at all".
+        local_ready = bool(
+            provider_state.get("local_brain_ready")
+            or provider_state.get("ollama_model_available")
+            or provider_state.get("local_llama_available")
+        )
+        if cloud_ready and not local_ready and not self._ensure_cloud_consent():
+            return
+        if not cloud_ready and not local_ready:
+            # Nothing to answer with. Say so instead of swallowing the question.
+            self.chat_input.clear()
+            self._append_chat("Sir", prompt)
+            said = ("I have no brain to answer with yet, sir. The offline one is either "
+                    "missing or still arriving, and no key is set up.")
+            self._append_chat("NOVA", said)
+            if self.speak_replies.isChecked():
+                self.speak(said)
+            self._set_orb_state("error", "no brain available", "answer that")
             return
         self.chat_input.clear()
         self._append_chat("Sir", prompt)

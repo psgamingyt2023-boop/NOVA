@@ -145,6 +145,69 @@ jobs:
           )
           '@ | python -
 
+      # The setup carries a brain, so NOVA answers with no key and nothing to configure.
+      # Two files: the everyday 1.5B model and the llama.cpp runtime that serves it.
+      # Both are checked by SHA-256 here, so a corrupted download fails the build rather
+      # than shipping a model that will not load.
+      - name: Stage the brain that ships with the installer
+        shell: pwsh
+        run: |
+          @'
+          import hashlib
+          import urllib.request
+          import zipfile
+          from pathlib import Path
+
+          stage = Path("installer/brain")
+          stage.mkdir(parents=True, exist_ok=True)
+
+          def fetch(url, target, sha, size=0):
+              if target.exists() and (not size or target.stat().st_size == size):
+                  digest = hashlib.sha256(target.read_bytes()).hexdigest()
+                  if not sha or digest == sha:
+                      print("already staged:", target)
+                      return target
+              print("fetching", url)
+              request = urllib.request.Request(url, headers={"User-Agent": "NOVA-Build/1.0"})
+              with urllib.request.urlopen(request, timeout=120) as response,                       target.open("wb") as handle:
+                  while True:
+                      chunk = response.read(1024 * 512)
+                      if not chunk:
+                          break
+                      handle.write(chunk)
+              if size and target.stat().st_size != size:
+                  raise SystemExit("wrong size for %s" % target)
+              digest = hashlib.sha256(target.read_bytes()).hexdigest()
+              if sha and digest.lower() != sha.lower():
+                  target.unlink()
+                  raise SystemExit("checksum mismatch for %s" % target)
+              return target
+
+          model = fetch(
+              "https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/"
+              "qwen2.5-1.5b-instruct-q4_k_m.gguf",
+              stage / "qwen2.5-1.5b-instruct-q4_k_m.gguf",
+              "6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e",
+              1_117_320_736,
+          )
+          runtime_zip = stage / "llama-runtime.zip"
+          fetch(
+              "https://github.com/ggml-org/llama.cpp/releases/download/b13265/"
+              "llama-b13265-bin-win-cpu-x64.zip",
+              runtime_zip,
+              "58d46465abd3ba50f500fceeabefdee5f522251c2eb517ea2fb0c16a45bde392",
+              27_233_898,
+          )
+          with zipfile.ZipFile(runtime_zip) as archive:
+              for member in archive.namelist():
+                  name = member.rsplit("/", 1)[-1]
+                  if name.lower().endswith((".exe", ".dll")):
+                      with archive.open(member) as source,                               (stage / name).open("wb") as target:
+                          target.write(source.read())
+          runtime_zip.unlink()
+          print("brain staged:", sorted(p.name for p in stage.iterdir()))
+          '@ | python -
+
       - name: Build the application
         run: python -m PyInstaller --noconfirm NOVA.spec
 
@@ -154,6 +217,10 @@ jobs:
       - name: Build the Windows installer
         shell: pwsh
         run: |
+          # After PyInstaller, which clears dist/NOVA, so the brain survives into the
+          # setup next to NOVA.exe where the app looks for it.
+          Copy-Item -Recurse -Force installer\brain dist\NOVA\brain
+          Get-ChildItem dist\NOVA\brain | Format-Table Name, Length
           & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "installer\NOVA.iss"
           Get-Item dist-installer\NOVA-Setup-x64.exe | Format-List Name, Length
 
@@ -216,6 +283,20 @@ jobs:
           body: |
             Windows installer for NOVA, built by GitHub Actions on `windows-latest`
             with Python 3.12, after the full test suite passed.
+
+            **What changed in this build (0.19.7)**
+
+            - **A question is never dropped in silence again.** Sending a message read a
+              setting that the status call does not return, so it raised and the question
+              vanished: no answer, no error, nothing on screen. That is what "it sometimes
+              just does not reply" was. It reads what is actually there now.
+            - **The brain is in the setup.** This installer carries the everyday offline
+              model (Qwen2.5 1.5B, 1.07 GB) and the llama.cpp runtime that serves it, so
+              NOVA answers the moment it is installed, with no key, no account and no
+              network. It is the same brain whether or not he ever adds a key.
+            - **With nothing to answer with, it says so.** If the model is missing or still
+              arriving and no key is set up, NOVA says that out loud instead of swallowing
+              the question.
 
             **What changed in this build (0.19.6)**
 
