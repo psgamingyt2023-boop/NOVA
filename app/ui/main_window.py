@@ -85,7 +85,8 @@ from app.core.ota import needs_credential
 from app.ui.task_worker import TaskPlanWorker
 from app.ui.diagnostics_worker import DiagnosticsWorker
 from app.ui.health_dialog import HealthDialog
-from app.platform.windows_actions import open_allowed_target, parse_local_command
+from app.platform.windows_actions import (open_allowed_target, parse_app_command,
+                                          parse_local_command)
 from app.platform.diagnostics import get_system_report
 from app.platform.desktop_automation import (parse_automation_command, open_website, type_into_active_window, send_hotkey, click_screen, capture_screen, list_visible_windows, activate_window)
 from app.voice.listener import VoiceListener
@@ -2158,6 +2159,13 @@ class MainWindow(QWidget):
                 self.update_from_firebase()
             else:
                 self.check_for_updates()
+            return
+        typed_app = None
+        if parse_local_command(prompt) is None:
+            typed_app = self.open_installed_app(parse_app_command(prompt))
+        if typed_app:
+            self.chat_input.clear()
+            self._append_chat("Sir", prompt)
             return
         goal = self.task_goal_from_prompt(prompt)
         if goal:
@@ -6694,6 +6702,33 @@ class MainWindow(QWidget):
             # repeating himself.
             self.speak("Haan?" if self.language_mode != "english" else "Yes?")
 
+    def open_installed_app(self, name):
+        """Open an app he has by the name he said, and say so. None when it is not one.
+
+        Returns None rather than guessing, so an ordinary sentence that happens to start
+        with "open" still reaches the model.
+        """
+        if not name:
+            return None
+        from app.platform.windows_actions import open_app_by_name
+
+        try:
+            sentence = open_app_by_name(name)
+        except OSError as error:
+            self.status.setText("Could not open that app: " + str(error)[:120])
+            return None
+        if not sentence:
+            return None
+        self._append_chat("NOVA", sentence)
+        if self.speak_replies.isChecked():
+            self.speak(sentence)
+        try:
+            self.conversation.note_action("open_app", {"target": name}, sentence)
+            self.audit.record("open_app", str(name), "allow", "voice", detail=sentence)
+        except Exception:                                      # noqa: BLE001
+            pass
+        return sentence
+
     def on_voice_command(self, text):
         self.answer_bridge.offer(text)          # an answer to NOVA's own question
         normalized = " ".join(str(text).lower().split())
@@ -6711,6 +6746,13 @@ class MainWindow(QWidget):
             self.send_chat()
             return
         target = parse_local_command(text)
+        if target is None:
+            # Not one of the built-in tools: try the apps he actually installed before
+            # handing the sentence to a model. "Open chrome" should not need a key.
+            opened = self.open_installed_app(parse_app_command(text))
+            if opened:
+                self._append_chat("Sir · Voice", text)
+                return
         if target:
             self._append_chat("Sir · Voice", text)
             self.run_local_action(target)

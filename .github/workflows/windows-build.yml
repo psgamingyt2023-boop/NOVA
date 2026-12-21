@@ -217,6 +217,20 @@ jobs:
             Windows installer for NOVA, built by GitHub Actions on `windows-latest`
             with Python 3.12, after the full test suite passed.
 
+            **What changed in this build (0.19.4)**
+
+            - **"Open chrome" works, and so does any app you actually have.** Before this,
+              only seven built-in Windows tools could be opened by name; everything else -
+              chrome, whatsapp, spotify, vs code - went to the model, and with no key set up
+              that meant nothing happened. NOVA now reads the Start Menu shortcuts Windows
+              already keeps - the same list the Start menu itself offers - so "open chrome",
+              "open whatsapp", "google chrome kholo" and the same typed in the chat box all
+              open the app straight away, offline and instantly.
+            - **It will not open the wrong thing.** A name has to match exactly, by a spoken
+              alias, or as a whole word: "word" does not open WordPad, uninstallers and
+              readmes are never matched, and a name that matches nothing falls through to
+              the model exactly as before.
+
             **What changed in this build (0.19.3)**
 
             - **"Chrome kholo" now means open Chrome.** He speaks Hinglish, and the

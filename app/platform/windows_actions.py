@@ -56,7 +56,39 @@ def parse_local_command(text):
         value,
         flags=re.IGNORECASE,
     )
+    if match:
+        target = match.group(1).lower()
+        return "calculator" if target == "calc" else target
+    return None
+
+
+def parse_app_command(text):
+    """("open", what he named) for any app he has, or None.
+
+    The allowlist above covers the built-in Windows tools. This covers everything he
+    actually installed, by reading the Start Menu shortcuts Windows keeps - the same
+    list the Start menu offers - so "open chrome" does not have to wait for a model.
+    """
+    import re
+    value = " ".join(str(text or "").split())
+    match = re.fullmatch(r"(?:please\s+)?(?:open|launch|start)\s+(?P<name>.+?)"
+                         r"(?:\s+please)?[.!]?", value, flags=re.IGNORECASE)
     if not match:
         return None
-    target = match.group(1).lower()
-    return "calculator" if target == "calc" else target
+    name = match.group("name").strip()
+    if not name or len(name) > 60:
+        return None
+    return name
+
+
+def open_app_by_name(name):
+    """Open an installed app by the name he said. Returns a sentence, or None."""
+    from app.platform.app_index import resolve_app
+
+    path = resolve_app(name)
+    if not path:
+        return None
+    if sys.platform != "win32":
+        raise OSError("Windows actions are only available on Windows.")
+    os.startfile(path)
+    return "Opening " + str(name).strip().title() + "."
