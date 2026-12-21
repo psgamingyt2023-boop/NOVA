@@ -266,6 +266,19 @@ jobs:
             Windows installer for NOVA, built by GitHub Actions on `windows-latest`
             with Python 3.12, after the full test suite passed.
 
+            **What changed in this build (0.19.19)**
+
+            - **A job he asks for in plain words actually starts.** "open chrome and search
+              for flights to delhi" used to be answered as conversation, because a run only
+              began from "run ..." or a sentence with "and then" in it. Two different
+              actions joined by a joining word now start a plan, which is shown to him
+              before anything moves.
+            - **The pointer follows what it opens.** When an app launches, NOVA's cursor
+              moves onto the new window and says it is open, instead of leaving him to
+              wonder whether anything happened.
+            - **The caption sits under the pointer** rather than at the bottom of the
+              screen, so there is one place to look.
+
             **What changed in this build (0.19.18)**
 
             - **The model is given the number of real cores, not the number of threads the
