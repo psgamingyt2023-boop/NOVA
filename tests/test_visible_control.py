@@ -7,6 +7,8 @@ keyboard, so the app he meant never received a character.
 
 import os
 
+import pytest
+
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from app.platform import desktop_automation
@@ -40,11 +42,29 @@ def test_typing_goes_back_to_the_window_he_was_in(monkeypatch):
     assert "the window you were last in" in sentence
 
 
-def test_on_this_machine_there_is_no_window_to_restore_and_that_is_not_an_error():
-    """Linux has no Win32: the helpers say so instead of raising."""
+def test_off_windows_the_helpers_say_so_instead_of_raising():
+    """Where there is no Win32, remembering a window is a no-op, not a crash."""
+    import sys
+
+    if sys.platform == "win32":
+        pytest.skip("Win32 is present on this runner, so there is nothing to be absent")
     assert desktop_automation._windows() is None
     assert desktop_automation.remember_foreground() is False
     assert desktop_automation.focus_remembered_window() is False
+
+
+def test_on_windows_the_window_helpers_are_real():
+    """The build that matters runs on Windows; there they must reach user32."""
+    import sys
+
+    if sys.platform != "win32":
+        pytest.skip("no Win32 on this runner, so the Windows path cannot be exercised here")
+    user32 = desktop_automation._windows()
+    assert user32 is not None
+    assert hasattr(user32, "GetForegroundWindow")
+    assert hasattr(user32, "SetForegroundWindow")
+    # Remembering is allowed to succeed or to find nothing, but it must never raise.
+    assert desktop_automation.remember_foreground() in (True, False)
 
 
 def test_the_overlay_shows_the_action_without_stealing_the_click():

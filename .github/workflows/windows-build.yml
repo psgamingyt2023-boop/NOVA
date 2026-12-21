@@ -284,6 +284,12 @@ jobs:
             Windows installer for NOVA, built by GitHub Actions on `windows-latest`
             with Python 3.12, after the full test suite passed.
 
+            **What changed in this build (0.19.11)**
+
+            Same features as 0.19.10, which never published: the build stopped on a test
+            of mine that assumed a Windows machine could not have Windows on it. The
+            window helpers are now checked on whichever machine runs them.
+
             **What changed in this build (0.19.10)**
 
             - **You can see it working on the PC.** Every desktop action now shows itself
