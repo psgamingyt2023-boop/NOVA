@@ -6686,6 +6686,7 @@ class MainWindow(QWidget):
         self.voice_worker.wake_detected.connect(self.on_voice_wake)
         self.voice_worker.command_recognized.connect(self.on_voice_command)
         self.voice_worker.barge_in.connect(self.on_voice_barge_in)
+        self.voice_worker.woke_on.connect(self.on_voice_woke_on)
         self.voice_worker.failed.connect(self.on_voice_failed)
         self.voice_worker.start()
 
@@ -6693,6 +6694,13 @@ class MainWindow(QWidget):
         self.voice_worker = None
         if not self.voice_enabled.isChecked():
             self.voice_status.setText("Voice is off. Microphone is not in use.")
+
+    def on_voice_woke_on(self, heard):
+        """Record what actually opened the conversation, so a false wake is readable."""
+        try:
+            self.audit.record("voice_wake", str(heard)[:120], "allow", "voice")
+        except Exception:                                      # noqa: BLE001
+            pass
 
     def on_voice_wake(self, command_in_same_phrase):
         self.orb_status_label.setText("LISTENING · HEY NOVA")

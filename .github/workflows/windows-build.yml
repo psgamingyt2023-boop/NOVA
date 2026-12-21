@@ -217,6 +217,22 @@ jobs:
             Windows installer for NOVA, built by GitHub Actions on `windows-latest`
             with Python 3.12, after the full test suite passed.
 
+            **What changed in this build (0.19.6)**
+
+            - **"Almost everything I say comes back as hey" is fixed at its cause.** NOVA
+              ran two speech recognisers: one for speech, and a second one whose only
+              allowed answers were the wake phrase or "unknown". A recogniser that may only
+              ever say one thing says it to a room, and that is how nearly every sentence
+              came back as the greeting. There is one recogniser now, and the wake word is
+              read out of its own words, so a phrase that is not in the audio cannot open
+              the window.
+            - **No second greeting mid-conversation.** If he says the wake word inside a
+              sentence while the window is already open, he gets his command answered
+              instead of another "Haan?".
+            - **A false wake is now readable.** Every wake writes the words that opened it
+              into the audit log, so if it happens again the reason is a line to read rather
+              than a guess.
+
             **What changed in this build (0.19.5)**
 
             - **Half of what he says needs no key, and now works without one.** "What time

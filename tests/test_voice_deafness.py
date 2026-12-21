@@ -59,15 +59,20 @@ def test_speech_ending_early_still_ends_the_suppression():
     assert listener.speech_suppressed() is False
 
 
-def test_the_wake_branch_does_not_wipe_the_general_recogniser():
-    """Read the code, not the behaviour: the reset that cut commands in half is gone."""
+def test_there_is_only_one_recogniser_and_it_cannot_lie_about_the_wake_word():
+    """A recogniser restricted to one phrase can only answer with that phrase.
+
+    That was the second recogniser's whole job, and on real room audio it is how almost
+    everything came back as the wake word. The wake word is now read out of the ordinary
+    recogniser's own words, so a phrase that is not in the audio cannot wake it.
+    """
     import inspect
 
     from app.voice import listener as listener_module
 
     source = inspect.getsource(listener_module.VoiceListener.run)
-    wake_branch = source[source.index("wake_recognizer.AcceptWaveform"):]
-    assert "recognizer.Reset()" not in wake_branch.split("wake_recognizer.Reset()")[0]
+    assert "wake_recognizer" not in source
+    assert "PartialResult" in source
 
 
 def test_a_voice_that_cannot_start_does_not_leave_the_microphone_quiet(monkeypatch):
@@ -174,3 +179,19 @@ def test_a_command_with_no_window_open_is_still_ignored_while_speaking():
     listener.set_speech_active(True, "Your downloads folder has twelve files.")
     assert listener.handle_while_speaking("open google chrome") == ""
     assert heard == []
+
+
+def test_the_wake_word_inside_a_sentence_does_not_greet_again():
+    listener = _listener()
+    greetings = []
+    heard = []
+    listener.wake_detected.connect(lambda has_command: greetings.append(has_command))
+    listener.command_recognized.connect(heard.append)
+
+    listener.handle_phrase("hey nova")                  # the greeting he expects
+    assert greetings == [False]
+
+    # He says the wake word again inside his sentence while the window is open.
+    listener.handle_phrase("hey nova open chrome")
+    assert greetings == [False]                          # not greeted a second time
+    assert heard == ["open chrome"]

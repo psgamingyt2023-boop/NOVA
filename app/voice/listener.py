@@ -152,6 +152,9 @@ class VoiceListener(QThread):
     # He spoke over NOVA: "stop" or the wake word while it is talking. The window
     # stops the voice on this, before anything else happens.
     barge_in = Signal(str)
+    # What NOVA actually heard when the wake word fired. Written to the audit log, so a
+    # wake that should not have happened can be read rather than guessed at.
+    woke_on = Signal(str)
 
     # NOVA's own voice suppresses the microphone so it cannot hear itself. If the
     # "it stopped talking" signal never arrives - a speech worker that dies, a player
@@ -205,6 +208,13 @@ class VoiceListener(QThread):
             return False
         return (self._clock() - self._speech_started_at) < self.SPEECH_SUPPRESSION_LIMIT_SECONDS
 
+    def _note_wake(self, heard):
+        """Keep the words that opened the window, so a false wake can be seen later."""
+        try:
+            self.woke_on.emit(str(heard)[:120])
+        except Exception:                                      # noqa: BLE001
+            pass
+
     def _clean(self, result_text):
         return normalize_phrase(result_text)
 
@@ -223,6 +233,14 @@ class VoiceListener(QThread):
         match = pattern.search(text)
         if match:
             remainder = text[match.end():].strip()
+            if self.gate.is_awake():
+                # The window is already open. Greeting him again because he happened to
+                # say the wake word inside his sentence is how a conversation turns into
+                # "hey" over and over.
+                if remainder:
+                    self.gate.consume()
+                    self.command_recognized.emit(normalize_command(remainder))
+                return True
             self.gate.wake()
             self.wake_detected.emit(bool(remainder))
             if remainder:
@@ -320,11 +338,6 @@ class VoiceListener(QThread):
             self.status_changed.emit("Loading offline speech model...")
             model = Model(self.model_path)
             recognizer = KaldiRecognizer(model, sample_rate)
-            # Restrict the always-on recogniser to the wake phrase so that a
-            # general speech model does not have to guess "NOVA" from its full vocabulary.
-            wake_recognizer = KaldiRecognizer(
-                model, sample_rate, json.dumps(wake_variants(self.wake_phrase) + ["[unk]"])
-            )
             device_label = "Windows default microphone"
             try:
                 device_info = sd.query_devices(device_index, "input")
@@ -357,7 +370,6 @@ class VoiceListener(QThread):
                         # NOVA just stopped speaking; drop its own voice from the
                         # buffers so it is not heard as the user's next request.
                         recognizer.Reset()
-                        wake_recognizer.Reset()
                         self._flush = False
 
                     audio = bytes(data)
@@ -370,25 +382,25 @@ class VoiceListener(QThread):
                             recognizer.Reset()
                         continue
 
-                    handled = False
+                    # The wake word is looked for in what the ordinary recogniser is
+                    # hearing, and in its partial words so the answer comes before the
+                    # sentence has even finished. There used to be a second recogniser
+                    # restricted to the wake phrase, and a recogniser that may only ever
+                    # answer with one phrase answers "hey nova" to a room: that is the
+                    # likeliest way "almost everything I say comes back as hey" happened.
+                    # One recogniser cannot lie about what it heard.
+                    partial = self._clean(
+                        json.loads(recognizer.PartialResult()).get("partial", ""))
+                    if partial and not self.gate.is_awake() and pattern.search(partial):
+                        self.gate.wake()
+                        self.wake_detected.emit(False)
+                        self._note_wake(partial)
+
                     if recognizer.AcceptWaveform(audio):
                         phrase = self._clean(json.loads(recognizer.Result()).get("text", ""))
                         if phrase:
-                            handled = self.handle_phrase(phrase, pattern)
+                            self.handle_phrase(phrase, pattern)
                         recognizer.Reset()
-
-                    if not handled and wake_recognizer.AcceptWaveform(audio):
-                        wake_text = self._clean(json.loads(wake_recognizer.Result()).get("text", ""))
-                        if wake_text and pattern.search(wake_text):
-                            self.gate.wake()
-                            self.wake_detected.emit(False)
-                            # The general recogniser is NOT reset here. He says "hey nova
-                            # open google chrome" in one breath, and its buffer holds the
-                            # first words of that command; wiping it decoded the rest from
-                            # a cut-off start, which is how "open google chrome" came back
-                            # as "voovle mrome". handle_phrase already strips the wake
-                            # phrase from the front of a recognised phrase.
-                        wake_recognizer.Reset()
         except Exception as error:
             self.failed.emit(explain_audio_error("Voice is unavailable: " + str(error)))
         finally:
