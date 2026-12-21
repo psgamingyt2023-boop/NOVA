@@ -266,6 +266,17 @@ jobs:
             Windows installer for NOVA, built by GitHub Actions on `windows-latest`
             with Python 3.12, after the full test suite passed.
 
+            **What changed in this build (0.19.13)**
+
+            - **NOVA has its own cursor, with its name on it.** While it works on the PC
+              you see a second pointer, labelled NOVA, travel to whatever it is about to
+              touch: the way a shared document shows the other person's cursor. It moves
+              instead of jumping, it goes to the window it is about to type into, and it
+              leaves the moment the action is done, so it never sits on the desktop like a
+              ghost.
+            - **The click lands after the pointer arrives**, not before it, so the ring and
+              the cursor tell one story instead of two.
+
             **What changed in this build (0.19.12)**
 
             - **One setup, and the brain is in it.** The setup now downloads the 3B model

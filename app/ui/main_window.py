@@ -2220,10 +2220,12 @@ class MainWindow(QWidget):
                     result = "Visible windows:\n" + ("\n".join(f"• {title}" for title in titles) if titles else "(none found)")
                 elif action == "focus_window":
                     title = arguments["title"]
-                    self._show_desktop_action("Bringing " + title + " to the front")
+                    self._show_desktop_action("Bringing " + title + " to the front",
+                                              at_target_window=True)
                     result = activate_window(title)
                 elif action == "type_text":
-                    self._show_desktop_action("Typing into the active window")
+                    self._show_desktop_action("Typing into your window",
+                                              at_target_window=True)
                     result = type_into_active_window(arguments["text"])
                 elif action == "click":
                     import time as _time
@@ -2237,7 +2239,9 @@ class MainWindow(QWidget):
                         + " %d, %d" % (arguments["x"], arguments["y"]),
                         _QPoint(arguments["x"], arguments["y"]))
                     QApplication.processEvents()
-                    _time.sleep(0.22)
+                    # Long enough for the pointer to arrive where it is clicking: a
+                    # click that lands before the cursor gets there looks like a bug.
+                    _time.sleep(0.40)
                     result = click_screen(arguments["x"], arguments["y"],
                                           double=bool(arguments.get("double")))
                 elif action == "hotkey":
@@ -3251,11 +3255,25 @@ class MainWindow(QWidget):
             self._record_code_activity("Background mode enabled by user · NOVA window hidden")
             self.hide()
 
-    def _show_desktop_action(self, caption, point=None):
-        """Put the action on screen while it happens. Never let it break the action."""
+    def _show_desktop_action(self, caption, point=None, at_target_window=False):
+        """Put the action on screen while it happens. Never let it break the action.
+
+        With no point of its own, the pointer goes to the window NOVA is about to act
+        on, so it is obvious which window is being typed into or brought forward.
+        """
         try:
+            from PySide6.QtCore import QPoint as _QPoint
+
+            from app.platform import desktop_automation as _desktop
             from app.ui.action_overlay import show_action
 
+            if point is None and at_target_window:
+                rect = _desktop.remembered_window_rect()
+                if rect:
+                    left, top, right, bottom = rect
+                    # Near the top-left of the window, where a caret would be.
+                    point = _QPoint(int(left + (right - left) * 0.35),
+                                    int(top + (bottom - top) * 0.22))
             show_action(caption, point)
         except Exception:                                      # noqa: BLE001
             pass
@@ -4495,7 +4513,9 @@ class MainWindow(QWidget):
         if not value.strip():
             return
         # No dialog: it would take the keyboard, which is the one thing typing needs. The window he was last in comes back to the front, and the overlay says so.
-        self._show_desktop_action("Typing into " + (value[:28] + "..." if len(value) > 28 else value))
+        self._show_desktop_action(
+            "Typing into " + (value[:28] + "..." if len(value) > 28 else value),
+            at_target_window=True)
         try:
             self.status.setText(type_into_active_window(value))
         except Exception as error:

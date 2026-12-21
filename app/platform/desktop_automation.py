@@ -93,6 +93,23 @@ def focus_remembered_window(wait_ms=140):
         return False
 
 
+def remembered_window_rect():
+    """Where that window is on screen, so the pointer can go to it. (l, t, r, b)."""
+    user32 = _windows()
+    if user32 is None or _REMEMBERED_WINDOW is None:
+        return None
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        rect = wintypes.RECT()
+        if not user32.GetWindowRect(_REMEMBERED_WINDOW, ctypes.byref(rect)):
+            return None
+        return (rect.left, rect.top, rect.right, rect.bottom)
+    except Exception:                                          # noqa: BLE001
+        return None
+
+
 def remembered_window():
     """The handle being remembered, for tests and for honest reporting."""
     return _REMEMBERED_WINDOW

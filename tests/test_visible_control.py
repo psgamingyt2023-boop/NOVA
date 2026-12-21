@@ -86,3 +86,41 @@ def test_the_overlay_shows_the_action_without_stealing_the_click():
     app.processEvents()
     assert view.isVisible()
     action_overlay.reset()
+
+
+def test_nova_has_a_cursor_of_its_own_with_its_name_on_it():
+    """His words: like Canva, when more than one person is working."""
+    from PySide6.QtCore import QPoint, QPointF
+    from PySide6.QtWidgets import QApplication
+
+    from app.ui import action_overlay
+
+    app = QApplication.instance() or QApplication([])
+    action_overlay.reset()
+    view = action_overlay.overlay()
+    assert view.NAME == "NOVA"
+
+    view.show_action("Clicking 500, 300", QPoint(500, 300))
+    app.processEvents()
+    # It travels rather than teleports, so it is somewhere on the way, not past the end.
+    assert view.cursor_position() is not None
+    for _ in range(30):
+        view._advance_glide()
+    assert view.cursor_position() == QPointF(500.0, 300.0)
+
+
+def test_the_pointer_goes_away_when_the_action_is_over():
+    from PySide6.QtCore import QPoint
+    from PySide6.QtWidgets import QApplication
+
+    from app.ui import action_overlay
+
+    app = QApplication.instance() or QApplication([])
+    action_overlay.reset()
+    view = action_overlay.overlay()
+    view.show_action("Typing into your window", QPoint(120, 90))
+    assert view.cursor_position() is not None
+    view._clear_caption()
+    assert view.cursor_position() is None
+    assert not view.isVisible(), "a ghost cursor left on his desktop"
+    action_overlay.reset()
