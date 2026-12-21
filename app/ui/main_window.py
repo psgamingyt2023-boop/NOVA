@@ -2160,6 +2160,10 @@ class MainWindow(QWidget):
             else:
                 self.check_for_updates()
             return
+        if self.run_quick_action(prompt):
+            self.chat_input.clear()
+            self._append_chat("Sir", prompt)
+            return
         typed_app = None
         if parse_local_command(prompt) is None:
             typed_app = self.open_installed_app(parse_app_command(prompt))
@@ -6702,6 +6706,52 @@ class MainWindow(QWidget):
             # repeating himself.
             self.speak("Haan?" if self.language_mode != "english" else "Yes?")
 
+    def run_quick_action(self, text):
+        """The things that need no key: the time, a site, volume, lock, a screenshot.
+
+        Returns the sentence said, or None when the phrase is not one of these, so an
+        ordinary question still goes to the model exactly as before.
+        """
+        from app.platform import quick_actions
+
+        action = quick_actions.parse_quick_action(text)
+        if action is None:
+            return None
+        kind, payload = action
+        try:
+            if kind == "time":
+                sentence = "It is " + quick_actions.time_answer() + ", sir."
+            elif kind == "site":
+                sentence = quick_actions.open_site(payload)
+            elif kind == "volume":
+                sentence = quick_actions.press_volume(payload)
+            elif kind == "lock":
+                sentence = quick_actions.lock_screen()
+            elif kind == "screenshot":
+                from pathlib import Path as _Path
+
+                folder = _Path.home() / "Pictures"
+                folder.mkdir(parents=True, exist_ok=True)
+                saved = quick_actions.take_screenshot(
+                    folder / ("nova-screenshot-%s.png" % time.strftime("%Y%m%d-%H%M%S")))
+                sentence = "Saved the screenshot to " + saved + ", sir."
+            else:
+                return None
+        except Exception as error:                             # noqa: BLE001
+            self.status.setText("That did not work: " + str(error)[:120])
+            self._append_chat("NOVA", "That did not work, sir: " + str(error)[:160])
+            return None
+        if not sentence:
+            return None
+        self._append_chat("NOVA", sentence)
+        if self.speak_replies.isChecked():
+            self.speak(sentence)
+        try:
+            self.audit.record(kind, str(payload or ""), "allow", "local")
+        except Exception:                                      # noqa: BLE001
+            pass
+        return sentence
+
     def open_installed_app(self, name):
         """Open an app he has by the name he said, and say so. None when it is not one.
 
@@ -6744,6 +6794,10 @@ class MainWindow(QWidget):
         if parse_automation_command(text):
             self.chat_input.setText(text)
             self.send_chat()
+            return
+        quick = self.run_quick_action(text)
+        if quick:
+            self._append_chat("Sir · Voice", text)
             return
         target = parse_local_command(text)
         if target is None:

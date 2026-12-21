@@ -217,6 +217,17 @@ jobs:
             Windows installer for NOVA, built by GitHub Actions on `windows-latest`
             with Python 3.12, after the full test suite passed.
 
+            **What changed in this build (0.19.5)**
+
+            - **Half of what he says needs no key, and now works without one.** "What time
+              is it", "open youtube", "volume up", "mute", "lock the pc", "take a
+              screenshot" - and the Hinglish versions of those - are answered or done
+              instantly, offline, with no model involved. Before this they all ended in "no
+              AI key is set up".
+            - **It still refuses to guess.** Websites come from a fixed list, not from
+              whatever the recogniser thought it heard, and any phrase that is not one of
+              these goes on to the model exactly as before.
+
             **What changed in this build (0.19.4)**
 
             - **"Open chrome" works, and so does any app you actually have.** Before this,
