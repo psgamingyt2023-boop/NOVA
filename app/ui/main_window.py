@@ -1089,7 +1089,7 @@ class MainWindow(QWidget):
         key_button = dialog.addButton("Add a free Groq key",
                                       QMessageBox.ButtonRole.ActionRole)
         google_button = dialog.addButton("Sign in with Google",
-                                         QMessageBox.ButtonRole.DestructiveRole)
+                                         QMessageBox.ButtonRole.ActionRole)
         dialog.setDefaultButton(start_button)
         dialog.exec()
         self.settings.setValue("onboarding/completed", True)

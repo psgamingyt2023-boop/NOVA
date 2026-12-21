@@ -59,3 +59,27 @@ def test_a_half_downloaded_model_in_the_user_folder_is_not_used(tmp_path, monkey
     monkeypatch.setenv("NOVA_BRAIN_DIR", str(user))
 
     assert local_brain.installed_model() is None
+
+
+def test_the_installed_app_finds_the_brain_next_to_its_own_exe(tmp_path, monkeypatch):
+    """That is exactly the layout the setup creates: NOVA.exe and brain\\ side by side."""
+    import sys as _sys
+
+    app_dir = tmp_path / "Program Files" / "NOVA"
+    brain = app_dir / "brain"
+    brain.mkdir(parents=True)
+    exe = app_dir / "NOVA.exe"
+    exe.write_bytes(b"exe")
+    (brain / local_brain.SERVER_EXE).write_bytes(b"runtime")
+    model = local_brain.MODELS["smart"]
+    for part in model.parts:
+        (brain / part.filename).write_bytes(b"weights")
+
+    monkeypatch.delenv("NOVA_BUNDLED_BRAIN_DIR", raising=False)
+    monkeypatch.setenv("NOVA_BRAIN_DIR", str(tmp_path / "empty-user-brain"))
+    monkeypatch.setattr(_sys, "frozen", True, raising=False)
+    monkeypatch.setattr(_sys, "executable", str(exe))
+
+    assert local_brain.bundled_brain_dir() == brain
+    assert local_brain.installed_model() is model
+    assert local_brain.server_path() == brain / local_brain.SERVER_EXE
