@@ -1,0 +1,68 @@
+"""What NOVA does on the PC has to be visible, and it has to land.
+
+Two separate failures lived here. The action was hidden behind a dialog, so nothing
+appeared to happen; and typing went into NOVA's own chat box because NOVA had the
+keyboard, so the app he meant never received a character.
+"""
+
+import os
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from app.platform import desktop_automation
+from app.platform.desktop_automation import parse_automation_command
+
+
+def test_the_three_ways_a_person_drives_a_pc_are_understood():
+    assert parse_automation_command("type hello there") == ("type_text", {"text": "hello there"})
+    assert parse_automation_command("click 300, 400") == (
+        "click", {"x": 300, "y": 400, "double": False})
+    assert parse_automation_command("double click at 10 20") == (
+        "click", {"x": 10, "y": 20, "double": True})
+    assert parse_automation_command("press ctrl s") == ("hotkey", {"name": "ctrl s"})
+    assert parse_automation_command("switch to notepad") == (
+        "focus_window", {"title": "notepad"})
+
+
+def test_an_ordinary_question_is_not_a_desktop_command():
+    for phrase in ("what is the time", "type", "click", "tell me a joke",
+                   "how do I open a bank account"):
+        assert parse_automation_command(phrase) is None, phrase
+
+
+def test_typing_goes_back_to_the_window_he_was_in(monkeypatch):
+    written = []
+    monkeypatch.setattr(desktop_automation, "_pyautogui",
+                        lambda: type("A", (), {"write": lambda self, v, interval=0: written.append(v)})())
+    monkeypatch.setattr(desktop_automation, "focus_remembered_window", lambda *a, **k: True)
+    sentence = desktop_automation.type_into_active_window("hello")
+    assert written == ["hello"]
+    assert "the window you were last in" in sentence
+
+
+def test_on_this_machine_there_is_no_window_to_restore_and_that_is_not_an_error():
+    """Linux has no Win32: the helpers say so instead of raising."""
+    assert desktop_automation._windows() is None
+    assert desktop_automation.remember_foreground() is False
+    assert desktop_automation.focus_remembered_window() is False
+
+
+def test_the_overlay_shows_the_action_without_stealing_the_click():
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtWidgets import QApplication
+
+    from app.ui import action_overlay
+
+    app = QApplication.instance() or QApplication([])
+    action_overlay.reset()
+    shown = action_overlay.show_action("Typing into Notepad")
+    assert shown is True
+    view = action_overlay.overlay()
+    assert view.caption() == "Typing into Notepad"
+    assert view.testAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+    assert view.windowFlags() & Qt.WindowType.WindowDoesNotAcceptFocus
+    action_overlay.show_action("Clicking 300, 400", QPoint(300, 400))
+    assert view._point is not None
+    app.processEvents()
+    assert view.isVisible()
+    action_overlay.reset()

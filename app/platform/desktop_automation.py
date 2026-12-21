@@ -35,6 +35,69 @@ SAFE_HOTKEYS = {
 MAX_TYPED_CHARS = 4000
 
 
+# -- which window the person was actually in --------------------------------
+# Typing is the one action that fails for a reason that has nothing to do with the
+# typing: NOVA's own window has the keyboard when he gives the command, so the text
+# lands in NOVA's chat box instead of the app he meant. These remember the last
+# window that was not ours, and put it back in front before the keys go out.
+_REMEMBERED_WINDOW = None
+
+
+def _windows():
+    """The Win32 entry points, or None when this is not Windows."""
+    if sys.platform != "win32":
+        return None
+    try:
+        import ctypes
+
+        return ctypes.windll.user32
+    except Exception:                                          # noqa: BLE001
+        return None
+
+
+def remember_foreground(own_titles=("NOVA",)):
+    """Note which window is in front, unless it is NOVA's own."""
+    global _REMEMBERED_WINDOW
+    user32 = _windows()
+    if user32 is None:
+        return False
+    try:
+        handle = user32.GetForegroundWindow()
+        if not handle:
+            return False
+        length = user32.GetWindowTextLengthW(handle)
+        buffer = __import__("ctypes").create_unicode_buffer(length + 1)
+        user32.GetWindowTextW(handle, buffer, length + 1)
+        title = buffer.value or ""
+        if any(own.casefold() in title.casefold() for own in own_titles):
+            return False
+        _REMEMBERED_WINDOW = handle
+        return True
+    except Exception:                                          # noqa: BLE001
+        return False
+
+
+def focus_remembered_window(wait_ms=140):
+    """Bring back the last window that was not NOVA, so typing lands there."""
+    user32 = _windows()
+    if user32 is None or _REMEMBERED_WINDOW is None:
+        return False
+    try:
+        user32.SetForegroundWindow(_REMEMBERED_WINDOW)
+        if wait_ms:
+            import time as _time
+
+            _time.sleep(wait_ms / 1000.0)
+        return True
+    except Exception:                                          # noqa: BLE001
+        return False
+
+
+def remembered_window():
+    """The handle being remembered, for tests and for honest reporting."""
+    return _REMEMBERED_WINDOW
+
+
 def _pyautogui():
     if sys.platform != "win32":
         raise OSError("Desktop input automation is supported on Windows only.")
@@ -104,11 +167,34 @@ def parse_automation_command(text):
         flags=re.IGNORECASE,
     ):
         return ("list_windows", {})
-    match = re.fullmatch(r"(?:please\s+)?focus\s+window\s+(.+)", value, flags=re.IGNORECASE)
+    match = re.fullmatch(
+        r"(?:please\s+)?(?:focus\s+window|focus|switch\s+to|go\s+to)\s+(.+)",
+        value, flags=re.IGNORECASE)
     if match:
         title = match.group(1).strip().strip("'\"")
         if title and len(title) <= 180:
             return ("focus_window", {"title": title})
+    # Typing, clicking and a shortcut are the three ways a person drives a PC, so
+    # they are the three NOVA has to accept in plain words. Each is bounded here and
+    # checked again where it runs.
+    match = re.fullmatch(r"(?:please\s+)?type\s+(?:this\s*:?\s*)?(.+)", value,
+                         flags=re.IGNORECASE | re.DOTALL)
+    if match:
+        text = match.group(1)
+        if text.strip():
+            return ("type_text", {"text": text[:1000]})
+    match = re.fullmatch(
+        r"(?:please\s+)?(?P<double>double[\s-]?)?click(?:\s+at)?\s+"
+        r"(?P<x>-?\d{1,5})\s*[, ]\s*(?P<y>-?\d{1,5})[.!]?",
+        value, flags=re.IGNORECASE)
+    if match:
+        return ("click", {"x": int(match.group("x")), "y": int(match.group("y")),
+                          "double": bool(match.group("double"))})
+    match = re.fullmatch(r"(?:please\s+)?press\s+(.+)", value, flags=re.IGNORECASE)
+    if match:
+        name = match.group(1).strip().strip("'\"")
+        if name:
+            return ("hotkey", {"name": name})
     return None
 
 
@@ -122,8 +208,10 @@ def type_into_active_window(text):
     if any(ord(character) < 32 or ord(character) > 126 for character in value):
         raise ValueError("Agent text entry currently supports printable ASCII characters only.")
     automation = _pyautogui()
+    restored = focus_remembered_window()
     automation.write(value, interval=0.005)
-    return f"Typed {len(value)} characters into the active window."
+    where = "the window you were last in" if restored else "the active window"
+    return f"Typed {len(value)} characters into {where}."
 
 
 def send_hotkey(name):

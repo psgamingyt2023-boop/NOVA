@@ -315,6 +315,14 @@ class MainWindow(QWidget):
         # The bigger brain arrives in the background on a fresh install. Late enough
         # that it never competes with the first answer.
         QTimer.singleShot(25_000, lambda: self.start_big_brain_fetch())
+        # Which window he is in, kept up to date, so "type this" lands in the app he
+        # meant rather than in NOVA's own chat box.
+        from app.platform import desktop_automation as _desktop
+
+        self._foreground_timer = QTimer(self)
+        self._foreground_timer.setInterval(2000)
+        self._foreground_timer.timeout.connect(_desktop.remember_foreground)
+        self._foreground_timer.start()
         self.cloud_delivery_timer = QTimer(self)
         self.cloud_delivery_timer.setInterval(60_000)
         self.cloud_delivery_timer.timeout.connect(self.check_cloud_deliveries)
@@ -2199,18 +2207,12 @@ class MainWindow(QWidget):
         if automation_command:
             action, arguments = automation_command
             try:
+                # These are reversible and recorded in the audit log, so they run when
+                # he says them. A question before every click is not control, it is
+                # friction; what makes it safe to act is that he can see it happen.
                 if action == "open_website":
                     address = arguments["address"]
-                    answer = QMessageBox.question(
-                        self, "Open website",
-                        f"Sir, open this website in your default browser?\n\n{address}",
-                        QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
-                        QMessageBox.StandardButton.Cancel,
-                    )
-                    if answer != QMessageBox.StandardButton.Yes:
-                        self.status.setText("Website opening cancelled.")
-                        self.chat_input.clear()
-                        return
+                    self._show_desktop_action("Opening " + address)
                     result = open_website(address)
                     self._record_code_activity(f"Opened website in browser · {address}")
                 elif action == "list_windows":
@@ -2218,17 +2220,29 @@ class MainWindow(QWidget):
                     result = "Visible windows:\n" + ("\n".join(f"• {title}" for title in titles) if titles else "(none found)")
                 elif action == "focus_window":
                     title = arguments["title"]
-                    answer = QMessageBox.question(
-                        self, "Focus application",
-                        f"Sir, bring this exact window to the front?\n\n{title}",
-                        QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
-                        QMessageBox.StandardButton.Cancel,
-                    )
-                    if answer != QMessageBox.StandardButton.Yes:
-                        self.status.setText("Window focus cancelled.")
-                        self.chat_input.clear()
-                        return
+                    self._show_desktop_action("Bringing " + title + " to the front")
                     result = activate_window(title)
+                elif action == "type_text":
+                    self._show_desktop_action("Typing into the active window")
+                    result = type_into_active_window(arguments["text"])
+                elif action == "click":
+                    import time as _time
+
+                    from PySide6.QtCore import QPoint as _QPoint
+
+                    # The ring goes up before the click, not after it: a click he only
+                    # sees the result of is a click he cannot stop.
+                    self._show_desktop_action(
+                        ("Double-clicking" if arguments.get("double") else "Clicking")
+                        + " %d, %d" % (arguments["x"], arguments["y"]),
+                        _QPoint(arguments["x"], arguments["y"]))
+                    QApplication.processEvents()
+                    _time.sleep(0.22)
+                    result = click_screen(arguments["x"], arguments["y"],
+                                          double=bool(arguments.get("double")))
+                elif action == "hotkey":
+                    self._show_desktop_action("Pressing " + arguments["name"])
+                    result = send_hotkey(arguments["name"])
                 else:
                     return
                 self._append_chat("Sir", prompt)
@@ -3236,6 +3250,15 @@ class MainWindow(QWidget):
         if self.code_background_mode.isChecked():
             self._record_code_activity("Background mode enabled by user · NOVA window hidden")
             self.hide()
+
+    def _show_desktop_action(self, caption, point=None):
+        """Put the action on screen while it happens. Never let it break the action."""
+        try:
+            from app.ui.action_overlay import show_action
+
+            show_action(caption, point)
+        except Exception:                                      # noqa: BLE001
+            pass
 
     def _record_code_activity(self, message):
         if not hasattr(self, "code_activity_feed"):
@@ -4471,8 +4494,8 @@ class MainWindow(QWidget):
         value = self.automation_text.toPlainText()
         if not value.strip():
             return
-        if QMessageBox.warning(self, "Confirm keyboard input", "NOVA will type this exact text into whichever app currently has keyboard focus. Click the intended field first. Do not use this for passwords or secrets.\\n\\n" + value[:1000], QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel, QMessageBox.StandardButton.Cancel) != QMessageBox.StandardButton.Yes:
-            return
+        # No dialog: it would take the keyboard, which is the one thing typing needs. The window he was last in comes back to the front, and the overlay says so.
+        self._show_desktop_action("Typing into " + (value[:28] + "..." if len(value) > 28 else value))
         try:
             self.status.setText(type_into_active_window(value))
         except Exception as error:
@@ -4480,8 +4503,7 @@ class MainWindow(QWidget):
 
     def send_automation_shortcut(self):
         shortcut = self.shortcut_picker.currentText()
-        if QMessageBox.question(self, "Confirm keyboard shortcut", f"Send {shortcut} to the focused application?", QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel, QMessageBox.StandardButton.Cancel) != QMessageBox.StandardButton.Yes:
-            return
+        self._show_desktop_action("Pressing " + str(shortcut))
         try:
             self.status.setText(send_hotkey(shortcut))
         except Exception as error:
@@ -6743,6 +6765,7 @@ class MainWindow(QWidget):
             return None
         from app.platform.windows_actions import open_app_by_name
 
+        self._show_desktop_action("Opening " + str(name))
         try:
             sentence = open_app_by_name(name)
         except OSError as error:

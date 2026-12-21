@@ -284,6 +284,32 @@ jobs:
             Windows installer for NOVA, built by GitHub Actions on `windows-latest`
             with Python 3.12, after the full test suite passed.
 
+            **What changed in this build (0.19.10)**
+
+            - **You can see it working on the PC.** Every desktop action now shows itself
+              while it happens: a ring and a crosshair where it is about to click, and a
+              line along the bottom saying what it is doing ("Typing into Notepad",
+              "Opening chrome", "Pressing ctrl+s"). The layer takes no focus and no mouse,
+              so it can never get in the way of the thing it is describing, and it fades
+              by itself.
+            - **It actually does the everyday things now.** "type this: ..." types into the
+              app you were last in, "click 640, 400" and "double click 640, 400" click
+              there, "press ctrl+s" sends the shortcut, "switch to notepad" brings that
+              window forward, and opening apps and sites works as before. Each one is in
+              the audit log.
+            - **Typing lands where you meant it to.** It used to type into NOVA's own chat
+              box, because NOVA had the keyboard when you spoke. NOVA now remembers the
+              window you were in and puts it back in front before the keys go out.
+            - **The confirmations that made it feel broken are gone** for actions that are
+              reversible: no more yes/cancel dialog between you and "open that site" or
+              "bring Chrome forward". The one for typing was actively harmful, because the
+              dialog took the keyboard that the typing needed.
+            - **The orb moves more, and the movement means something.** A change of state
+              sends a ring out from the core, a fourth ring turns against the others, and a
+              few specks drift out and fade so it is alive while it waits. About one
+              millisecond a frame.
+            - **The Study page is gone.** `/study` still works from the chat.
+
             **What changed in this build (0.19.9)**
 
             - **The orb moves more, and the movement means something.** A change of state
