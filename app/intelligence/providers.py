@@ -648,24 +648,21 @@ def ask_ai(prompt, history=None):
     # Coding and hard turns come here, and this is the one place a cloud model is
     # worth having. NOVA's own small model is the fallback rather than nothing at
     # all, and the answer is labelled so it is clear which one wrote it.
-    if status.get("local_brain_ready"):
+    if (os.getenv("NOVA_USE_LOCAL_BRAIN", "").strip() in ("1", "true", "yes")
+            and status.get("local_brain_ready")):
         try:
             return "NOVA Local", ask_local_brain(prompt, history)
         except (ProviderNotConfigured, RuntimeError, OSError, ValueError) as error:
             failures.append("NOVA Local: " + str(error))
-
     if failures:
         raise ProviderRequestError(
             "All available AI engines were unavailable. " + " | ".join(failures)
         )
 
     raise ProviderNotConfigured(
-        "NOVA has no AI engine configured. Install the offline brain in Settings, or "
-        "add one free key to .env: GROQ_API_KEY "
-        "(default, from console.groq.com/keys), GEMINI_API_KEY or "
-        "OPENROUTER_API_KEY. Every free tier needs a free account but no card. If you "
-        "would rather use no account at all, run a local llama.cpp server and set "
-        "NOVA_ENABLE_LOCAL_LLAMA=true; it is free and offline but slower and weaker."
+        "NOVA has no brain connected yet. Add the free Groq key: console.groq.com/keys, "
+        "no card needed. Gemini and OpenRouter free keys work too. Until then NOVA "
+        "cannot answer, and it will say so rather than pretending."
     )
 
 
@@ -773,24 +770,6 @@ def stream_chat(prompt, history=None, on_delta=None):
     status = provider_status()
     failures = []
 
-    # Local first. If the model is on this PC, that is what answers a
-    # conversation: no key, no account, nothing leaving the machine. The cloud
-    # providers stay for what a small local model is bad at.
-    if status.get("local_brain_ready") and not os.getenv("NOVA_PREFER_CLOUD", "").strip():
-        try:
-            from app.intelligence import local_brain
-            from app.intelligence.router import describe, route
-
-            decision = route(prompt,
-                             retrieved=local_brain._TURN_SIGNALS["retrieved"],
-                             corrected=local_brain._TURN_SIGNALS["corrected"],
-                             installed=[model.key for model in local_brain.installed_models()])
-            # Words go to the screen as they are produced, not after the last one.
-            result = local_brain.answer(prompt, history=history, on_delta=on_delta)
-            return "NOVA Local " + decision.label, result.text
-        except (ProviderNotConfigured, RuntimeError, OSError, ValueError) as error:
-            failures.append("NOVA Local: " + str(error))
-
     if status.get("groq_configured"):
         for model in groq_model_candidates():
             try:
@@ -834,6 +813,18 @@ def stream_chat(prompt, history=None, on_delta=None):
         return provider, text
     except (ProviderNotConfigured, ProviderRequestError) as error:
         failures.append(str(error))
+
+    # Only when someone asks for it: the local model answers in seconds where the
+    # cloud answers in about one, so it is not the everyday path any more.
+    if (os.getenv("NOVA_USE_LOCAL_BRAIN", "").strip() in ("1", "true", "yes")
+            and status.get("local_brain_ready")):
+        try:
+            from app.intelligence import local_brain
+
+            result = local_brain.answer(prompt, history=history, on_delta=on_delta)
+            return "NOVA Local", result.text
+        except (ProviderNotConfigured, RuntimeError, OSError, ValueError) as error:
+            failures.append("NOVA Local: " + str(error))
 
     raise ProviderRequestError(
         summarize_failures(failures) or "No AI engine is configured."

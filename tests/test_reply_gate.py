@@ -80,8 +80,10 @@ def test_nothing_to_answer_with_is_said_out_loud_not_swallowed(monkeypatch):
         window.chat_input.setText("what is a good name for a dog")
         window.send_chat()
         app.processEvents()
-        assert "no brain to answer with" in window.chat_view.toPlainText()
-        assert spoken and "no brain" in spoken[-1]
+        text = window.chat_view.toPlainText()
+        assert "I need a brain before I can answer" in text
+        assert "console.groq.com/keys" in text, "he needs to know where the free key is"
+        assert spoken and "free Groq key" in spoken[-1]
     finally:
         window.close()
         app.processEvents()

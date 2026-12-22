@@ -77,9 +77,14 @@ def test_a_server_that_ignores_the_stream_flag_still_answers():
 
 
 def test_the_provider_path_passes_the_delta_through(monkeypatch):
-    """If the wiring drops on_delta, the window goes back to waiting in silence."""
+    """If the wiring drops on_delta, the window goes back to waiting in silence.
+
+    The local brain is opt-in now (NOVA_USE_LOCAL_BRAIN), because the cloud answers
+    in about a second and the local model did not.
+    """
     from app.intelligence import providers
 
+    monkeypatch.setenv("NOVA_USE_LOCAL_BRAIN", "1")
     monkeypatch.setattr(providers, "provider_status",
                         lambda: {"local_brain_ready": True})
     seen = []

@@ -40,7 +40,9 @@ def test_no_keys_and_no_local_model_never_call_cloud(monkeypatch):
         providers, "_post_json",
         lambda *args, **kwargs: pytest.fail("cloud network must not be called"),
     )
-    with pytest.raises(providers.ProviderNotConfigured, match="no AI engine configured"):
+    # The message now leads with the free key, because that is the path that answers
+    # in about a second; the local model is opt-in and off by default.
+    with pytest.raises(providers.ProviderNotConfigured, match="no brain connected yet"):
         providers.ask_ai("Hello NOVA")
 
 

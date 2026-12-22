@@ -336,9 +336,6 @@ class MainWindow(QWidget):
         # The offline model takes seconds to load, and that load used to land on his
         # first question. Pay it while the window is still opening instead.
         QTimer.singleShot(2500, self.preload_local_brain)
-        # The bigger brain arrives in the background on a fresh install. Late enough
-        # that it never competes with the first answer.
-        QTimer.singleShot(25_000, lambda: self.start_big_brain_fetch())
         # Which window he is in, kept up to date, so "type this" lands in the app he
         # meant rather than in NOVA's own chat box.
         from app.platform import desktop_automation as _desktop
@@ -1108,24 +1105,25 @@ class MainWindow(QWidget):
             return
         dialog = QMessageBox(self)
         dialog.setWindowTitle("Welcome to NOVA")
-        dialog.setText("Welcome, Sir. NOVA is ready to answer now.")
+        dialog.setText("Welcome, Sir. One thing before we start.")
         dialog.setInformativeText(
-            "The brain is already installed on this PC: no account, no key, no internet.\n\n"
-            "If you want faster cloud answers as well, the Groq key is free and one click "
-            "from here. Google sign-in is only needed for the optional cloud features."
-        )
-        start_button = dialog.addButton("Start using NOVA", QMessageBox.ButtonRole.AcceptRole)
-        key_button = dialog.addButton("Add a free Groq key",
-                                      QMessageBox.ButtonRole.ActionRole)
-        google_button = dialog.addButton("Sign in with Google",
-                                         QMessageBox.ButtonRole.ActionRole)
-        dialog.setDefaultButton(start_button)
+            "NOVA answers through a free Groq key: about a second per reply, no card, "
+            "no subscription.\n\n"
+            "Press the button, make the key at console.groq.com/keys, paste it in. "
+            "It takes a minute, and NOVA cannot answer until it is there.")
+        key_button = dialog.addButton("Add the free key (1 minute)",
+                                      QMessageBox.ButtonRole.AcceptRole)
+        later_button = dialog.addButton("Later", QMessageBox.ButtonRole.RejectRole)
+        dialog.setDefaultButton(key_button)
         dialog.exec()
         self.settings.setValue("onboarding/completed", True)
         if dialog.clickedButton() is key_button:
             self.configure_groq_key()
-        elif dialog.clickedButton() is google_button:
-            self.configure_and_sign_in()
+        elif dialog.clickedButton() is later_button:
+            self._append_chat(
+                "NOVA",
+                "No key yet, sir. Until one is added I cannot answer: Settings, then "
+                "Add key, and the key is free at console.groq.com/keys.")
 
     def _on_primary_page_changed(self, index):
         if self.tabs.widget(index) is self.chat_tab:
@@ -2309,15 +2307,17 @@ class MainWindow(QWidget):
         if cloud_ready and not local_ready and not self._ensure_cloud_consent():
             return
         if not cloud_ready and not local_ready:
-            # Nothing to answer with. Say so instead of swallowing the question.
+            # Nothing to answer with. Say what to do about it instead of swallowing
+            # the question, and say it in the one place he is already looking.
             self.chat_input.clear()
             self._append_chat("Sir", prompt)
-            said = ("I have no brain to answer with yet, sir. The offline one is either "
-                    "missing or still arriving, and no key is set up.")
+            said = ("I need a brain before I can answer, sir. The free Groq key takes a "
+                    "minute: console.groq.com/keys, no card. Open the menu and press "
+                    "Settings, then Add key.")
             self._append_chat("NOVA", said)
             if self.speak_replies.isChecked():
                 self.speak(said)
-            self._set_orb_state("error", "no brain available", "answer that")
+            self._set_orb_state("error", "no key yet", "add the free Groq key")
             return
         self.chat_input.clear()
         self._append_chat("Sir", prompt)

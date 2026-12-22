@@ -145,51 +145,6 @@ jobs:
           )
           '@ | python -
 
-      # The setup carries the runtime and fetches the model while it installs. The
-      # model cannot ride in the setup: a release asset must stay under 2 GiB and the
-      # model alone is 2.0 GB. So only the runtime is packed here, and the installer
-      # downloads the model before it finishes, which is what makes the app complete
-      # the moment the install ends.
-      - name: Stage the llama.cpp runtime that ships with the installer
-        shell: pwsh
-        run: |
-          @'
-          import hashlib
-          import urllib.request
-          import zipfile
-          from pathlib import Path
-
-          stage = Path("installer/brain")
-          stage.mkdir(parents=True, exist_ok=True)
-          url = ("https://github.com/ggml-org/llama.cpp/releases/download/b13265/"
-                 "llama-b13265-bin-win-cpu-x64.zip")
-          sha = "58d46465abd3ba50f500fceeabefdee5f522251c2eb517ea2fb0c16a45bde392"
-          size = 27_233_898
-          archive = stage / "llama-runtime.zip"
-          print("fetching", url)
-          request = urllib.request.Request(url, headers={"User-Agent": "NOVA-Build/1.0"})
-          with urllib.request.urlopen(request, timeout=120) as response, \
-                  archive.open("wb") as handle:
-              while True:
-                  chunk = response.read(1024 * 512)
-                  if not chunk:
-                      break
-                  handle.write(chunk)
-          if archive.stat().st_size != size:
-              raise SystemExit("wrong size for the runtime zip")
-          if hashlib.sha256(archive.read_bytes()).hexdigest().lower() != sha:
-              archive.unlink()
-              raise SystemExit("checksum mismatch for the runtime zip")
-          with zipfile.ZipFile(archive) as bundle:
-              for member in bundle.namelist():
-                  name = member.rsplit("/", 1)[-1]
-                  if name.lower().endswith((".exe", ".dll")):
-                      with bundle.open(member) as source, (stage / name).open("wb") as target:
-                          target.write(source.read())
-          archive.unlink()
-          print("runtime staged:", len(list(stage.iterdir())), "files")
-          '@ | python -
-
       - name: Build the application
         run: python -m PyInstaller --noconfirm NOVA.spec
 
@@ -199,10 +154,6 @@ jobs:
       - name: Build the Windows installer
         shell: pwsh
         run: |
-          # After PyInstaller, which clears dist/NOVA, so the brain survives into the
-          # setup next to NOVA.exe where the app looks for it.
-          Copy-Item -Recurse -Force installer\brain dist\NOVA\brain
-          Get-ChildItem dist\NOVA\brain | Format-Table Name, Length
           & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "installer\NOVA.iss"
           Get-Item dist-installer\NOVA-Setup-x64.exe | Format-List Name, Length
 
@@ -265,6 +216,29 @@ jobs:
           body: |
             Windows installer for NOVA, built by GitHub Actions on `windows-latest`
             with Python 3.12, after the full test suite passed.
+
+            **What changed in this build (0.20.0)**
+
+            - **The cloud is the brain now, and the reply comes in about a second.** He
+              said he does not need local models and wants a lightning reply, so the
+              everyday answer comes from the free Groq key: 70B-class, no card, no
+              subscription. The local model is no longer the default and nothing large
+              runs on the laptop.
+            - **The setup is small again.** No 3 GB download during the install and no
+              model in the package: the installer is back to the app alone, and startup is
+              lighter because nothing tries to load weights.
+            - **First launch cannot be got wrong.** It opens on one thing: add the free
+              key, with the address on screen and a button that opens the page. "Later" is
+              there, and if he takes it NOVA says plainly that it cannot answer until a key
+              is added, instead of going quiet.
+            - **The window is minimal.** One orb, one line of state, one input on the front
+              screen; the slogan banner, the four-button row, the card border and the
+              big wordmark are gone. Undo and everything else moved into the menu, so
+              nothing that worked was lost.
+            - **The orb is alive.** A dust ring, energy filaments that whip round the
+              core, a turning cage of two thin rings, a lens flare, a slow breath, a
+              shockwave on every state change, and a voice waveform while it speaks. About
+              one millisecond a frame.
 
             **What changed in this build (0.19.19)**
 

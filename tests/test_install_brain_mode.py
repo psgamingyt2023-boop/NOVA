@@ -81,49 +81,23 @@ def test_progress_says_a_real_percentage_and_size(monkeypatch):
         window.close()
 
 
-def test_the_setup_actually_runs_the_download_mode():
-    """If this line leaves the installer, the app installs with no brain in it."""
+def test_the_setup_no_longer_downloads_a_model():
+    """He said he does not need local models: the cloud answers in about a second.
+
+    So the setup installs the app and nothing else, and the installer is small again.
+    The download window still exists for anyone who installs a model on purpose.
+    """
     script = pathlib.Path(__file__).resolve().parents[1] / "installer" / "NOVA.iss"
     text = script.read_text(encoding="utf-8", errors="replace")
-    assert "--install-brain" in text
-    assert "ewWaitUntilTerminated" in text, "the setup must wait for the model"
-    assert "ResultCode <> 0" in text, "a failed download must be noticed, not ignored"
-    assert "mbInformation" in text, "and it must be said out loud"
-    main = pathlib.Path(__file__).resolve().parents[1] / "main.py"
-    assert "--install-brain" in main.read_text(encoding="utf-8")
+    assert "--install-brain" not in text
+    assert "CurStepChanged" not in text
 
 
-def test_the_build_does_not_pack_the_model_into_the_release_asset():
-    """A 2 GB model in a release asset cannot publish; the runtime alone can."""
+def test_the_build_does_not_stage_a_model_or_a_runtime():
     workflow = (pathlib.Path(__file__).resolve().parents[1]
                 / ".github" / "workflows" / "windows-build.yml").read_text(encoding="utf-8")
-    assert "llama-b13265-bin-win-cpu-x64.zip" in workflow
-    assert "qwen2.5-1.5b" not in workflow
-    assert "qwen2.5-3b" not in workflow.lower()
-
-
-def test_the_download_mode_exits_without_starting_the_app(monkeypatch):
-    """The setup runs NOVA.exe --install-brain and waits for it to return.
-
-    If that path fell through to the tray and the main window, the setup would hang
-    with an assistant running behind it.
-    """
-    import sys
-
-    import main as nova_main
-
-    called = {}
-
-    def fake_run_install(model_key="smart"):
-        called["model"] = model_key
-        return 0
-
-    import app.ui.brain_install_window as window_module
-
-    monkeypatch.setattr(window_module, "run_install", fake_run_install)
-    monkeypatch.setattr(sys, "argv", ["NOVA.exe", "--install-brain"])
-    # If anything below the install mode runs, this raises and the test fails loudly.
-    monkeypatch.setattr("app.platform.single_instance.acquire",
-                        lambda: (_ for _ in ()).throw(AssertionError("started the app")))
-    assert nova_main.main() == 0
-    assert called.get("model") == "smart"
+    # The release notes still mention the history, which is fine; what must not come
+    # back is anything that fetches a model or a runtime into the build.
+    assert "llama-b13265" not in workflow
+    assert ".gguf" not in workflow.lower()
+    assert "installer/brain" not in workflow and "installer\\brain" not in workflow
