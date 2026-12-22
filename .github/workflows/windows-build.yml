@@ -217,6 +217,14 @@ jobs:
             Windows installer for NOVA, built by GitHub Actions on `windows-latest`
             with Python 3.12, after the full test suite passed.
 
+            **What changed in this build (0.20.1)**
+
+            - **One paste, and the key is checked for real.** The welcome button opens the
+              Groq page; a Paste button fills the box from the clipboard (a copied key is
+              already in the box), and then NOVA asks Groq once whether the key actually
+              works. A mistyped or revoked key gets a plain sentence naming the code,
+              instead of the app quietly claiming it is connected.
+
             **What changed in this build (0.20.0)**
 
             - **The cloud is the brain now, and the reply comes in about a second.** He
