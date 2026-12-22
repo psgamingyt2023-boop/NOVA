@@ -3,11 +3,12 @@ import math
 import time
 
 from PySide6.QtCore import (
-    QEasingCurve, QPoint, QPropertyAnimation, QRectF, Qt, QTimer, Signal,
+    QEasingCurve, QPoint, QPointF, QPropertyAnimation, QRectF, Qt, QTimer, Signal,
     QElapsedTimer,
 )
 from PySide6.QtGui import (
-    QColor, QConicalGradient, QPainter, QPen, QRadialGradient,
+    QBrush, QColor, QConicalGradient, QLinearGradient, QPainter, QPen,
+    QRadialGradient,
 )
 from PySide6.QtWidgets import QWidget
 
@@ -63,7 +64,7 @@ class OrbCanvas(QWidget):
         "idle":      {"core": 1.00, "orbit": 0.365, "halo": 18, "spin": 1.00},
         "listening": {"core": 0.84, "orbit": 0.320, "halo": 30, "spin": 1.30},
         "thinking":  {"core": 0.70, "orbit": 0.250, "halo": 34, "spin": 2.10},
-        "speaking":  {"core": 1.18, "orbit": 0.420, "halo": 30, "spin": 1.05},
+        "speaking":  {"core": 0.98, "orbit": 0.420, "halo": 26, "spin": 1.05},
         "working":   {"core": 0.94, "orbit": 0.335, "halo": 26, "spin": 1.45},
         "approval":  {"core": 0.98, "orbit": 0.355, "halo": 26, "spin": 0.70},
         "stopped":   {"core": 0.58, "orbit": 0.285, "halo": 10, "spin": 0.30},
@@ -239,6 +240,88 @@ class OrbCanvas(QWidget):
         """The last frame's draw cost, so this stays honest on his iGPU."""
         return self._last_frame_ms
 
+    # -- the layers that make it feel alive ---------------------------------
+    def _paint_dust(self, painter, cx, cy, orbit_r, r, g, b, size):
+        """A slow ring of dust around the whole thing, so it sits in space."""
+        painter.setPen(Qt.PenStyle.NoPen)
+        for index in range(22):
+            # Deterministic pseudo-random: same layout every frame, so nothing flickers.
+            seed = (index * 2.399963) % (2.0 * math.pi)
+            depth = 0.45 + 0.55 * ((index * 0.618034) % 1.0)
+            angle = seed + self._spin * 0.0016 * (0.6 + depth)
+            radius = orbit_r * (1.02 + 0.55 * depth)
+            x = cx + math.cos(angle) * radius
+            y = cy + math.sin(angle) * radius * 0.42
+            mote = max(0.8, size * 0.0048 * (0.7 + 0.6 * depth))
+            alpha = int((58 + 82 * depth) * self.presence)
+            painter.setBrush(QColor(r, g, b, max(0, alpha)))
+            painter.drawEllipse(QRectF(x - mote, y - mote, mote * 2, mote * 2))
+
+    def _paint_filaments(self, painter, cx, cy, orbit_r, r, g, b, size, speed):
+        """Short energy arcs that whip around the nucleus and fade behind them."""
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        for index in range(3):
+            start = (self._spin * (0.9 + 0.35 * index) + index * 120.0) % 360.0
+            radius = orbit_r * (0.52 + 0.13 * index)
+            squash = 0.42 + 0.10 * index
+            tilt = -18.0 + index * 27.0
+            painter.save()
+            painter.translate(cx, cy)
+            painter.rotate(tilt)
+            rect = QRectF(-radius, -radius * squash, radius * 2, radius * 2 * squash)
+            for step in range(5):
+                alpha = int((165 - step * 26) * (0.55 + 0.45 * min(1.0, speed)))
+                if alpha <= 0:
+                    continue
+                painter.setPen(QPen(QColor(210, 240, 255, alpha),
+                                    max(0.8, size * (0.0055 - step * 0.0007))))
+                painter.drawArc(rect, int((start + step * 5.0) * 16) % (360 * 16),
+                                max(6, 20 - step * 3) * 16)
+            painter.restore()
+
+    def _paint_voice_wave(self, painter, cx, cy, orbit_r, r, g, b, size):
+        """While it speaks: a ring of bars that move the way a voice does."""
+        bars = 46
+        painter.setPen(Qt.PenStyle.NoPen)
+        for index in range(bars):
+            angle = (index / bars) * 2.0 * math.pi
+            # Three sines at unrelated rates: reads as speech, never repeats quickly.
+            level = (0.5 + 0.5 * math.sin(self.phase * 7.3 + index * 0.9)) * \
+                    (0.6 + 0.4 * math.sin(self.phase * 2.1 + index * 0.31))
+            length = orbit_r * (0.04 + 0.15 * level)
+            inner = orbit_r * 1.04
+            x1 = cx + math.cos(angle) * inner
+            y1 = cy + math.sin(angle) * inner
+            x2 = cx + math.cos(angle) * (inner + length)
+            y2 = cy + math.sin(angle) * (inner + length)
+            alpha = int(90 + 110 * level)
+            painter.setPen(QPen(QColor(min(255, r + 40), min(255, g + 30), 255, alpha),
+                                max(1.2, size * 0.006), Qt.PenStyle.SolidLine,
+                                Qt.PenCapStyle.RoundCap))
+            painter.drawLine(QPointF(x1, y1), QPointF(x2, y2))
+        painter.setPen(Qt.PenStyle.NoPen)
+
+    def _paint_shockwave(self, painter, cx, cy, orbit_r, size):
+        """The moment the state changes: a ring and a set of short rays leaving it."""
+        if self._burst <= 0.0:
+            return
+        travel = 1.0 - self._burst
+        radius = orbit_r * (0.5 + 1.7 * travel)
+        alpha = int(170 * self._burst)
+        if alpha > 0:
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.setPen(QPen(QColor(235, 250, 255, alpha), max(1.0, size * 0.005)))
+            painter.drawEllipse(QRectF(cx - radius, cy - radius, radius * 2, radius * 2))
+            for index in range(12):
+                angle = (index / 12.0) * 2.0 * math.pi + self._spin * 0.02
+                inner = radius * 0.94
+                outer = radius * (1.06 + 0.10 * (index % 3))
+                painter.setPen(QPen(QColor(200, 235, 255, int(alpha * 0.7)),
+                                    max(0.8, size * 0.0035)))
+                painter.drawLine(
+                    QPointF(cx + math.cos(angle) * inner, cy + math.sin(angle) * inner),
+                    QPointF(cx + math.cos(angle) * outer, cy + math.sin(angle) * outer))
+
     def _paint(self, event):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
@@ -320,9 +403,38 @@ class OrbCanvas(QWidget):
                 painter.drawEllipse(QRectF(cx - ring_r, cy - ring_r,
                                            ring_r * 2, ring_r * 2))
 
+        # Breathing: the whole body swells by a percent and a half over about six
+        # seconds. Slow enough that it is felt rather than watched.
+        breathe = 1.0 + 0.015 * math.sin(self.phase * 0.55)
+        size *= breathe
+        orbit_r *= breathe
+
+        # A thin cage of two rings, turning against the orbits, for depth.
+        for index, (tilt, squash, speed_mul) in enumerate(((96.0, 0.22, -0.4), (-24.0, 0.30, 0.3))):
+            painter.save()
+            painter.translate(cx, cy)
+            painter.rotate(tilt)
+            cage_r = orbit_r * (1.16 + 0.10 * index)
+            rect = QRectF(-cage_r, -cage_r * squash, cage_r * 2, cage_r * 2 * squash)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.setPen(QPen(QColor(150, 200, 245, 30), max(0.7, size * 0.004)))
+            painter.drawArc(rect, 0, 360 * 16)
+            painter.setPen(QPen(QColor(205, 235, 255, 85), max(0.9, size * 0.005)))
+            painter.drawArc(rect, int((self._spin * speed_mul) * 16) % (360 * 16), 70 * 16)
+            painter.restore()
+
+        # Dust and filaments: the quiet layers that make it look like it exists in
+        # space rather than on a page.
+        self._paint_dust(painter, cx, cy, orbit_r, r, g, b, size)
+        self._paint_filaments(painter, cx, cy, orbit_r, r, g, b, size,
+                              float(self.STATE_SPEED.get(state, 1.0)))
+        if state == "speaking":
+            self._paint_voice_wave(painter, cx, cy, orbit_r, r, g, b, size)
+
         # The burst: two rings leaving the core when the state changes, and a short
         # overshoot of the core itself. One change, one visible answer.
         if self._burst > 0.0:
+            self._paint_shockwave(painter, cx, cy, orbit_r, size)
             travel = 1.0 - self._burst
             for step in (0.0, 0.22):
                 reach = min(1.0, travel + step)
@@ -429,6 +541,25 @@ class OrbCanvas(QWidget):
         painter.setBrush(QColor(255, 255, 255, 245))
         painter.drawEllipse(QRectF(cx - nucleus_r * 0.52, cy - nucleus_r * 0.52,
                                    nucleus_r * 1.04, nucleus_r * 1.04))
+        # Two thin streaks through the core: the last thing that makes it read as a
+        # light source rather than a circle.
+        streak = nucleus_r * 2.6
+        for angle, alpha in ((0.0, 165), (90.0, 110)):
+            painter.save()
+            painter.translate(cx, cy)
+            painter.rotate(angle + math.sin(self.phase * 0.4) * 6.0)
+            # A gradient, so the light fades out of the core instead of ending in a
+            # hard line that reads as a grid axis.
+            flare = QLinearGradient(-streak, 0.0, streak, 0.0)
+            flare.setColorAt(0.0, QColor(min(255, r + 60), min(255, g + 60),
+                                         min(255, b + 40), 0))
+            flare.setColorAt(0.5, QColor(min(255, r + 60), min(255, g + 60),
+                                         min(255, b + 40), alpha))
+            flare.setColorAt(1.0, QColor(min(255, r + 60), min(255, g + 60),
+                                         min(255, b + 40), 0))
+            painter.setPen(QPen(QBrush(flare), max(1.0, size * 0.006)))
+            painter.drawLine(QPointF(-streak, 0.0), QPointF(streak, 0.0))
+            painter.restore()
 
 
 class OrbWindow(QWidget):

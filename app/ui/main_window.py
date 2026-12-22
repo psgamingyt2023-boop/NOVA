@@ -566,7 +566,9 @@ class MainWindow(QWidget):
             QPushButton { background: #123D78; border: 1px solid #286BC0; border-radius: 11px; padding: 10px 16px; }
             QPushButton:hover { background: #18549D; }
             QPushButton:disabled { color: #6B7B91; background: #101A29; border-color: #1B2A40; }
-            QTabWidget::pane { border: 1px solid #182A45; border-radius: 14px; background: #0A1221; }
+            /* No card around the content: the window is the frame. A border here
+               drew a box around a single orb and one input, which is decoration. */
+            QTabWidget::pane { border: none; background: #0A1221; }
             QTabBar::tab { background: #0A1221; color: #8298B8; padding: 10px 17px; margin-right: 5px; border-radius: 8px; }
             QTabBar::tab:selected { color: #EAF2FF; background: #123D78; }
             QListWidget, QTextBrowser { background: #08111F; border: 1px solid #1B2A40; border-radius: 10px; padding: 8px; }
@@ -588,8 +590,10 @@ class MainWindow(QWidget):
             QCheckBox::indicator:disabled { border-color: #22334A; background: #101A29; }
         """)
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(26, 22, 26, 22)
+        outer.setContentsMargins(22, 16, 22, 14)
+        outer.setSpacing(6)
         header = QHBoxLayout()
+        header.setContentsMargins(0, 0, 0, 0)
         icon_file = Path(__file__).resolve().parents[1] / "assets" / "nova.ico"
         if icon_file.is_file():
             window_icon = QIcon(str(icon_file))
@@ -598,7 +602,7 @@ class MainWindow(QWidget):
         logo_path = Path(__file__).resolve().parents[1] / "assets" / "nova_icon.svg"
         renderer = QSvgRenderer(str(logo_path))
         if renderer.isValid():
-            logo_pixmap = QPixmap(42, 42)
+            logo_pixmap = QPixmap(26, 26)
             logo_pixmap.fill(Qt.GlobalColor.transparent)
             logo_painter = QPainter(logo_pixmap)
             renderer.render(logo_painter)
@@ -609,12 +613,15 @@ class MainWindow(QWidget):
             logo.setPixmap(logo_pixmap)
             header.addWidget(logo)
         title = QLabel("NOVA")
-        title.setFont(QFont("Segoe UI", 22, QFont.Weight.DemiBold))
-        title.setStyleSheet("color: #EAF7FF; letter-spacing: 4px;")
+        title.setFont(QFont("Segoe UI", 13, QFont.Weight.DemiBold))
+        title.setStyleSheet("color: #9FB6D0; letter-spacing: 3px;")
         header.addWidget(title)
         header.addStretch()
         self.menu_button = QPushButton("☰")
-        self.menu_button.setFixedWidth(46)
+        self.menu_button.setFixedSize(34, 30)
+        self.menu_button.setStyleSheet(
+            "QPushButton { background: transparent; border: none; color: #9FB6D0;"
+            " font-size: 15px; } QPushButton:hover { color: #EAF7FF; }")
         self.menu_button.setToolTip("NOVA tools and settings")
         self.menu_button.clicked.connect(self.show_tools_menu)
         header.addWidget(self.menu_button)
@@ -727,11 +734,12 @@ class MainWindow(QWidget):
         self.overview_last.setWordWrap(True)
         self.overview_last.setMinimumWidth(420)
         last_row.addWidget(self.overview_last, 1)
+        self.overview_last.hide()
+        # Undo lives in the menu now: on the front screen it was a button for a
+        # thing that is almost never there, taking the eye off the one line that is.
         self.overview_undo_button = QPushButton("Undo")
-        self.overview_undo_button.setMinimumWidth(96)
         self.overview_undo_button.clicked.connect(self.undo_last_action)
-        last_row.addWidget(self.overview_undo_button, 0,
-                           Qt.AlignmentFlag.AlignTop)
+        self.overview_undo_button.hide()
         # Only there while something is running, so the screen does not grow a
         # button that does nothing.
         self.home_stop = QPushButton("Stop")
@@ -837,7 +845,12 @@ class MainWindow(QWidget):
             return
         self.overview_now.setText(self._overview_now_line())
         self.overview_day.setText(self._overview_day_line())
-        self.overview_last.setText(self._overview_last_line())
+        last_line = self._overview_last_line()
+        self.overview_last.setText(last_line)
+        # Only when there is something to say: a line that says "nothing yet" is
+        # decoration on a screen that is meant to be almost empty.
+        self.overview_last.setVisible(bool(last_line.strip())
+                                      and not last_line.strip().startswith("Nothing"))
         if hasattr(self, "overview_last"):
             self.overview_last.setToolTip(self._overview_audit_line())
         if hasattr(self, "home_detail"):
@@ -963,39 +976,21 @@ class MainWindow(QWidget):
     def _build_chat_tab(self):
         page = QWidget()
         layout = QVBoxLayout(page)
-        hero = NOVAHeroPanel()
-        hero.setObjectName("hero")
-        # Scoped to the panel by name. A bare rule set on a container also lands on
-        # every child widget, which drew a 1px box around each line of the hero copy.
-        hero.setStyleSheet(
-            "#hero { background: transparent; border: 1px solid #234574; border-radius: 20px; }")
-        hero_layout = QHBoxLayout(hero)
-        hero_layout.setContentsMargins(24, 12, 24, 12)
-        hero_layout.setSpacing(18)
-        hero_copy = QVBoxLayout()
-        hero_copy.setSpacing(8)
-        hero_title = QLabel("DREAM IT.\nSPEAK IT.\nNOVA BUILDS IT.")
-        hero_title.setStyleSheet("background: transparent; border: none; color: #EAF7FF; font-size: 21px; font-weight: 700; letter-spacing: 2px;")
-        hero_subtitle = QLabel("Your personal AI command centre")
-        hero_subtitle.setStyleSheet("background: transparent; border: none; color: #8CB9E8; font-size: 12px;")
-        hero_hint = QLabel("Say  “Hey NOVA”  to begin")
-        hero_hint.setStyleSheet("background: transparent; border: none; color: #66E9FF; font-size: 12px; font-weight: 600;")
-        hero_copy.addStretch()
-        hero_copy.addWidget(hero_title)
-        hero_copy.addWidget(hero_subtitle)
-        hero_copy.addSpacing(6)
-        hero_copy.addWidget(hero_hint)
-        hero_copy.addStretch()
-        hero_layout.addLayout(hero_copy, 1)
-        self.main_orb = OrbCanvas(hero)
-        self.main_orb.setFixedSize(156, 156)
-        self.main_orb.start_animation()
-        hero_layout.addWidget(self.main_orb, 0, Qt.AlignmentFlag.AlignVCenter)
-        layout.addWidget(hero)
-        self.orb_status_label = QLabel("READY · LOCAL CONTROLS AVAILABLE")
+        # No hero banner. A three-line slogan above a chat box is the loudest thing
+        # on a page whose job is the conversation; the orb on the front screen already
+        # says what NOVA is. The state line is kept, because it says something true.
+        status_row = QHBoxLayout()
+        status_row.setContentsMargins(4, 0, 4, 0)
+        # The orb lives on the front screen, where there is room for it. At 22 pixels
+        # the same drawing is noise, so this page gets the words instead.
+        self.main_orb = OrbCanvas(page)
+        self.main_orb.setFixedSize(22, 22)
+        self.main_orb.hide()
+        self.orb_status_label = QLabel("READY")
         self.orb_status_label.setObjectName("muted")
-        self.orb_status_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        layout.addWidget(self.orb_status_label)
+        status_row.addWidget(self.orb_status_label, 0, Qt.AlignmentFlag.AlignVCenter)
+        status_row.addStretch()
+        layout.addLayout(status_row)
         self.chat_view = QTextBrowser()
         self.chat_view.setOpenExternalLinks(False)
         self.chat_view.setPlaceholderText(
@@ -1044,7 +1039,7 @@ class MainWindow(QWidget):
 
         row = QHBoxLayout()
         self.chat_input = QLineEdit()
-        self.chat_input.setPlaceholderText("Message NOVA, or paste a screenshot...")
+        self.chat_input.setPlaceholderText("Ask me anything, sir")
         self.chat_input.returnPressed.connect(self.send_chat)
         # Ctrl+V with an image on the clipboard means "look at this", not "paste text".
         self.chat_input.installEventFilter(self)
@@ -1056,16 +1051,20 @@ class MainWindow(QWidget):
         self.send_button.clicked.connect(self.send_chat)
         self.stop_ai_button = QPushButton("Stop")
         self.stop_ai_button.setEnabled(False)
+        self.stop_ai_button.hide()
         self.stop_ai_button.clicked.connect(self.stop_current_work)
         self.screenshot_button = QPushButton("Screenshot")
         self.screenshot_button.setToolTip(
             "Drop a screenshot on the window, paste one with Ctrl+V, or pick a file here.")
         self.screenshot_button.clicked.connect(self.pick_screenshot)
         row.addWidget(self.chat_input, 1)
+        # Two buttons, not four. Attaching and sending are the conversation; a
+        # screenshot is "take a screenshot" in words, and Stop appears only while
+        # there is something to stop.
+        self.screenshot_button.hide()
+        self.stop_ai_button.hide()
         row.addWidget(self.attach_button)
         row.addWidget(self.send_button)
-        row.addWidget(self.screenshot_button)
-        row.addWidget(self.stop_ai_button)
         layout.addLayout(row)
         return page
 
@@ -1155,6 +1154,11 @@ class MainWindow(QWidget):
             action.triggered.connect(
                 lambda checked=False, page=page: self.tabs.setCurrentWidget(page)
             )
+        # The one action that used to sit on the front screen. It is still one click,
+        # and the screen stays empty until there is something to undo.
+        menu.addSeparator()
+        undo_action = menu.addAction("Undo the last thing NOVA did")
+        undo_action.triggered.connect(self.undo_last_action)
         menu.exec(self.menu_button.mapToGlobal(self.menu_button.rect().bottomLeft()))
 
     def configure_and_sign_in(self):
@@ -2330,6 +2334,7 @@ class MainWindow(QWidget):
             pass
         self.send_button.setEnabled(False)
         self.stop_ai_button.setEnabled(True)
+        self.stop_ai_button.show()
         self.chat_input.setEnabled(False)
         self.status.setText("NOVA is thinking...")
         self.orb_status_label.setText("THINKING · AI REASONING")
@@ -2630,6 +2635,7 @@ class MainWindow(QWidget):
         self.send_button.setEnabled(True)
         if not ((self.agent_planning_worker and self.agent_planning_worker.isRunning()) or (self.agent_execution_worker and self.agent_execution_worker.isRunning())):
             self.stop_ai_button.setEnabled(False)
+        self.stop_ai_button.hide()
         self.chat_input.setEnabled(True)
         self.chat_input.setFocus()
         self.ai_worker = None
@@ -2725,6 +2731,7 @@ class MainWindow(QWidget):
         self._streaming = False
         self.send_button.setEnabled(True)
         self.stop_ai_button.setEnabled(False)
+        self.stop_ai_button.hide()
         self.chat_input.setEnabled(True)
         self.chat_input.setFocus()
         self.fast_worker = None
@@ -2788,6 +2795,7 @@ class MainWindow(QWidget):
         self.task_plan_button.setEnabled(False)
         self.agent_stop_button.setEnabled(True)
         self.stop_ai_button.setEnabled(True)
+        self.stop_ai_button.show()
         self.status.setText("NOVA is preparing a safe task plan...")
         self._set_orb_state("thinking")
         self.agent_planning_worker = AgentPlanningWorker(task, self)
@@ -2850,6 +2858,7 @@ class MainWindow(QWidget):
         self.task_plan_button.setEnabled(True)
         if not ((self.agent_execution_worker and self.agent_execution_worker.isRunning()) or (self.ai_worker and self.ai_worker.isRunning())):
             self.stop_ai_button.setEnabled(False)
+            self.stop_ai_button.hide()
             self.agent_stop_button.setEnabled(False)
 
     def on_agent_step_progress(self, index, total, description):
@@ -2881,6 +2890,7 @@ class MainWindow(QWidget):
         self.agent_pause_button.setEnabled(False)
         if not (self.ai_worker and self.ai_worker.isRunning()):
             self.stop_ai_button.setEnabled(False)
+        self.stop_ai_button.hide()
         self.agent_stop_button.setEnabled(False)
         self.status.setText("")
         self._set_orb_state("idle")
@@ -3448,6 +3458,7 @@ class MainWindow(QWidget):
         self.code_project_stop_button.setEnabled(False)
         if not (self.ai_worker and self.ai_worker.isRunning()):
             self.stop_ai_button.setEnabled(False)
+        self.stop_ai_button.hide()
 
     def on_code_project_failed(self, message):
         self.code_project_status.setText("Project generation failed.")

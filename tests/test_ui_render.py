@@ -139,24 +139,28 @@ def test_the_tools_tab_scrolls_instead_of_squeezing():
         app.processEvents()
 
 
-def test_the_hero_panel_does_not_border_its_own_copy():
-    """A stylesheet set on a container also lands on its children.
+def test_the_assistant_page_has_no_banner_and_no_button_row():
+    """Minimal means less on screen, not fewer features.
 
-    The hero set a 1px border on itself, and Qt drew that border around every
-    line of the copy inside it: three thin boxes across the first screen the
-    user sees. Scoping the rule to the panel by name is the fix, and this keeps
-    it scoped.
+    The three-line slogan and the four-button row were the loudest things on the page
+    whose job is the conversation. The state line stays, because it says something
+    true; everything else moved to the menu or to plain words.
     """
-    from PySide6.QtWidgets import QWidget
+    from PySide6.QtWidgets import QPushButton, QWidget
 
     app, window = _open_window()
     try:
         window.tabs.setCurrentWidget(window.chat_tab)
         app.processEvents()
-        hero = window.chat_tab.findChild(QWidget, "hero")
-        assert hero is not None
-        assert hero.styleSheet().lstrip().startswith("#hero"), hero.styleSheet()
-        assert "border: 1px solid" in hero.styleSheet()
+        assert window.chat_tab.findChild(QWidget, "hero") is None, "the banner came back"
+        assert window.orb_status_label.isVisibleTo(window.chat_tab)
+
+        visible_buttons = [button for button in window.chat_tab.findChildren(QPushButton)
+                           if button.isVisibleTo(window.chat_tab)]
+        labels = [button.text() for button in visible_buttons]
+        assert "Send" in labels
+        assert "Screenshot" not in labels, "a screenshot is a sentence, not a button"
+        assert len(visible_buttons) <= 3, labels
     finally:
         window.close()
         app.processEvents()
