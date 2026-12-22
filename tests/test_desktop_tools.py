@@ -17,7 +17,7 @@ def test_every_tool_declares_a_risk_and_a_schema():
 
 def test_chat_registry_is_read_only_only():
     names = [spec["name"] for spec in build_desktop_registry(include_actions=False).schemas()]
-    assert names == ["list_windows", "system_diagnostic"]
+    assert names == ["list_windows", "read_screen", "system_diagnostic"]
     for name in names:
         spec = next(item for item in DESKTOP_TOOLS if item.name == name)
         assert spec.risk is Risk.READ_ONLY

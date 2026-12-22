@@ -217,6 +217,16 @@ jobs:
             Windows installer for NOVA, built by GitHub Actions on `windows-latest`
             with Python 3.12, after the full test suite passed.
 
+            **What changed in this build (0.21.0)**
+
+            - **NOVA can read your screen.** Ask what is on it, what an error says, or
+              what you are looking at, and it takes one look and answers in words. It
+              reads the text with Windows' own OCR engine, so it needs no extra key and
+              works offline. The picture is held in memory for that one answer and then
+              dropped; nothing is saved and nothing is uploaded unless a key that can see
+              images is connected, in which case the picture goes to that provider for
+              the same single answer.
+
             **What changed in this build (0.20.2)**
 
             - **The installer builds again.** A leftover block of the old model-download

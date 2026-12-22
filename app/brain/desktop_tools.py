@@ -82,6 +82,13 @@ def _validate_click(args: Mapping[str, Any]) -> Mapping[str, Any]:
     return {"x": x, "y": y, "double": bool(args.get("double", False))}
 
 
+def _validate_screen_question(args: Mapping[str, Any]) -> Mapping[str, Any]:
+    question = str(args.get("question", "") or "").strip()
+    if len(question) > 300:
+        raise ValueError("The question about the screen is limited to 300 characters.")
+    return {"question": question}
+
+
 def _validate_diagnostic(args: Mapping[str, Any]) -> Mapping[str, Any]:
     command = " ".join(_required_text(args, "command", 60).lower().split())
     if command not in READ_ONLY_COMMANDS:
@@ -118,6 +125,15 @@ def _click(x: int, y: int, double: bool = False) -> str:
     return desktop_automation.click_screen(x, y, double)
 
 
+def _read_screen(question: str = "") -> str:
+    from app.intelligence import screen_reader
+
+    result = screen_reader.read_screen(question)
+    answer = str(result.get("answer", "")).strip()[:2000]
+    note = str(result.get("note", "")).strip()
+    return answer + ("\n(" + note + ")" if note else "")
+
+
 def _diagnostic(command: str) -> str:
     return run_read_only_diagnostic(command)
 
@@ -131,6 +147,24 @@ DESKTOP_TOOLS: tuple[ToolSpec, ...] = (
         validate=_validate_no_arguments,
         handler=_list_windows,
         parameters={"type": "object", "properties": {}},
+    ),
+    ToolSpec(
+        name="read_screen",
+        description=("Read what is on the screen right now and say it in words. Use it "
+                     "when he asks what is on his screen, what an error says, or what he "
+                     "is looking at."),
+        risk=Risk.READ_ONLY,
+        validate=_validate_screen_question,
+        handler=_read_screen,
+        parameters={
+            "type": "object",
+            "properties": {
+                "question": {
+                    "type": "string",
+                    "description": "What to look for on the screen. Leave empty for a summary.",
+                }
+            },
+        },
     ),
     ToolSpec(
         name="system_diagnostic",

@@ -28,6 +28,7 @@ ACTION_HINTS = (
     "open", "launch", "start", "show me", "list", "focus", "switch", "close",
     "type", "press", "click", "run", "check", "what windows", "which windows",
     "diagnostic", "systeminfo", "ipconfig", "tasklist", "hostname", "whoami",
+    "screen", "on my screen", "looking at", "this error",
 )
 
 
