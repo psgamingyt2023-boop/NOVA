@@ -78,3 +78,40 @@ def test_the_dialog_fills_itself_from_the_clipboard():
     assert dialog.paste_from_clipboard() is False
     assert "starts with gsk_" in dialog.note.text()
     dialog.close()
+
+
+def test_an_answer_that_is_only_thinking_is_treated_as_no_answer():
+    """gpt-oss thinks in a separate field. If the budget is eaten by thinking, the
+    visible content is empty, and an empty reply must not reach the window as a
+    blank answer: it has to count as a failure so the next model is tried."""
+    import json as _json
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    from app.intelligence import providers
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):                                     # noqa: N802
+            length = int(self.headers.get("Content-Length") or 0)
+            self.rfile.read(length)
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            for piece in ({"reasoning": "thinking hard"}, {"reasoning": "still thinking"}):
+                self.wfile.write(b"data: " + _json.dumps(
+                    {"choices": [{"delta": piece}]}).encode() + b"\n\n")
+            self.wfile.write(b"data: [DONE]\n\n")
+            self.wfile.flush()
+
+        def log_message(self, *args):
+            return
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        with __import__("pytest").raises(providers.ProviderRequestError):
+            providers.stream_openai_compatible(
+                "http://127.0.0.1:%d/openai/v1" % server.server_address[1],
+                "gsk_test", "openai/gpt-oss-120b", "hello")
+    finally:
+        server.shutdown()
