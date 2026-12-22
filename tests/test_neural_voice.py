@@ -7,8 +7,11 @@ from app.voice import neural_voice
 
 
 def test_the_voice_list_leads_with_indian_english():
-    assert neural_voice.VOICES[0][0] == "en-IN-PrabhatNeural"
-    assert neural_voice.DEFAULT_VOICE == "en-IN-PrabhatNeural"
+    # Section 6 of his spec: a natural female Indian English voice. Neerja is that
+    # voice, and Prabhat stays in the list for the male register.
+    assert neural_voice.VOICES[0][0] == "en-IN-NeerjaNeural"
+    assert neural_voice.DEFAULT_VOICE == "en-IN-NeerjaNeural"
+    assert "en-IN-PrabhatNeural" in [entry[0] for entry in neural_voice.VOICES]
     assert all(entry[0] and entry[1] for entry in neural_voice.VOICES)
 
 

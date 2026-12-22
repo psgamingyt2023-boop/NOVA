@@ -5499,8 +5499,8 @@ class MainWindow(QWidget):
             return
         choice = self.voice_preference.currentData()
         if choice == "neural":
-            text = ("The neural voice needs the internet and no key. If it cannot reach "
-                    "it, NOVA says so and speaks with the offline voice.")
+            text = ("Neerja, Indian English and female, needs the internet and no key. "
+                    "If it cannot reach it, NOVA says so and speaks with the offline voice.")
         elif choice == "piper":
             text = "The offline voice works with no internet and no key."
         elif choice == "elevenlabs":
@@ -6218,21 +6218,24 @@ class MainWindow(QWidget):
         voice_row = QHBoxLayout()
         voice_row.addWidget(QLabel("Voice"))
         self.voice_preference = QComboBox()
-        self.voice_preference.addItem("Neural · online · no key", "neural")
-        self.voice_preference.addItem("Piper · male · offline", "piper")
+        self.voice_preference.addItem("Neerja · Indian English · female · online", "neural")
+        self.voice_preference.addItem("Offline voice · male · no internet", "piper")
         self.voice_preference.addItem("Windows male voice", "masculine")
         if elevenlabs_configured():
             self.voice_preference.addItem("ElevenLabs · cloud", "elevenlabs")
-        saved_voice = self.settings.value("voice/output_preference", "piper", str)
-        if not self.settings.value("voice/piper_default_migrated", False, bool):
-            saved_voice = "piper"
+        # The spec asks for a female Indian English voice, so the neural voice is the
+        # default now. The offline voice is still one choice away, and it is still what
+        # speaks when the neural voice cannot be reached.
+        saved_voice = self.settings.value("voice/output_preference", "neural", str)
+        if not self.settings.value("voice/neural_default_v1", False, bool):
+            saved_voice = "neural"
             self.settings.setValue("voice/output_preference", saved_voice)
-            self.settings.setValue("voice/piper_default_migrated", True)
+            self.settings.setValue("voice/neural_default_v1", True)
         allowed_voices = ["neural", "piper", "masculine"]
         if elevenlabs_configured():
             allowed_voices.append("elevenlabs")
         if saved_voice not in allowed_voices:
-            saved_voice = "piper"
+            saved_voice = "neural"
             self.settings.setValue("voice/output_preference", saved_voice)
         saved_index = self.voice_preference.findData(saved_voice)
         if saved_index >= 0:
@@ -7011,9 +7014,15 @@ class MainWindow(QWidget):
             # for his next command.
             self.voice_worker.set_speech_active(True, text)
         try:
+            preference = self.voice_preference.currentData()
+            # A Windows SAPI name must never reach the online voice; it would reject it
+            # and the reply would fall back to the offline voice for no visible reason.
+            from app.voice.speaker import voice_id_for
+
+            voice_id = voice_id_for(
+                preference, self.settings.value("voice/windows_voice_id", "", str) or "")
             worker = SpeechWorker(
-                text, self.voice_preference.currentData(), self,
-                voice_id=self.settings.value("voice/windows_voice_id", "", str) or "")
+                text, preference, self, voice_id=voice_id)
         except Exception as error:                             # noqa: BLE001
             # A voice that cannot even start must not leave the microphone quiet: that
             # is the "it greets me and then stops hearing me" fault.

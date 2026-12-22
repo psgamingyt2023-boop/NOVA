@@ -20,11 +20,12 @@ import time
 from pathlib import Path
 from typing import Callable, Optional
 
-# Indian English, male, the register he already talks to. The list is what the picker
-# offers; the first is the default.
+# Indian English. The first is the default, and it is the voice his spec asks for:
+# section 6 wants a natural female Indian English voice. The list is what the picker
+# offers; Prabhat stays one click away for the male register.
 VOICES = (
-    ("en-IN-PrabhatNeural", "Prabhat · Indian English · male"),
     ("en-IN-NeerjaNeural", "Neerja · Indian English · female"),
+    ("en-IN-PrabhatNeural", "Prabhat · Indian English · male"),
     ("en-GB-RyanNeural", "Ryan · British English · male"),
     ("en-US-GuyNeural", "Guy · American English · male"),
 )

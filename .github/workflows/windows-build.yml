@@ -217,6 +217,16 @@ jobs:
             Windows installer for NOVA, built by GitHub Actions on `windows-latest`
             with Python 3.12, after the full test suite passed.
 
+            **What changed in this build (0.21.2)**
+
+            - **NOVA speaks with Neerja.** Indian English, female, natural: the voice the
+              spec asks for, and now the default. The offline voice and the Windows voices
+              are still in the list, one click away in Settings, and the offline voice is
+              still what speaks when the online one cannot be reached.
+            - **A Windows voice name no longer breaks the online voice.** The Windows
+              voice setting was being passed to the online voice, which rejects names like
+              that and quietly fell back to the offline voice. Fixed.
+
             **What changed in this build (0.21.1)**
 
             - **The orb hears you.** While NOVA listens, the ring around it moves with

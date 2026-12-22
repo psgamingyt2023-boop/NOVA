@@ -126,6 +126,19 @@ class VoiceWarmupWorker(QThread):
             self.failed.emit(str(error)[:500])
 
 
+def voice_id_for(preference: str, saved_id: str = "") -> str:
+    """Which voice name to hand the speech worker, given the chosen output.
+
+    `saved_id` is a Windows SAPI name from Settings. Only the Windows path can use
+    one: the online voice takes names like en-IN-NeerjaNeural, and handing it
+    "Microsoft David Desktop" makes it fail and fall back. So the online path is
+    always asked for its own default voice.
+    """
+    if str(preference or "").strip() == "neural":
+        return ""
+    return str(saved_id or "").strip()
+
+
 class SpeechWorker(QThread):
     failed = Signal(str)
     # Said once when the neural voice could not be used, so the UI can show why the
