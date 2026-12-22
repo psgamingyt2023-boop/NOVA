@@ -834,6 +834,37 @@ def stream_chat(prompt, history=None, on_delta=None):
 GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/models/"
 
 
+def verify_groq_key(api_key, timeout=12, base_url="https://api.groq.com/openai/v1/models"):
+    """One real call to Groq with this key. (ok, sentence a person can read).
+
+    Saving a key is not the same as the key working: a typo, an expired key or a
+    revoked one all look identical until something is asked. This asks.
+    """
+    import urllib.error
+    import urllib.request
+
+    key = str(api_key or "").strip()
+    if not key:
+        return False, "There was no key in the box."
+    request = urllib.request.Request(
+        base_url,
+        headers={"Authorization": "Bearer " + key, "User-Agent": "NOVA/1.0"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            if response.status == 200:
+                return True, "The key works. NOVA can answer now."
+            return False, "Groq answered %d instead of 200." % response.status
+    except urllib.error.HTTPError as error:
+        if error.code in (401, 403):
+            return False, ("Groq refused that key (%d). It may be mistyped, revoked or "
+                           "expired; make a new one at console.groq.com/keys." % error.code)
+        return False, "Groq answered %d, so the key could not be checked." % error.code
+    except Exception as error:                                 # noqa: BLE001
+        return False, ("The check could not reach Groq: %s. The key is saved; it will be "
+                       "used when the network is back." % error)
+
+
 def ping_each(timeout=8):
     """Ask every configured provider separately, and keep each answer.
 

@@ -96,3 +96,21 @@ def test_the_status_dict_this_window_reads_is_the_one_providers_returns():
     state = provider_status()
     for key in ("cloud_configured", "local_brain_ready", "groq_configured"):
         assert key in state
+
+
+def test_a_copied_groq_key_is_already_in_the_box():
+    """Copy on the web page, press Add key, press OK. No second paste."""
+    from PySide6.QtWidgets import QApplication
+
+    app, window = _window()
+    try:
+        clipboard = QApplication.clipboard()
+        clipboard.setText("gsk_" + "a" * 52)
+        assert window.clipboard_key() == "gsk_" + "a" * 52
+
+        clipboard.setText("some other thing I copied")
+        assert window.clipboard_key() == "", "only a key-shaped string is offered"
+        clipboard.clear()
+    finally:
+        window.close()
+        app.processEvents()

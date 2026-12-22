@@ -1249,20 +1249,22 @@ class MainWindow(QWidget):
     def clear_gemini_key(self):
         self._clear_key("GEMINI_API_KEY", "Gemini")
 
+    def clipboard_key(self):
+        """A Groq key already on the clipboard, so he does not have to paste twice."""
+        from app.ui.key_dialog import clipboard_key as _clipboard_key
+
+        return _clipboard_key()
+
     def configure_groq_key(self):
-        """Store a user-supplied Groq key in the OS credential vault."""
+        """Open the Groq page, take the key in one paste, then check it for real."""
+        from app.ui.key_dialog import GroqKeyDialog
+
         QDesktopServices.openUrl(QUrl("https://console.groq.com/keys"))
-        key, accepted = QInputDialog.getText(
-            self,
-            "Connect Groq",
-            "Create a free API key at console.groq.com/keys, then paste it here. "
-            "NOVA stores it in the Windows credential vault, not in its settings or files. "
-            "Free limits and model availability are controlled by Groq.",
-            QLineEdit.EchoMode.Password,
-        )
-        if not accepted:
+        dialog = GroqKeyDialog(self)
+        if dialog.exec() != GroqKeyDialog.DialogCode.Accepted:
             return
-        if not key.strip():
+        key = dialog.key()
+        if not key:
             QMessageBox.information(self, "No key entered", "No changes were made.")
             return
         try:
@@ -1270,19 +1272,23 @@ class MainWindow(QWidget):
         except RuntimeError as error:
             QMessageBox.warning(self, "Secure storage unavailable", str(error))
             return
+        # Saved is not the same as working. Ask Groq once, in the open.
+        from app.intelligence import providers as _providers
+
+        self.status.setText("Checking the key with Groq...")
+        ok, sentence = _providers.verify_groq_key(key)
+        if not ok:
+            QMessageBox.warning(self, "Groq key check", sentence)
+            self.status.setText(sentence)
+            return
+        QMessageBox.information(self, "Groq connected", sentence)
         self._change_setting("privacy/cloud_ai_consent", True)
         self.cloud_permission_button.setVisible(True)
         self.provider_label.setText("Groq cloud brain connected · automatic replies")
         self.groq_setup_button.setVisible(False)
         if hasattr(self, "_refresh_key_rows"):
             self._refresh_key_rows()
-        self.status.setText("Groq credential saved securely · automatic routing enabled.")
-        QMessageBox.information(
-            self,
-            "NOVA cloud brain connected",
-            "Sir, NOVA will now route chat and coding requests to Groq automatically. "
-            "No Google sign-in is needed. API usage follows your Groq free-plan limits.",
-        )
+        self.status.setText("Groq connected · answers come from the cloud in about a second.")
 
     def configure_gemini_key(self):
         """Store a user-supplied Gemini key in the OS credential vault."""
