@@ -1,5 +1,5 @@
 #define AppName "NOVA"
-#define AppVersion "0.20.1"
+#define AppVersion "0.20.2"
 #define AppPublisher "NOVA"
 
 [Setup]
@@ -38,7 +38,3 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 
 [Run]
 Filename: "{app}\NOVA.exe"; Description: "Launch NOVA"; Flags: postinstall nowait skipifsilent
-
-
-  end;
-end;

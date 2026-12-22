@@ -1,2 +1,2 @@
 """One place that says which build this is, so a report can name it."""
-APP_VERSION = "0.20.1"
+APP_VERSION = "0.20.2"
