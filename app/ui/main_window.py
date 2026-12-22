@@ -6791,10 +6791,18 @@ class MainWindow(QWidget):
         self.voice_worker.status_changed.connect(self.voice_status.setText)
         self.voice_worker.wake_detected.connect(self.on_voice_wake)
         self.voice_worker.command_recognized.connect(self.on_voice_command)
+        self.voice_worker.level_changed.connect(self.on_voice_level)
         self.voice_worker.barge_in.connect(self.on_voice_barge_in)
         self.voice_worker.woke_on.connect(self.on_voice_woke_on)
         self.voice_worker.failed.connect(self.on_voice_failed)
         self.voice_worker.start()
+
+    def on_voice_level(self, level):
+        """His voice, handed to the orbs. Only the listening state draws it, so this
+        is safe to send all the time and needs no bookkeeping here."""
+        for orb in (getattr(self, "main_orb", None), getattr(self, "home_orb", None)):
+            if orb is not None and hasattr(orb, "set_input_level"):
+                orb.set_input_level(level)
 
     def on_voice_finished(self):
         self.voice_worker = None

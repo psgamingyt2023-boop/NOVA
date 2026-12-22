@@ -106,6 +106,8 @@ class OrbCanvas(QWidget):
         self._target = QColor(*self.STATE_COLORS["idle"])
         self._burst = 0.0          # 1.0 the instant the state changes, down to 0
         self._gyro = 0.0           # the edge-on ring's own angle
+        self._input_level = 0.0    # his voice, as measured by the listener
+        self._shown_level = 0.0    # the same number, smoothed so it never flickers
 
     # -- state ------------------------------------------------------------
     def touch(self):
@@ -114,6 +116,15 @@ class OrbCanvas(QWidget):
         if self.presence < 1.0:
             self.presence = 1.0
             self.update()
+
+    def set_input_level(self, level):
+        """How loud he is right now, 0..1. Only listening draws it, so a stale
+        number left over from the last time cannot move the orb while it thinks."""
+        try:
+            level = float(level)
+        except (TypeError, ValueError):
+            return
+        self._input_level = max(0.0, min(1.0, level))
 
     def set_state(self, state):
         state = str(state).strip().lower()
@@ -178,6 +189,10 @@ class OrbCanvas(QWidget):
             shape = self.STATE_SHAPE.get(self.state, self.STATE_SHAPE["idle"])
             self._spin = (self._spin + dt * speed * 26.0 * float(shape["spin"])) % 360.0
             self._gyro = (self._gyro - dt * speed * 9.0) % 360.0
+            # His voice is measured twelve times a second and drawn sixty: without
+            # this the ring would step. Fast up, slower down, so it follows a word.
+            follow = min(1.0, dt * (26.0 if self._input_level > self._shown_level else 9.0))
+            self._shown_level += (self._input_level - self._shown_level) * follow
             if self._burst > 0.0:
                 self._burst = max(0.0, self._burst - dt / self.BURST_SECONDS)
             # Presence: full while anything is happening, easing down after a
@@ -301,6 +316,35 @@ class OrbCanvas(QWidget):
             painter.drawLine(QPointF(x1, y1), QPointF(x2, y2))
         painter.setPen(Qt.PenStyle.NoPen)
 
+    def _paint_input_wave(self, painter, cx, cy, orbit_r, r, g, b, size):
+        """While it listens: bars around the ring that move with his voice.
+
+        Unlike the speaking wave, these lengths come from the microphone, so a
+        silent room is a flat ring and a word pushes it out. That is the whole
+        point: he can see it hearing him before it answers.
+        """
+        level = self._shown_level
+        if level <= 0.004:
+            return
+        bars = 46
+        painter.setPen(Qt.PenStyle.NoPen)
+        for index in range(bars):
+            angle = (index / bars) * 2.0 * math.pi
+            jitter = 0.55 + 0.45 * math.sin(self.phase * 3.1 + index * 1.7)
+            strength = level * jitter
+            length = orbit_r * (0.02 + 0.26 * strength)
+            inner = orbit_r * 1.04
+            x1 = cx + math.cos(angle) * inner
+            y1 = cy + math.sin(angle) * inner
+            x2 = cx + math.cos(angle) * (inner + length)
+            y2 = cy + math.sin(angle) * (inner + length)
+            alpha = int(60 + 175 * min(1.0, strength * 1.6))
+            painter.setPen(QPen(QColor(min(255, r + 30), min(255, g + 20), 255, alpha),
+                                max(1.2, size * 0.006), Qt.PenStyle.SolidLine,
+                                Qt.PenCapStyle.RoundCap))
+            painter.drawLine(QPointF(x1, y1), QPointF(x2, y2))
+        painter.setPen(Qt.PenStyle.NoPen)
+
     def _paint_shockwave(self, painter, cx, cy, orbit_r, size):
         """The moment the state changes: a ring and a set of short rays leaving it."""
         if self._burst <= 0.0:
@@ -345,7 +389,9 @@ class OrbCanvas(QWidget):
             # A talking pulse, four beats a second, never a jitter.
             nucleus_r *= 1.0 + 0.12 * math.sin(self.phase * 4.0)
         elif state == "listening":
-            nucleus_r *= 1.0 + 0.07 * math.sin(self.phase * 2.4)
+            # The core swells with his actual voice, not with a timer.
+            nucleus_r *= (1.0 + 0.07 * math.sin(self.phase * 2.4)
+                          + 0.55 * self._shown_level)
         elif state == "thinking":
             # Thinking breathes faster and shallower: it reads as busy, not calm.
             nucleus_r *= 1.0 + 0.05 * math.sin(self.phase * 6.0)
@@ -402,6 +448,9 @@ class OrbCanvas(QWidget):
                                     max(1.0, size * 0.006)))
                 painter.drawEllipse(QRectF(cx - ring_r, cy - ring_r,
                                            ring_r * 2, ring_r * 2))
+
+        if state == "listening":
+            self._paint_input_wave(painter, cx, cy, orbit_r, r, g, b, size)
 
         # Breathing: the whole body swells by a percent and a half over about six
         # seconds. Slow enough that it is felt rather than watched.

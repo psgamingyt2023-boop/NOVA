@@ -14,6 +14,7 @@ import json
 import os
 import re
 import time
+from array import array
 
 from PySide6.QtCore import QSettings, QThread, Signal
 
@@ -73,6 +74,27 @@ def is_stop_phrase(phrase):
 def is_wake_phrase(phrase, wake_phrase=DEFAULT_WAKE_PHRASE):
     """Match the configured wake phrase plus the usual ASR misspellings."""
     return bool(wake_pattern(wake_phrase).search(normalize_phrase(phrase)))
+
+
+def block_level(audio: bytes) -> float:
+    """How loud one block of 16-bit mono audio is, on a 0..1 scale.
+
+    The orb draws this, so it has to mean something: 0 is silence, 1 is shouting.
+    A normal speaking voice lands around 0.15-0.45. Computed with the standard
+    library only, so it works the same on the machine that builds this and on his.
+    """
+    try:
+        samples = array("h")
+        samples.frombytes(audio[: len(audio) - (len(audio) % 2)])
+    except Exception:                                          # noqa: BLE001
+        return 0.0
+    if not samples:
+        return 0.0
+    total = 0
+    for sample in samples:
+        total += sample * sample
+    rms = (total / len(samples)) ** 0.5
+    return min(1.0, rms / 6000.0)
 
 
 class WakeGate:
@@ -155,6 +177,7 @@ class VoiceListener(QThread):
     # What NOVA actually heard when the wake word fired. Written to the audit log, so a
     # wake that should not have happened can be read rather than guessed at.
     woke_on = Signal(str)
+    level_changed = Signal(float)
 
     # NOVA's own voice suppresses the microphone so it cannot hear itself. If the
     # "it stopped talking" signal never arrives - a speech worker that dies, a player
@@ -373,6 +396,9 @@ class VoiceListener(QThread):
                         self._flush = False
 
                     audio = bytes(data)
+                    # One number per block (about twelve a second): his voice, for the
+                    # orb to draw. Nothing is stored and nothing leaves this process.
+                    self.level_changed.emit(block_level(audio))
                     if self.speech_suppressed():
                         # While NOVA speaks, only two things count: "nova stop" and
                         # the wake word. Both cut the voice off through barge_in.
