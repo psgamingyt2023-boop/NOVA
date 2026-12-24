@@ -41,6 +41,8 @@ class AIRequestWorker(QThread):
             router = ToolCallingRouter(NOVAEngineRouter(history=self.history))
             registry = build_desktop_registry(include_actions=True)
             self.brain = NOVABrain(router, tools=registry)
+            # The conversation so far, so an action turn is not an amnesiac turn.
+            self.brain.seed_conversation("desktop-chat", self.history)
             result = self.brain.respond(
                 BrainRequest(
                     self.prompt,

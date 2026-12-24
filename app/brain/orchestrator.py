@@ -79,6 +79,23 @@ class NOVABrain:
     def reset_stop(self) -> None:
         self._stop.clear()
 
+    def seed_conversation(self, conversation_id: str,
+                          messages: Sequence[Mapping[str, Any]]) -> None:
+        """Give the loop the recent conversation before it starts.
+
+        Without this, an action turn reached the model with only the identity line and
+        the current sentence, so "open it" or "do that again" had nothing to point at,
+        and NOVA read as if it had forgotten the last thing he said.
+        """
+        history = self._history.setdefault(conversation_id, [])
+        if not history:
+            history.append({"role": "system", "content": self.SYSTEM_IDENTITY})
+        for message in list(messages or [])[-10:]:
+            role = message.get("role") if isinstance(message, Mapping) else None
+            content = message.get("content") if isinstance(message, Mapping) else None
+            if role in ("user", "assistant") and isinstance(content, str) and content.strip():
+                history.append({"role": role, "content": content[:4000]})
+
     def clear_conversation(self, conversation_id: str) -> None:
         self._history.pop(conversation_id, None)
 

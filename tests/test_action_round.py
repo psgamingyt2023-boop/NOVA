@@ -175,3 +175,30 @@ def test_a_missing_wake_model_does_not_claim_a_listener_exists(tmp_path, monkeyp
         assert "wake-word model is not" in window.voice_status.text()
     finally:
         window.close()
+
+
+def test_an_action_turn_carries_the_conversation_so_far():
+    """The action path used to reach the model with only the identity line and the
+    current sentence, so "open it" had nothing to point at."""
+    from app.brain import NOVABrain
+
+    seen = {}
+
+    class Router:
+        def complete(self, role, messages, tools):
+            from app.brain.contracts import ModelResponse
+
+            seen["messages"] = [dict(m) for m in messages]
+            return ModelResponse(text="fine")
+
+    brain = NOVABrain(Router(), tools=None)
+    brain.seed_conversation("desktop-chat", [
+        {"role": "user", "content": "which browser do I use"},
+        {"role": "assistant", "content": "Chrome, sir."},
+    ])
+    from app.brain import BrainRequest
+
+    brain.respond(BrainRequest("open it", conversation_id="desktop-chat", channel="chat"))
+    roles = [message["role"] for message in seen["messages"]]
+    assert roles[:4] == ["system", "user", "assistant", "user"]
+    assert seen["messages"][1]["content"] == "which browser do I use"
