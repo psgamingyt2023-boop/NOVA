@@ -162,3 +162,16 @@ def test_a_pending_action_is_asked_about_not_reported_as_a_failure():
     source = inspect.getsource(worker.AIRequestWorker)
     assert "needs_approval.emit" in source
     assert "desktop task tab" not in source
+
+
+def test_a_missing_wake_model_does_not_claim_a_listener_exists(tmp_path, monkeypatch):
+    """The old message said "using the fallback listener" and started nothing."""
+    window = _window(tmp_path, monkeypatch)
+    try:
+        window._enable_fallback_listener()
+        assert window.settings.value("voice/wake_fallback", True, bool) is False
+        assert "fallback listener" not in window.status.text()
+        assert window.voice_enabled.isChecked() is False
+        assert "wake-word model is not" in window.voice_status.text()
+    finally:
+        window.close()

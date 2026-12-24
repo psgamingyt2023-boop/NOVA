@@ -474,8 +474,24 @@ class MainWindow(QWidget):
         return False
 
     def _enable_fallback_listener(self):
-        self.settings.setValue("voice/wake_fallback", True)
-        self.status.setText("Wake phrase model missing · using the fallback listener")
+        """No wake model, so say so and stop claiming a listener exists.
+
+        This used to set a flag and print "using the fallback listener" while starting
+        nothing at all, so "Hey NOVA" did nothing and the status line said otherwise.
+        """
+        self.settings.setValue("voice/wake_fallback", False)
+        try:
+            self.voice_enabled.setChecked(False)
+        except AttributeError:
+            pass
+        self.status.setText("Wake word unavailable · the offline model is not installed")
+        try:
+            self.voice_status.setText(
+                "NOVA cannot hear 'Hey NOVA' yet: the offline wake-word model is not "
+                "installed. Open Voice settings and press the download button, then "
+                "tick Listen for the wake word.")
+        except AttributeError:
+            pass
 
     def _enable_text_replies(self):
         self.settings.setValue("voice/speak_replies", False)
