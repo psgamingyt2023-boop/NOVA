@@ -217,6 +217,26 @@ jobs:
             Windows installer for NOVA, built by GitHub Actions on `windows-latest`
             with Python 3.12, after the full test suite passed.
 
+            **What changed in this build (0.22.0)**
+
+            - **NOVA does things now.** The chat window had no tools that change the PC, so
+              "open chrome" or "play something" got a paragraph instead of an action. The
+              action tools are wired in, NOVA asks once in the same window ("May I open
+              chrome?"), and does exactly that when you say yes.
+            - **Any command counts as a command.** The old gate recognised a handful of
+              phrases, so most instructions took the plain chat path where nothing can be
+              done. Every command verb starts the action path now.
+            - **It can open the apps you actually have.** The app tool used to know six
+              built-in Windows tools. It now opens any installed app by the name you say,
+              read from your Start Menu shortcuts.
+            - **The model is told it has hands.** The tool list is in the system message and
+              a tool call is the way to ask permission, instead of the model answering
+              "I can't see your screen" with a screen reader sitting in the request.
+            - **A rate-limited request waits and tries once more** instead of failing in
+              your face.
+            - **The cloud consent question no longer swallows a message.** It defaults to
+              yes, and if you say no NOVA says so instead of going quiet.
+
             **What changed in this build (0.21.2)**
 
             - **NOVA speaks with Neerja.** Indian English, female, natural: the voice the

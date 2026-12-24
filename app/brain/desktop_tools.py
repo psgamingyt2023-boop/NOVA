@@ -35,11 +35,28 @@ def _required_text(args: Mapping[str, Any], key: str, limit: int) -> str:
 
 # -- validators -------------------------------------------------------------
 def _validate_open_app(args: Mapping[str, Any]) -> Mapping[str, Any]:
-    target = _required_text(args, "target", 40).lower()
+    """A built-in Windows tool, a known folder, or an app he actually has installed.
+
+    The installed apps are read from the Start Menu shortcuts, which is the same list
+    the Start menu shows, so "open chrome" reaches Chrome and not a model's guess.
+    Anything else is refused with the list, because opening the wrong program is
+    worse than asking again.
+    """
+    target = _required_text(args, "target", 60).lower()
     allowed = set(windows_actions.APP_COMMANDS) | set(windows_actions.FOLDER_NAMES)
-    if target not in allowed:
-        raise ValueError("Allowed targets: " + ", ".join(sorted(allowed)))
-    return {"target": target}
+    if target in allowed:
+        return {"target": target}
+    try:
+        from app.platform.app_index import resolve_app
+
+        if resolve_app(target):
+            return {"target": target}
+    except Exception:                                          # noqa: BLE001
+        pass
+    raise ValueError(
+        "That is not a built-in tool, a known folder, or an installed app. Built in: "
+        + ", ".join(sorted(allowed))
+    )
 
 
 def _validate_open_website(args: Mapping[str, Any]) -> Mapping[str, Any]:
@@ -98,7 +115,16 @@ def _validate_diagnostic(args: Mapping[str, Any]) -> Mapping[str, Any]:
 
 # -- handlers ---------------------------------------------------------------
 def _open_app(target: str) -> str:
-    return windows_actions.open_allowed_target(target)
+    allowed = set(windows_actions.APP_COMMANDS) | set(windows_actions.FOLDER_NAMES)
+    if target in allowed:
+        return windows_actions.open_allowed_target(target)
+    from app.platform.windows_actions import open_app_by_name
+
+    sentence = open_app_by_name(target)
+    if not sentence:
+        raise ValueError("That app is not installed, or its shortcut is not in the "
+                         "Start Menu.")
+    return sentence
 
 
 def _open_website(address: str) -> str:
@@ -187,7 +213,8 @@ DESKTOP_TOOLS: tuple[ToolSpec, ...] = (
     ),
     ToolSpec(
         name="open_app",
-        description="Open an allowlisted Windows app or a known user folder.",
+        description=("Open any app installed on this PC by the name he said, or a known "
+                     "user folder. Plain names: chrome, spotify, notepad, downloads."),
         risk=Risk.REVERSIBLE,
         validate=_validate_open_app,
         handler=_open_app,
@@ -196,7 +223,7 @@ DESKTOP_TOOLS: tuple[ToolSpec, ...] = (
             "properties": {
                 "target": {
                     "type": "string",
-                    "enum": sorted(set(windows_actions.APP_COMMANDS) | set(windows_actions.FOLDER_NAMES)),
+                    "description": "The app or folder name, for example chrome or downloads.",
                 }
             },
             "required": ["target"],

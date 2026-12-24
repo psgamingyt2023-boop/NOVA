@@ -1354,10 +1354,18 @@ class MainWindow(QWidget):
             "provider. Local PC files and microphone audio are not sent automatically. Provider "
             "free-tier limits and charges depend on the service. You can revoke this permission "
             "using the Disable cloud AI permission control.",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
-            QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.Yes,
         )
         if answer != QMessageBox.StandardButton.Yes:
+            # Saying no is allowed. Being ignored is not: the question he just asked
+            # used to vanish with no answer and no explanation.
+            self._append_chat(
+                "NOVA",
+                "You have cloud AI switched off, sir, so I cannot answer that one. "
+                "Press the cloud permission button in the top bar when you want it back on."
+            )
+            self.status.setText("Cloud AI is off · nothing was sent")
             return False
         self._change_setting("privacy/cloud_ai_consent", True)
         self.cloud_permission_button.setVisible(True)
@@ -2418,6 +2426,7 @@ class MainWindow(QWidget):
             self.ai_worker = AIRequestWorker(request_prompt, self.chat_history[:-1], self)
             self.ai_worker.completed.connect(self.on_ai_completed)
             self.ai_worker.failed.connect(self.on_ai_failed)
+            self.ai_worker.needs_approval.connect(self.on_ai_needs_approval)
             self.ai_worker.finished.connect(self.on_ai_finished)
             self.ai_worker.start()
         else:
@@ -2624,6 +2633,82 @@ class MainWindow(QWidget):
         self.orb_status_label.setText("READY · RESPONSE COMPLETE")
         self._set_orb_state("idle")
         self._speak_unless_stopped(answer, self.ai_worker)
+
+    APPROVAL_WORDS = {
+        "open_app": "open {target}",
+        "open_website": "open {address}",
+        "focus_window": "bring {title} to the front",
+        "send_hotkey": "press {name}",
+        "type_text": "type into your window",
+        "click_screen": "click at {x}, {y}",
+    }
+
+    def _describe_call(self, call):
+        """One plain phrase for a pending action, in the words he would use."""
+        template = self.APPROVAL_WORDS.get(call.name)
+        arguments = dict(getattr(call, "arguments", {}) or {})
+        if not template:
+            return call.name.replace("_", " ")
+        try:
+            return template.format(**arguments)
+        except (KeyError, IndexError):
+            return call.name.replace("_", " ")
+
+    def on_ai_needs_approval(self, calls, registry):
+        """Ask once, in this window, then do exactly what he said yes to.
+
+        The tool validators and the risk gate have already run, so what is asked here
+        is only the last step: his yes. Nothing runs without it.
+        """
+        calls = [call for call in (calls or []) if getattr(call, "name", "")]
+        if not calls:
+            self.on_ai_finished()
+            return
+        phrases = [self._describe_call(call) for call in calls]
+        question = ("May I " + " and ".join(phrases) + "?")
+        answer = QMessageBox.question(
+            self, "Do it?", question,
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.Yes,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            said = "As you said, sir. I did not do it."
+            self._append_chat("NOVA", said)
+            self.chat_history.append({"role": "assistant", "content": said})
+            self._save_chat()
+            if self.speak_replies.isChecked():
+                self.speak(said)
+            self.on_ai_finished()
+            return
+        done = []
+        for call in calls:
+            spec = registry.get(call.name)
+            if spec is None:
+                done.append("I do not have that action any more.")
+                continue
+            try:
+                arguments = spec.validate(call.arguments)
+                result = spec.handler(**dict(arguments))
+                sentence = str(result or "").strip() or "Done, sir."
+                done.append(sentence)
+                self._record_code_activity(call.name.replace("_", " ") + " · done")
+                try:
+                    self.audit.record(call.name, str(dict(arguments))[:200], "allow",
+                                      "chat-approval", detail=sentence[:200])
+                except Exception:                          # noqa: BLE001
+                    pass
+            except Exception as error:                     # noqa: BLE001
+                done.append("That failed: " + str(error)[:200])
+        said = " ".join(done).strip() or "Done, sir."
+        self._append_chat("NOVA", said)
+        self.chat_history.append({"role": "assistant", "content": said})
+        self.chat_history = self.chat_history[-12:]
+        self._save_chat()
+        self._set_orb_state("idle")
+        self.orb_status_label.setText("READY · ACTION DONE")
+        if self.speak_replies.isChecked():
+            self.speak(said)
+        self.on_ai_finished()
 
     def on_ai_failed(self, message):
         friendly = friendly_provider_error(message)

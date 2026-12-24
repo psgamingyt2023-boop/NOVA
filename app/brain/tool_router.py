@@ -15,12 +15,47 @@ transport function away.
 from __future__ import annotations
 
 import json
+import re
 import uuid
 from typing import Any, Callable, Mapping, Sequence
 
 from app.brain.contracts import ModelResponse, ModelRole, ToolCall
 from app.core.personality import SYSTEM_PERSONALITY
 from app.intelligence import providers
+
+# Why this block exists: the transports below sent only the personality text, so the
+# model was told who it is and never that it has hands. It answered "I can't open
+# Chrome" and "I can't see your screen" while a working tool for both was registered
+# in the same request. A model cannot use a tool it was not told it may use.
+TOOL_SYSTEM_RULES = (
+    "\n\nYou are running inside NOVA on the user's own Windows PC and you have the "
+    "tools listed in this request. When he asks for something a tool can do, call the "
+    "tool. You do have hands here: open_app, open_website, focus_window, type_text, "
+    "send_hotkey, click_screen, list_windows, read_screen and system_diagnostic all "
+    "work on his PC. For any of those, call the tool and let NOVA show him the yes or "
+    "no: asking him in words instead of calling the tool is a failure, and it is the "
+    "one mistake he notices most. Never claim an action happened unless the tool "
+    "returned a result. If a tool fails, say what it said. Keep answers short."
+)
+
+def tool_menu(tools: Sequence[Mapping[str, Any]]) -> str:
+    """A short, readable list of the tools in this request, for the system message.
+
+    The JSON schema tells a model what it may send; it does not convince it that it
+    can act. Naming each tool in the system message is what stopped the model from
+    answering "I can't see your screen" with read_screen in the same request.
+    """
+    lines = []
+    for entry in tools or []:
+        function = entry.get("function") if isinstance(entry, Mapping) else None
+        spec = function if isinstance(function, Mapping) else entry
+        name = str(spec.get("name", "") or "").strip()
+        if not name:
+            continue
+        description = " ".join(str(spec.get("description", "") or "").split())
+        lines.append("- " + name + (": " + description[:110] if description else ""))
+    return "\n\nTools you can call right now:\n" + "\n".join(lines) if lines else ""
+
 
 GEMINI_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models/"
 GROQ_ENDPOINT = "https://api.groq.com/openai/v1/chat/completions"
@@ -32,12 +67,48 @@ ACTION_HINTS = (
 )
 
 
+# The verbs that mean "do something", checked as the first word of the sentence or
+# straight after "please", "nova", or "can you". This list is the difference between
+# an assistant and a chatbot: a word missing here means NOVA answers a command with
+# a paragraph instead of doing it.
+IMPERATIVE_VERBS = frozenset("""
+open launch start close quit kill switch focus show list type press click scroll
+move copy paste cut rename delete remove create make write save search find google
+look check run execute play pause resume stop mute unmute set turn increase decrease
+lower raise remind schedule email send download install uninstall upload zip unzip
+extract convert screenshot capture lock sleep shutdown restart minimize maximize
+restore organise organize sort clean summarise summarize print backup refresh reload
+translate read scan diagnose drag double-click select highlight
+""".split())
+
+
 def looks_actionable(text: str) -> bool:
-    """Cheap gate so ordinary chat never pays for a tool-capable round trip."""
+    """Whether this turn could need a tool.
+
+    Wide on purpose. The old version matched a handful of phrases, so most commands
+    ("play something", "remind me at six", "find my resume") took the plain chat path,
+    where no tool exists and the only thing NOVA can do is talk about it. The cost of
+    being wrong here is one slower turn; the cost of being wrong the other way is an
+    assistant that will not act.
+    """
     value = " ".join(str(text or "").lower().split())
     if not value:
         return False
-    return any(hint in value for hint in ACTION_HINTS)
+    if any(hint in value for hint in ACTION_HINTS):
+        return True
+    words = re.findall(r"[a-z']+", value)
+    if not words:
+        return False
+    if words[0] in IMPERATIVE_VERBS:
+        return True
+    if len(words) > 1 and words[0] in ("please", "nova") and words[1] in IMPERATIVE_VERBS:
+        return True
+    if len(words) > 2 and words[0] in ("can", "could", "would", "will"):
+        if "you" in words[:3]:
+            index = words.index("you")
+            if len(words) > index + 1 and words[index + 1] in IMPERATIVE_VERBS:
+                return True
+    return False
 
 
 def _contents(messages: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
@@ -117,7 +188,8 @@ def gemini_transport(messages: Sequence[Mapping[str, Any]],
     if not key:
         raise providers.ProviderNotConfigured("GEMINI_API_KEY is not configured.")
     payload = {
-        "systemInstruction": {"parts": [{"text": SYSTEM_PERSONALITY}]},
+        "systemInstruction": {"parts": [{"text": SYSTEM_PERSONALITY + TOOL_SYSTEM_RULES
+                                                + tool_menu(tools)}]},
         "contents": _contents(messages),
         "tools": [{"functionDeclarations": _declarations(tools)}],
         "generationConfig": {"temperature": 0.3, "maxOutputTokens": 1400},
@@ -213,7 +285,8 @@ def groq_transport(messages: Sequence[Mapping[str, Any]],
     payload: dict[str, Any] = {
         "model": model,
         "messages": [
-            {"role": "system", "content": SYSTEM_PERSONALITY},
+            {"role": "system", "content": SYSTEM_PERSONALITY + TOOL_SYSTEM_RULES
+                                          + tool_menu(tools)},
             *_openai_messages(messages),
         ],
         "tools": _openai_tools(tools),
@@ -224,9 +297,26 @@ def groq_transport(messages: Sequence[Mapping[str, Any]],
     # gpt-oss models reason before they answer; keep that cheap on a free tier.
     if model.startswith("openai/gpt-oss"):
         payload["reasoning_effort"] = "low"
-    return providers._post_json(
-        GROQ_ENDPOINT, {"Authorization": "Bearer " + key}, payload,
-    )
+    try:
+        return providers._post_json(
+            GROQ_ENDPOINT, {"Authorization": "Bearer " + key}, payload,
+        )
+    except providers.ProviderRequestError as error:
+        # The free tier allows 8,000 tokens a minute, and a request with tools is a
+        # couple of thousand. Groq says how long to wait; wait that, once, then give
+        # the turn a second chance instead of showing him a rate-limit error.
+        text = str(error)
+        if "429" not in text and "rate_limit" not in text.lower():
+            raise
+        import re as _re
+        import time as _time
+
+        match = _re.search(r"try again in ([0-9.]+)\s*s", text)
+        wait = min(8.0, float(match.group(1)) + 0.4) if match else 3.0
+        _time.sleep(wait)
+        return providers._post_json(
+            GROQ_ENDPOINT, {"Authorization": "Bearer " + key}, payload,
+        )
 
 
 class ToolCallingRouter:

@@ -12,6 +12,9 @@ from app.intelligence.vision import read_screenshot
 class AIRequestWorker(QThread):
     completed = Signal(str, str)
     failed = Signal(str)
+    # One list of ToolCall objects and the registry they belong to, so the window can
+    # ask him and then run exactly the calls he said yes to.
+    needs_approval = Signal(object, object)
 
     def __init__(self, prompt, history=None, parent=None):
         super().__init__(parent)
@@ -36,9 +39,8 @@ class AIRequestWorker(QThread):
             # read-only desktop tools; anything that changes the PC stays in the
             # reviewed desktop task flow until approval is wired into this window.
             router = ToolCallingRouter(NOVAEngineRouter(history=self.history))
-            self.brain = NOVABrain(
-                router, tools=build_desktop_registry(include_actions=False)
-            )
+            registry = build_desktop_registry(include_actions=True)
+            self.brain = NOVABrain(router, tools=registry)
             result = self.brain.respond(
                 BrainRequest(
                     self.prompt,
@@ -49,13 +51,10 @@ class AIRequestWorker(QThread):
             if self._cancelled.is_set():
                 return
             if result.status == "approval_required":
-                names = ", ".join(
-                    call.name for call in result.pending_approvals
-                ) or "an action"
-                self.failed.emit(
-                    "NOVA needs your approval before it can continue: " + names
-                    + ". Use the desktop task tab for reviewed actions."
-                )
+                # He is asked, in the window he is already looking at, and the calls he
+                # approves are run from there. Before this, an action-shaped turn ended
+                # with a pointer to another tab and nothing happened.
+                self.needs_approval.emit(list(result.pending_approvals), registry)
                 return
             if result.status != "completed":
                 self.failed.emit(result.text or "NOVA could not complete the request.")
