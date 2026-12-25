@@ -10,6 +10,7 @@ from datetime import datetime, timedelta
 
 from PySide6.QtCore import (
     Qt, QUrl, QStandardPaths, QSettings, Signal, QTimer, QDateTime, QEvent, QBuffer, QIODevice,
+    QEasingCurve, QPropertyAnimation,
 )
 from PySide6.QtGui import (
     QDesktopServices, QFont, QPixmap, QIcon, QPainter, QTextCursor, QImage, QKeySequence,
@@ -93,6 +94,7 @@ from app.voice.listener import VoiceListener
 from app.voice.model_download import VoiceModelDownloadWorker, MODEL_NAME
 from app.voice.elevenlabs import elevenlabs_configured
 from app.voice.speaker import SpeechWorker, VoiceWarmupWorker, installed_windows_voices
+from app.ui.chat_view import ChatView
 from app.ui.orb_window import OrbCanvas
 from app.ui.theme import EmptyList, NOVAHeroPanel
 from app.agent.worker import AgentPlanningWorker, AgentExecutionWorker
@@ -577,7 +579,8 @@ class MainWindow(QWidget):
             QLabel#heading { color: #7FA6D6; font-size: 11px; letter-spacing: 2px; font-weight: 600; }
             QLineEdit, QPlainTextEdit { background: #0D192B; border: 1px solid #213B60; border-radius: 12px; padding: 11px; color: #F2F7FF; }
             QPushButton { background: #123D78; border: 1px solid #286BC0; border-radius: 11px; padding: 10px 16px; }
-            QPushButton:hover { background: #18549D; }
+            QPushButton:hover { background: #18549D; border-color: #3C86E0; }
+            QPushButton:pressed { background: #0E2E5C; border-color: #1F4F92; padding-top: 11px; padding-bottom: 9px; }
             QPushButton:disabled { color: #6B7B91; background: #101A29; border-color: #1B2A40; }
             /* No card around the content: the window is the frame. A border here
                drew a box around a single orb and one input, which is decoration. */
@@ -585,6 +588,13 @@ class MainWindow(QWidget):
             QTabBar::tab { background: #0A1221; color: #8298B8; padding: 10px 17px; margin-right: 5px; border-radius: 8px; }
             QTabBar::tab:selected { color: #EAF2FF; background: #123D78; }
             QListWidget, QTextBrowser { background: #08111F; border: 1px solid #1B2A40; border-radius: 10px; padding: 8px; }
+            QScrollArea#chatScroll, QWidget#chatCanvas { background: transparent; border: none; }
+            QFrame#bubbleNova { background: #0E1B2E; border: 1px solid #1B3355; border-radius: 14px; }
+            QFrame#bubbleMine { background: #12325C; border: 1px solid #2A5EA8; border-radius: 14px; }
+            QFrame#bubbleNova QLabel, QFrame#bubbleMine QLabel { background: transparent; border: none; }
+            QLabel#bubbleNovaName { color: #70BFFF; font-size: 11px; font-weight: 600; letter-spacing: 1px; }
+            QLabel#bubbleMineName { color: #9FB4D0; font-size: 11px; font-weight: 600; letter-spacing: 1px; }
+            QLabel#chatPlaceholder { color: #64789A; font-size: 13px; padding: 26px 30px; }
             QProgressBar { background: #0D192B; border: 1px solid #213B60; border-radius: 6px; height: 10px; text-align: center; }
             QProgressBar::chunk { background: #348FE8; border-radius: 5px; }
             QScrollBar:vertical { background: transparent; width: 10px; margin: 2px 2px 2px 0; }
@@ -1004,8 +1014,8 @@ class MainWindow(QWidget):
         status_row.addWidget(self.orb_status_label, 0, Qt.AlignmentFlag.AlignVCenter)
         status_row.addStretch()
         layout.addLayout(status_row)
-        self.chat_view = QTextBrowser()
-        self.chat_view.setOpenExternalLinks(False)
+        self.chat_view = ChatView()
+        self.chat_view.setObjectName("chatView")
         self.chat_view.setPlaceholderText(
             "Ask me anything, sir. Type below, or say “Hey NOVA” if the microphone is on.")
         layout.addWidget(self.chat_view, 1)
@@ -1088,17 +1098,25 @@ class MainWindow(QWidget):
     def _save_chat(self):
         self.settings.setValue("chat/history", json.dumps(self.chat_history[-12:]))
 
+    def _settle_chat(self):
+        """A turn is over: drop the thinking bubble and close the streaming bubble.
+
+        Both are views of the same thing, and a turn that ends without this leaves a
+        row of dots under the answer forever, which is how an assistant looks stuck.
+        """
+        try:
+            self.chat_view.stop_thinking()
+            self.chat_view.end_stream()
+        except Exception:                                      # noqa: BLE001
+            pass
+
     def _append_chat(self, speaker, message):
         from app.core import secret_guard
 
-        safe_speaker = html.escape(str(speaker))
         # A key pasted into the chat box must not stay on the screen or in the
         # saved transcript.
-        safe_message = html.escape(secret_guard.scrub(str(message))).replace("\n", "<br>")
-        self.chat_view.append(
-            f'<p><span style="color:#70BFFF"><b>{safe_speaker}</b></span><br>'
-            f'<span style="color:#EAF2FF">{safe_message}</span></p>'
-        )
+        safe_message = secret_guard.scrub(str(message))
+        self.chat_view.append(str(speaker), safe_message)
 
     def restore_firebase_session(self):
         config = get_firebase_config()
@@ -2369,6 +2387,10 @@ class MainWindow(QWidget):
         self.status.setText("NOVA is thinking...")
         self.orb_status_label.setText("THINKING · AI REASONING")
         self._set_orb_state("thinking")
+        try:
+            self.chat_view.show_thinking()
+        except Exception:                                      # noqa: BLE001
+            pass
         memory_context = self.memory_store.format_context(prompt)
         # The recent turns and the open threads, so a promise made three turns
         # ago is still in front of the model when he says "check".
@@ -2634,6 +2656,7 @@ class MainWindow(QWidget):
             pass
 
     def on_ai_completed(self, provider, answer):
+        self._settle_chat()
         answer = clip_text(answer or "(No text response)")
         self._note_ensemble(provider)
         self._append_chat("NOVA", answer)
@@ -2727,6 +2750,7 @@ class MainWindow(QWidget):
         self.on_ai_finished()
 
     def on_ai_failed(self, message):
+        self._settle_chat()
         friendly = friendly_provider_error(message)
         self._append_chat("NOVA", friendly)
         self.status.setText("AI request failed")
@@ -2754,18 +2778,13 @@ class MainWindow(QWidget):
         if not self._streaming:
             self._streaming = True
             self._stream_text = ""
-            self.chat_view.append(
-                '<p><span style="color:#70BFFF"><b>NOVA</b></span></p>'
-            )
+            self.chat_view.begin_stream("NOVA")
         self._stream_text += piece
-        cursor = self.chat_view.textCursor()
-        cursor.movePosition(QTextCursor.MoveOperation.End)
-        cursor.insertText(piece)
-        self.chat_view.setTextCursor(cursor)
-        self.chat_view.ensureCursorVisible()
+        self.chat_view.stream(piece)
         self.status.setText("NOVA is answering…")
 
     def on_fast_completed(self, provider, answer):
+        self._settle_chat()
         answer = clip_text((answer or "").strip())
         if not answer:
             answer = "(No text response)"
@@ -2822,6 +2841,7 @@ class MainWindow(QWidget):
             self.status.setText(str(provider) + " · " + line)
 
     def on_fast_failed(self, message):
+        self._settle_chat()
         self._streaming = False
         self._stream_text = ""
         friendly = friendly_provider_error(message)
@@ -7341,7 +7361,41 @@ class MainWindow(QWidget):
         self.show()
         self.raise_()
         self.activateWindow()
+        self._fade_in()
         self.check_cloud_deliveries()
+
+    def _fade_in(self):
+        """Appear with weight: a short fade and a few pixels of lift, not a snap.
+
+        Kept under 200 ms and skipped entirely if the platform refuses window opacity,
+        because a window that animates slowly is worse than one that just appears.
+        """
+        if getattr(self, "_fade_running", False):
+            return
+        try:
+            self.setWindowOpacity(0.0)
+            animation = QPropertyAnimation(self, b"windowOpacity", self)
+            animation.setDuration(180)
+            animation.setStartValue(0.0)
+            animation.setEndValue(1.0)
+            animation.setEasingCurve(QEasingCurve.Type.OutCubic)
+            self._fade_running = True
+
+            def _done():
+                self._fade_running = False
+                try:
+                    self.setWindowOpacity(1.0)
+                except Exception:                          # noqa: BLE001
+                    pass
+
+            animation.finished.connect(_done)
+            self._show_fade = animation
+            animation.start(QPropertyAnimation.DeletionPolicy.DeleteWhenStopped)
+        except Exception:                                  # noqa: BLE001
+            try:
+                self.setWindowOpacity(1.0)
+            except Exception:                              # noqa: BLE001
+                pass
 
     def closeEvent(self, event):
         event.ignore()

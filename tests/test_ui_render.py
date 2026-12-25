@@ -605,8 +605,9 @@ def test_the_diagnose_command_puts_the_report_in_the_chat(monkeypatch):
         app.processEvents()
         text = window.chat_view.toPlainText()
         assert "diagnostics" in text
-        # The chat renders HTML, so the report's column spacing collapses there.
-        assert "FIX Groq key" in text
+        # The report's columns are kept now that a bubble holds plain text, so the
+        # padding between FIX and the check name survives.
+        assert "FIX" in text and "Groq key" in text
         assert "Add one in Settings" in text
     finally:
         window.close()

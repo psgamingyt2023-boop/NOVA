@@ -217,6 +217,21 @@ jobs:
             Windows installer for NOVA, built by GitHub Actions on `windows-latest`
             with Python 3.12, after the full test suite passed.
 
+            **What changed in this build (0.23.0)**
+
+            - **The conversation looks like a conversation.** Every message is a rounded
+              bubble now: yours on the right, NOVA's on the left, each one fading in over
+              160 ms instead of popping into a wall of text.
+            - **A thinking indicator that moves.** While a reply is being worked out, three
+              dots in a bubble keep moving, and the bubble is replaced by the answer the
+              moment it starts arriving.
+            - **Streaming stays in one bubble.** The words grow inside the same bubble as
+              they arrive, so the answer no longer reflows the whole page on every token.
+            - **The window arrives with weight.** It fades and lifts in over 180 ms instead
+              of snapping into place, and buttons now answer a hover and a press.
+            - **Chat column spacing is preserved.** Diagnostics and lists keep their
+              columns, which the old HTML view collapsed.
+
             **What changed in this build (0.22.2)**
 
             - **Action turns remember the conversation.** The path that can use tools was
