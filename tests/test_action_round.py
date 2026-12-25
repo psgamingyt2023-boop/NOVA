@@ -202,3 +202,60 @@ def test_an_action_turn_carries_the_conversation_so_far():
     roles = [message["role"] for message in seen["messages"]]
     assert roles[:4] == ["system", "user", "assistant", "user"]
     assert seen["messages"][1]["content"] == "which browser do I use"
+
+
+def test_two_actions_in_one_turn_both_run_and_both_are_reported(tmp_path, monkeypatch):
+    """The model can ask for two calls at once. Both have to happen, and the user has
+    to see both results, not just the last one."""
+    window = _window(tmp_path, monkeypatch)
+    ran = []
+    registry = _registry_with(lambda target: ran.append(target) or "Opened " + target + ".")
+    monkeypatch.setattr(QMessageBox, "question",
+                        lambda *a, **k: QMessageBox.StandardButton.Yes)
+    try:
+        window.on_ai_needs_approval(
+            [ToolCall("c1", "open_app", {"target": "chrome"}),
+             ToolCall("c2", "open_app", {"target": "notepad"})], registry)
+        assert ran == ["chrome", "notepad"]
+        text = window.chat_view.toPlainText()
+        assert "Opened chrome." in text and "Opened notepad." in text
+    finally:
+        window.close()
+
+
+def test_a_tool_that_returns_nothing_still_says_something(tmp_path, monkeypatch):
+    window = _window(tmp_path, monkeypatch)
+    registry = _registry_with(lambda target: None)
+    monkeypatch.setattr(QMessageBox, "question",
+                        lambda *a, **k: QMessageBox.StandardButton.Yes)
+    try:
+        window.on_ai_needs_approval([ToolCall("c1", "open_app", {"target": "chrome"})],
+                                    registry)
+        assert "Done, sir." in window.chat_view.toPlainText()
+    finally:
+        window.close()
+
+
+def test_one_failing_action_does_not_stop_the_next(tmp_path, monkeypatch):
+    window = _window(tmp_path, monkeypatch)
+    ran = []
+
+    def handler(target):
+        ran.append(target)
+        if target == "chrome":
+            raise OSError("chrome is not installed")
+        return "Opened notepad."
+
+    registry = _registry_with(handler)
+    monkeypatch.setattr(QMessageBox, "question",
+                        lambda *a, **k: QMessageBox.StandardButton.Yes)
+    try:
+        window.on_ai_needs_approval(
+            [ToolCall("c1", "open_app", {"target": "chrome"}),
+             ToolCall("c2", "open_app", {"target": "notepad"})], registry)
+        text = window.chat_view.toPlainText()
+        assert ran == ["chrome", "notepad"]
+        assert "chrome is not installed" in text
+        assert "Opened notepad." in text
+    finally:
+        window.close()
