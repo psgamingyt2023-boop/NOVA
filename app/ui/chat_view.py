@@ -39,6 +39,7 @@ from PySide6.QtWidgets import (
 NOVA_NAME = "#70BFFF"
 HIS_NAME = "#9FB4D0"
 ENTER_MS = 160
+PAD_X = 14
 RISE_PX = 10
 
 
@@ -52,7 +53,7 @@ class Bubble(QFrame):
         self.setObjectName("bubbleMine" if mine else "bubbleNova")
         self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Minimum)
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(14, 9, 14, 11)
+        layout.setContentsMargins(PAD_X, 9, PAD_X, 11)
         layout.setSpacing(3)
         self.name = QLabel(html.escape(str(speaker)))
         self.name.setObjectName("bubbleMineName" if mine else "bubbleNovaName")
@@ -74,16 +75,21 @@ class Bubble(QFrame):
         return self.body.text()
 
     def fit_to(self, max_width: int) -> None:
-        """Hug the words, up to a width, so a short reply is not a wide empty box."""
+        """Hug the words, up to a width, and make the frame exactly that wide.
+
+        The width is set on the frame, not on the label inside it: a label given a
+        minimum width wider than its frame draws its text straight through the rounded
+        edge, which is what a clipped bubble looks like.
+        """
+        self._limit = int(max_width)
         try:
             metrics = self.body.fontMetrics()
             widest = max((metrics.horizontalAdvance(line)
                           for line in (self.text().splitlines() or [""])), default=0)
         except Exception:                                  # noqa: BLE001
             widest = 0
-        self._limit = int(max_width)
-        target = min(int(max_width), max(150, widest + 44))
-        self.body.setMinimumWidth(max(120, target - 30))
+        inner = max(96, min(self._limit - PAD_X * 2, widest + 10))
+        self.setFixedWidth(inner + PAD_X * 2)
 
     def append_text(self, piece: str) -> None:
         if piece:
@@ -95,18 +101,24 @@ class Bubble(QFrame):
 
 
 class ThinkingBubble(Bubble):
-    """Three dots that move, because a still line does not read as thinking."""
+    """Three dots with one lit, passing the light along.
 
-    FRAMES = ("·  ", "·· ", "···", " ··", "  ·")
+    Always three dots, never fewer: a still frame has to read as "thinking", and a
+    single dot reads as a typo. The light moving between them is the animation.
+    """
+
+    DIM = "#3C6FA8"
+    LIT = "#8FD4FF"
 
     def __init__(self, parent: Optional[QWidget] = None):
         super().__init__("NOVA", "", mine=False, parent=parent)
         self.setObjectName("bubbleNova")
+        self.body.setTextFormat(Qt.TextFormat.RichText)
         self._index = 0
         self._timer = QTimer(self)
-        self._timer.setInterval(220)
+        self._timer.setInterval(240)
         self._timer.timeout.connect(self._tick)
-        self.set_text("·  ")
+        self._render()
 
     def start(self) -> None:
         if not self._timer.isActive():
@@ -115,9 +127,17 @@ class ThinkingBubble(Bubble):
     def stop(self) -> None:
         self._timer.stop()
 
+    def _render(self) -> None:
+        spans = []
+        for position in range(3):
+            colour = self.LIT if position == self._index else self.DIM
+            spans.append('<span style="color:%s; font-size:15px;">&#9679;</span>'
+                         % colour)
+        self.body.setText("&nbsp;".join(spans))
+
     def _tick(self) -> None:
-        self._index = (self._index + 1) % len(self.FRAMES)
-        self.set_text(self.FRAMES[self._index])
+        self._index = (self._index + 1) % 3
+        self._render()
 
 
 class ChatView(QScrollArea):
@@ -131,6 +151,8 @@ class ChatView(QScrollArea):
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self._canvas = QWidget()
         self._canvas.setObjectName("chatCanvas")
+        # Without this the column's own minimum width stops the window shrinking.
+        self._canvas.setMinimumWidth(0)
         self._column = QVBoxLayout(self._canvas)
         self._column.setContentsMargins(6, 8, 6, 10)
         self._column.setSpacing(9)
@@ -187,6 +209,7 @@ class ChatView(QScrollArea):
             return
         self._thinking = ThinkingBubble()
         self._insert(self._thinking)
+        self._thinking.setFixedWidth(96)
         self._thinking.start()
 
     def stop_thinking(self) -> None:
@@ -274,6 +297,22 @@ class ChatView(QScrollArea):
         bar = self.verticalScrollBar()
         # After the layout settles, or the bar still points at the old height.
         QTimer.singleShot(0, lambda: bar.setValue(bar.maximum()))
+
+    def resizeEvent(self, event):                          # noqa: N802 (Qt naming)
+        """Re-fit every bubble when the window changes width.
+
+        A bubble is sized once from the words it holds, so a narrower window used to
+        leave the older ones wider than the column and clipped at the edge.
+        """
+        super().resizeEvent(event)
+        self._canvas.setMinimumWidth(0)
+        span = max(self.viewport().width(), self.width(), 400)
+        limit = max(240, int(span * 0.78))
+        for bubble in self._bubbles:
+            if isinstance(bubble, ThinkingBubble):
+                continue
+            bubble.setMaximumWidth(limit)
+            bubble.fit_to(limit)
 
     def bubbles(self) -> list[Bubble]:
         """The messages on screen, oldest first. For tests and for the window."""

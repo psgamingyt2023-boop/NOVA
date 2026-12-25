@@ -98,3 +98,33 @@ def test_a_placeholder_shows_only_when_there_is_nothing_to_read():
         assert not view._placeholder.isVisible()
     finally:
         view.close()
+
+
+def test_a_bubble_is_never_narrower_than_its_words():
+    """The clipped-bubble bug: a label given a minimum width wider than its frame
+    draws straight through the rounded edge. The frame has to carry the width."""
+    view = _view()
+    try:
+        bubble = view.append("NOVA", "Opening Chrome.")
+        needed = bubble.body.fontMetrics().horizontalAdvance("Opening Chrome.")
+        assert bubble.width() >= needed + 12
+        long = view.append("NOVA", "word " * 200)
+        assert long.width() <= int(max(view.viewport().width(), view.width(), 400) * 0.78) + 2
+    finally:
+        view.close()
+
+
+def test_bubbles_refit_when_the_window_gets_narrower():
+    """A bubble sized for a wide window must come down when the column narrows,
+    or it hangs past the edge and clips. One that already fits stays put."""
+    view = _view()
+    try:
+        bubble = view.append("NOVA", "word " * 60)
+        wide = bubble.width()
+        view.resize(620, 400)
+        QApplication.processEvents()
+        limit = int(max(view.viewport().width(), view.width(), 400) * 0.78)
+        assert bubble.width() <= limit + 2
+        assert bubble.width() < wide
+    finally:
+        view.close()

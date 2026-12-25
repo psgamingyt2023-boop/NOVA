@@ -106,6 +106,11 @@ class OrbCanvas(QWidget):
         self._target = QColor(*self.STATE_COLORS["idle"])
         self._burst = 0.0          # 1.0 the instant the state changes, down to 0
         self._gyro = 0.0           # the edge-on ring's own angle
+        # The body eases from one state's shape to the next, so a state change is a
+        # movement rather than a jump cut. Colour already did this; the shape did not.
+        self._shape = dict(self.STATE_SHAPE["idle"])
+        self._shape_from = dict(self._shape)
+        self._shape_to = dict(self._shape)
         self._input_level = 0.0    # his voice, as measured by the listener
         self._shown_level = 0.0    # the same number, smoothed so it never flickers
 
@@ -138,6 +143,8 @@ class OrbCanvas(QWidget):
             # something he sees rather than something he has to notice.
             self._burst = 1.0
             self._target = QColor(*self.STATE_COLORS[state])
+            self._shape_from = dict(self._shape)
+            self._shape_to = dict(self.STATE_SHAPE.get(state, self.STATE_SHAPE["idle"]))
             self.update()
         if self.isVisible():
             self.start_animation()
@@ -186,7 +193,7 @@ class OrbCanvas(QWidget):
             self.phase = (self.phase + dt * speed) % (2.0 * math.pi)
             # Orbits turn at their own rate, so the whole shape never reads as one
             # flat spinning disc.
-            shape = self.STATE_SHAPE.get(self.state, self.STATE_SHAPE["idle"])
+            shape = self._shape
             self._spin = (self._spin + dt * speed * 26.0 * float(shape["spin"])) % 360.0
             self._gyro = (self._gyro - dt * speed * 9.0) % 360.0
             # His voice is measured twelve times a second and drawn sixty: without
@@ -216,6 +223,11 @@ class OrbCanvas(QWidget):
                     int(start.green() + (self._target.green() - start.green()) * eased),
                     int(start.blue() + (self._target.blue() - start.blue()) * eased),
                 )
+                self._shape = {
+                    key: float(self._shape_from.get(key, 0.0))
+                    + (float(self._shape_to.get(key, 0.0)) - float(self._shape_from.get(key, 0.0))) * eased
+                    for key in self._shape_to
+                }
         self.update()
 
     def showEvent(self, event):
@@ -383,7 +395,7 @@ class OrbCanvas(QWidget):
         state = self.state
         spin = self._spin
 
-        shape = self.STATE_SHAPE.get(state, self.STATE_SHAPE["idle"])
+        shape = self._shape
         nucleus_r = size * 0.105 * float(shape["core"])
         if state == "speaking":
             # A talking pulse, four beats a second, never a jitter.
