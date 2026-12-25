@@ -198,7 +198,9 @@ class OrbCanvas(QWidget):
             self._gyro = (self._gyro - dt * speed * 9.0) % 360.0
             # His voice is measured twelve times a second and drawn sixty: without
             # this the ring would step. Fast up, slower down, so it follows a word.
-            follow = min(1.0, dt * (26.0 if self._input_level > self._shown_level else 9.0))
+            # Fast up, slow down: his voice pushes the ring out at once and it falls
+            # back over about a third of a second, the way a level meter does.
+            follow = min(1.0, dt * (26.0 if self._input_level > self._shown_level else 3.5))
             self._shown_level += (self._input_level - self._shown_level) * follow
             if self._burst > 0.0:
                 self._burst = max(0.0, self._burst - dt / self.BURST_SECONDS)
@@ -507,7 +509,9 @@ class OrbCanvas(QWidget):
                                         max(1.0, size * 0.007)))
                     painter.drawEllipse(QRectF(cx - ring_r, cy - ring_r,
                                                ring_r * 2, ring_r * 2))
-            nucleus_r *= 1.0 + 0.22 * self._burst
+            # An overshoot that settles: fast at the change, easing out. A linear
+            # decay reads as a pop, which is the thing this is meant to avoid.
+            nucleus_r *= 1.0 + 0.26 * (self._burst ** 1.6)
 
         # The edge-on gyro ring, turning against the orbits.
         painter.save()
@@ -546,7 +550,11 @@ class OrbCanvas(QWidget):
             painter.save()
             painter.translate(cx, cy)
             painter.rotate(tilt)
-            rect = QRectF(-orbit_r, -orbit_r * squash, orbit_r * 2, orbit_r * 2)
+            # On a state change the rings step outward one after another rather than
+            # all at once, which is what makes the change feel struck rather than switched.
+            push = 1.0 + 0.07 * max(0.0, self._burst - index * 0.16) ** 1.4
+            ring_r = orbit_r * push
+            rect = QRectF(-ring_r, -ring_r * squash, ring_r * 2, ring_r * 2)
             width = max(0.9, size * 0.0065)
             # The half of the orbit behind the nucleus is dimmer than the half in
             # front of it, which is what makes a flat ellipse read as a 3D ring.
@@ -565,13 +573,14 @@ class OrbCanvas(QWidget):
 
         # Electrons, one per orbit, each at its own place on the ring.
         for index, (tilt, squash) in enumerate(self.ORBITS):
+            push = 1.0 + 0.07 * max(0.0, self._burst - index * 0.16) ** 1.4
             angle = math.radians(spin * (1.0 + 0.12 * index) + index * 120.0)
             # A short trail behind each electron: three dimmer ghosts along the
             # path it just took. Cheap, and it is what makes the motion read.
             painter.setPen(Qt.PenStyle.NoPen)
             for step in (0.10, 0.06, 0.03):
                 tx, ty = self._orbit_point(
-                    cx, cy, orbit_r, squash, tilt, angle - math.radians(26.0 * step * 10))
+                    cx, cy, orbit_r * push, squash, tilt, angle - math.radians(26.0 * step * 10))
                 ghost = max(1.2, size * 0.011)
                 painter.setBrush(QColor(220, 244, 255, int(90 * step * 10)))
                 painter.drawEllipse(QRectF(tx - ghost, ty - ghost, ghost * 2, ghost * 2))

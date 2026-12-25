@@ -217,6 +217,17 @@ jobs:
             Windows installer for NOVA, built by GitHub Actions on `windows-latest`
             with Python 3.12, after the full test suite passed.
 
+            **What changed in this build (0.23.3)**
+
+            - **The orb is choreographed, not switched.** On a state change the core
+              overshoots and settles, the three rings step outward one after another
+              instead of together, and the microphone bars fall back over a third of a
+              second the way a level meter does.
+            - **A long conversation keeps its beginning.** The last twelve turns travel as
+              the transcript, as before, and the older part of the session now travels as
+              a short digest, so asking about something from an hour ago does not make him
+              repeat it.
+
             **What changed in this build (0.23.2)**
 
             - **Bubbles are sized to their words, and never clip.** The width is carried by

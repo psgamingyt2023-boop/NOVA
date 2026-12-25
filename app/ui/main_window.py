@@ -1096,7 +1096,40 @@ class MainWindow(QWidget):
             self._append_chat("Sir" if item["role"] == "user" else "NOVA", item["content"])
 
     def _save_chat(self):
-        self.settings.setValue("chat/history", json.dumps(self.chat_history[-12:]))
+        self.settings.setValue("chat/history",
+                               json.dumps(self.chat_history[-self.SESSION_TURNS:]))
+
+    SESSION_TURNS = 60          # kept so the start of a session can still be recalled
+    DIGEST_LINES = 6
+
+    def _session_digest(self):
+        """The earlier part of this conversation, in one line per thing he asked.
+
+        The last twelve turns travel as the transcript, so anything older used to be
+        gone: ask a question an hour into a session and NOVA had no idea what the
+        session had been about. This is the memory of that part, kept short on purpose
+        so it costs a few dozen tokens and never crowds out the turn itself.
+        """
+        older = self.chat_history[:-12]
+        said = [item.get("content", "") for item in older
+                if item.get("role") == "user" and isinstance(item.get("content"), str)]
+        if not said:
+            return ""
+        # The start and the recent past, not just the recent past: what falls out of
+        # the window first is the beginning, and that is the part he notices missing.
+        half = max(1, self.DIGEST_LINES // 2)
+        picked = said[:half] + said[-half:]
+        if len(said) <= self.DIGEST_LINES:
+            picked = said
+        lines = []
+        for text in picked:
+            line = " ".join(text.split())[:140]
+            if line:
+                lines.append("- " + line)
+        if not lines:
+            return ""
+        return ("Earlier in this conversation he asked, oldest first. Do not ask him "
+                "to repeat any of it:\n" + "\n".join(lines))
 
     def _settle_chat(self):
         """A turn is over: drop the thinking bubble and close the streaming bubble.
@@ -2414,6 +2447,9 @@ class MainWindow(QWidget):
                 personal_context = ""
             if personal_context:
                 memory_context = (memory_context + "\n\n" + personal_context).strip()
+        digest = self._session_digest()
+        if digest:
+            memory_context = (digest + "\n\n" + memory_context).strip()
         if self._session_context:
             memory_context = (memory_context + "\n\n" + self._session_context).strip()
             self._session_context = ""
@@ -2461,14 +2497,16 @@ class MainWindow(QWidget):
         # milliseconds. A hard or action-shaped turn is worth the brain's tool
         # rounds and the ensemble; ordinary chat never pays for them.
         if is_hard(prompt) or looks_actionable(prompt):
-            self.ai_worker = AIRequestWorker(request_prompt, self.chat_history[:-1], self)
+            self.ai_worker = AIRequestWorker(request_prompt,
+                                             self.chat_history[-12:-1], self)
             self.ai_worker.completed.connect(self.on_ai_completed)
             self.ai_worker.failed.connect(self.on_ai_failed)
             self.ai_worker.needs_approval.connect(self.on_ai_needs_approval)
             self.ai_worker.finished.connect(self.on_ai_finished)
             self.ai_worker.start()
         else:
-            self.fast_worker = FastChatWorker(request_prompt, self.chat_history[:-1], self)
+            self.fast_worker = FastChatWorker(request_prompt,
+                                              self.chat_history[-12:-1], self)
             self.fast_worker.delta.connect(self.on_chat_delta)
             self.fast_worker.completed.connect(self.on_fast_completed)
             self.fast_worker.failed.connect(self.on_fast_failed)
@@ -2661,7 +2699,7 @@ class MainWindow(QWidget):
         self._note_ensemble(provider)
         self._append_chat("NOVA", answer)
         self.chat_history.append({"role": "assistant", "content": answer})
-        self.chat_history = self.chat_history[-12:]
+        self.chat_history = self.chat_history[-self.SESSION_TURNS:]
         self._save_chat()
         try:
             self.persona.observe("assistant", answer)
@@ -2741,7 +2779,7 @@ class MainWindow(QWidget):
         said = " ".join(done).strip() or "Done, sir."
         self._append_chat("NOVA", said)
         self.chat_history.append({"role": "assistant", "content": said})
-        self.chat_history = self.chat_history[-12:]
+        self.chat_history = self.chat_history[-self.SESSION_TURNS:]
         self._save_chat()
         self._set_orb_state("idle")
         self.orb_status_label.setText("READY · ACTION DONE")
@@ -2793,7 +2831,7 @@ class MainWindow(QWidget):
         self._streaming = False
         self._stream_text = ""
         self.chat_history.append({"role": "assistant", "content": answer})
-        self.chat_history = self.chat_history[-12:]
+        self.chat_history = self.chat_history[-self.SESSION_TURNS:]
         self._save_chat()
         try:
             self.persona.observe("assistant", answer)
