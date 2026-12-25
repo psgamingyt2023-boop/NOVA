@@ -380,6 +380,59 @@ class OrbCanvas(QWidget):
                     QPointF(cx + math.cos(angle) * inner, cy + math.sin(angle) * inner),
                     QPointF(cx + math.cos(angle) * outer, cy + math.sin(angle) * outer))
 
+    # Below this many pixels the full drawing is not a small orb, it is a bright
+    # smudge: dust, filaments and a cage of two rings cannot resolve. At that size
+    # the orb draws a simpler body instead, which is what makes a 52 px orb look
+    # like the same object rather than its ghost.
+    COMPACT_BELOW = 96
+
+    def _paint_compact(self, painter, cx, cy, size, r, g, b):
+        """The small orb: a halo, a core, two rings, one arc, and the state's pulse."""
+        state = self.state
+        core = size * (0.30 + 0.12 * self._shown_level if state == "listening" else 0.30)
+        if state == "thinking":
+            core *= 1.0 + 0.06 * math.sin(self.phase * 6.0)
+        elif state == "speaking":
+            core *= 1.0 + 0.14 * math.sin(self.phase * 4.0)
+        else:
+            core *= 1.0 + 0.04 * math.sin(self.phase * 0.9)
+        halo = QRadialGradient(cx, cy, size * 0.52)
+        halo.setColorAt(0.0, QColor(r, g, b, 70))
+        halo.setColorAt(0.55, QColor(r, g, b, 22))
+        halo.setColorAt(1.0, QColor(r, g, b, 0))
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(halo)
+        painter.drawEllipse(QRectF(cx - size * .52, cy - size * .52, size, size))
+
+        painter.setBrush(QColor(min(255, r + 60), min(255, g + 60), 255, 240))
+        painter.drawEllipse(QRectF(cx - core / 2, cy - core / 2, core, core))
+
+        # One ring at this size. Two rings plus two arcs is a knot, not an atom.
+        ring = size * 0.40
+        width = max(1.4, size * 0.032)
+        for index, (tilt, squash) in enumerate(((22.0, 0.42),)):
+            painter.save()
+            painter.translate(cx, cy)
+            painter.rotate(tilt)
+            rect = QRectF(-ring, -ring * squash, ring * 2, ring * 2 * squash)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.setPen(QPen(QColor(190, 230, 255, 120), width * 0.6))
+            painter.drawArc(rect, 0, 360 * 16)
+            start = int((self._spin * (1.0 + 0.2 * index) + index * 180) % 360)
+            painter.setPen(QPen(QColor(240, 252, 255, 235), width))
+            painter.drawArc(rect, start * 16, 70 * 16)
+            painter.restore()
+
+        if state == "listening" and self._shown_level > 0.01:
+            painter.setPen(QPen(QColor(255, 255, 255, int(60 + 160 * self._shown_level)),
+                                max(1.0, size * 0.02)))
+            radius = ring * (1.0 + 0.5 * self._shown_level)
+            painter.drawEllipse(QRectF(cx - radius, cy - radius, radius * 2, radius * 2))
+        if state == "error":
+            painter.setPen(QPen(QColor(255, 255, 255, 90), max(1.0, size * 0.02)))
+            painter.drawLine(QPointF(cx - ring * 0.5, cy), QPointF(cx + ring * 0.5, cy))
+        painter.setPen(Qt.PenStyle.NoPen)
+
     def _paint(self, event):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
@@ -394,6 +447,9 @@ class OrbCanvas(QWidget):
             return
         colour = self._color
         r, g, b = colour.red(), colour.green(), colour.blue()
+        if min(w, h) < self.COMPACT_BELOW:
+            self._paint_compact(painter, cx, cy, size, r, g, b)
+            return
         state = self.state
         spin = self._spin
 

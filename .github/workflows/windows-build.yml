@@ -217,6 +217,15 @@ jobs:
             Windows installer for NOVA, built by GitHub Actions on `windows-latest`
             with Python 3.12, after the full test suite passed.
 
+            **What changed in this build (0.24.0)**
+
+            - **The small orb is the same object, not a smudge.** Below 96 pixels the
+              orb draws a simpler body, a core and one ring with a bright arc, instead
+              of shrinking the full drawing into a bright blob.
+            - **It asks instead of guessing.** A tool that needs an app, a file, a window
+              or a person it was not given now gets one short question, not a guess,
+              because a wrong guess on an action costs more than a question.
+
             **What changed in this build (0.23.3)**
 
             - **The orb is choreographed, not switched.** On a state change the core
