@@ -217,6 +217,14 @@ jobs:
             Windows installer for NOVA, built by GitHub Actions on `windows-latest`
             with Python 3.12, after the full test suite passed.
 
+            **What changed in this build (0.23.1)**
+
+            - **It answers like a person, not a manual.** The rules now say: lead with the
+              answer, one or two sentences when that is enough, no headings, no bold
+              labels, no "Summary:", no restating the question, and say what you would
+              check instead of inventing a number. Asked "what is docker" it now answers
+              in one Hinglish sentence instead of four paragraphs and a bullet list.
+
             **What changed in this build (0.23.0)**
 
             - **The conversation looks like a conversation.** Every message is a rounded
