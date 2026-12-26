@@ -217,3 +217,53 @@ def test_find_on_screen_is_read_only_and_answers_without_clicking(monkeypatch):
 def test_find_on_screen_with_no_target_lists_what_is_there(monkeypatch):
     monkeypatch.setattr(locator, "visible_names", lambda **k: ["Save", "Cancel"])
     assert tool("find_on_screen").handler() == "Clickable here: Save, Cancel."
+
+
+# -- the sentence afterwards has to be what happened ------------------------
+def test_a_click_that_changed_nothing_says_so(monkeypatch):
+    from app.brain import desktop_tools
+    from app.platform import desktop_automation
+
+    monkeypatch.setattr(locator, "locate",
+                        lambda *a, **k: locator.Located("Save", (200, 100, 80, 26)))
+    monkeypatch.setattr(desktop_tools, "_screen_signature", lambda *a, **k: {"Save", "Cancel"})
+    monkeypatch.setattr(desktop_automation, "click_screen", lambda x, y, double=False: "Clicked.")
+    sentence = tool("click_target").handler(target="Save")
+    assert "cannot confirm" in sentence
+    assert "Done" not in sentence
+
+
+def test_a_click_that_changed_the_screen_says_what_changed(monkeypatch):
+    from app.brain import desktop_tools
+    from app.platform import desktop_automation
+
+    signatures = iter([{"Save", "Cancel"}, {"Cancel", "Saved"}])
+    monkeypatch.setattr(locator, "locate",
+                        lambda *a, **k: locator.Located("Save", (200, 100, 80, 26)))
+    monkeypatch.setattr(desktop_tools, "_screen_signature", lambda *a, **k: next(signatures))
+    monkeypatch.setattr(desktop_automation, "click_screen", lambda x, y, double=False: "Clicked.")
+    sentence = tool("click_target").handler(target="Save")
+    assert "The screen changed" in sentence
+    assert "'Saved'" in sentence
+
+
+def test_a_window_that_cannot_be_read_is_not_reported_as_a_success(monkeypatch):
+    from app.brain import desktop_tools
+    from app.platform import desktop_automation
+
+    monkeypatch.setattr(locator, "locate",
+                        lambda *a, **k: locator.Located("Save", (200, 100, 80, 26)))
+    monkeypatch.setattr(desktop_tools, "_screen_signature", lambda *a, **k: set())
+    monkeypatch.setattr(desktop_automation, "click_screen", lambda x, y, double=False: "Clicked.")
+    assert "cannot see this window" in tool("click_target").handler(target="Save")
+
+
+def test_an_app_that_opens_no_window_is_not_reported_as_opened(monkeypatch):
+    from app.brain import desktop_tools
+    from app.platform import desktop_automation, windows_actions
+
+    monkeypatch.setattr(windows_actions, "open_allowed_target", lambda target: "opened " + target)
+    monkeypatch.setattr(desktop_automation, "list_visible_windows", lambda: ["NOVA"])
+    monkeypatch.setattr(desktop_tools.time, "sleep", lambda _s: None)
+    sentence = tool("open_app").handler(target="notepad")
+    assert "may not have opened" in sentence

@@ -163,16 +163,48 @@ def _validate_diagnostic(args: Mapping[str, Any]) -> Mapping[str, Any]:
 
 # -- handlers ---------------------------------------------------------------
 def _open_app(target: str) -> str:
-    allowed = set(windows_actions.APP_COMMANDS) | set(windows_actions.FOLDER_NAMES)
-    if target in allowed:
-        return windows_actions.open_allowed_target(target)
-    from app.platform.windows_actions import open_app_by_name
+    """Open an app, then look for the window it should have created.
 
-    sentence = open_app_by_name(target)
-    if not sentence:
-        raise ValueError("That app is not installed, or its shortcut is not in the "
-                         "Start Menu.")
-    return sentence
+    "It opened" is a claim about the screen, so it is checked on the screen: the
+    windows before, the windows after, and a sentence that says which of the two
+    actually happened.
+    """
+    allowed = set(windows_actions.APP_COMMANDS) | set(windows_actions.FOLDER_NAMES)
+    before = _window_titles()
+    if target in allowed:
+        sentence = windows_actions.open_allowed_target(target)
+    else:
+        from app.platform.windows_actions import open_app_by_name
+
+        sentence = open_app_by_name(target)
+        if not sentence:
+            raise ValueError("That app is not installed, or its shortcut is not in the "
+                             "Start Menu.")
+    return sentence + " " + _did_a_window_appear(before)
+
+
+def _window_titles(limit: int = 80) -> set[str]:
+    try:
+        return set(desktop_automation.list_visible_windows()[:limit])
+    except Exception:                                          # noqa: BLE001
+        return set()
+
+
+def _did_a_window_appear(before: set[str], wait_s: float = 3.0) -> str:
+    """Wait a moment for the window, because an app takes a second to draw one."""
+    deadline = time.monotonic() + wait_s
+    after = _window_titles()
+    while time.monotonic() < deadline:
+        if after - before:
+            break
+        time.sleep(0.25)
+        after = _window_titles()
+    new = sorted(after - before)
+    if new:
+        return "Its window is open: " + repr(new[0]) + "."
+    if not before:
+        return "I could not list the windows, so I cannot confirm it opened."
+    return "No new window appeared, so it may not have opened."
 
 
 def _open_website(address: str) -> str:
@@ -231,17 +263,49 @@ def _find_on_screen(target: str = "", window: str = "") -> str:
 
 
 def _click_target(target: str, window: str = "", double: bool = False) -> str:
-    """Find the named control, show the pointer on it, then click it.
+    """Find the named control, show the pointer on it, click it, then check.
 
     The click lands on the control's own rectangle, never on a coordinate a model
     guessed. The pointer travels first, so the click is something he can see coming
-    rather than something that happened off-screen.
+    rather than something that happened off-screen. And the sentence afterwards is
+    what the screen says, not what was intended: a click that changed nothing is
+    reported as a click that changed nothing.
     """
     located = element_locator.wait_for(target, window=window)
+    before = _screen_signature(located.window)
     x, y = located.centre
     _point("Clicking " + located.label(), x, y)
     sentence = desktop_automation.click_screen(x, y, double)
-    return sentence + f" That was {located.label()}."
+    after = _screen_signature(located.window)
+    return sentence + f" That was {located.label()}. " + _did_it_change(before, after)
+
+
+def _screen_signature(window: str = "", limit: int = 60) -> set[str]:
+    """The names on screen, so a click can be checked instead of assumed.
+
+    Cheap and read-only: it asks the accessibility tree what is there now. An empty
+    set means the window publishes nothing, which is reported as "cannot tell"
+    rather than as a success.
+    """
+    try:
+        return set(element_locator.visible_names(window=window, limit=limit))
+    except Exception:                                          # noqa: BLE001
+        return set()
+
+
+def _did_it_change(before: set[str], after: set[str]) -> str:
+    if not before and not after:
+        return "I cannot see this window's controls, so I cannot confirm it did anything."
+    if before == after:
+        return "The screen looks the same, so I cannot confirm it did anything."
+    appeared = sorted(after - before)[:4]
+    gone = sorted(before - after)[:4]
+    parts = []
+    if appeared:
+        parts.append("now showing " + ", ".join(repr(name) for name in appeared))
+    if gone:
+        parts.append("no longer showing " + ", ".join(repr(name) for name in gone))
+    return "The screen changed: " + "; ".join(parts) + "." if parts else "The screen changed."
 
 
 # -- specs ------------------------------------------------------------------

@@ -20,6 +20,9 @@ RING_MS = 1200
 # How long the cursor takes to travel to where it is going. Long enough to follow
 # with the eye, short enough that it is not a wait.
 GLIDE_MS = 320
+# A short tail behind the pointer while it travels, so the eye can follow it across a
+# busy screen. Three ghosts is enough to read as movement and few enough not to smear.
+TRAIL_POINTS = 3
 
 
 class ActionOverlay(QWidget):
@@ -49,6 +52,7 @@ class ActionOverlay(QWidget):
         self._cursor_from: QPointF | None = None
         self._cursor_to: QPointF | None = None
         self._glide = 1.0
+        self._trail: list[QPointF] = []
         self._press = 0.0          # 1.0 at the instant of a click, down to 0
         self._caption_timer = QTimer(self)
         self._caption_timer.setSingleShot(True)
@@ -125,6 +129,9 @@ class ActionOverlay(QWidget):
             self._cursor = QPointF(
                 self._cursor_from.x() + (self._cursor_to.x() - self._cursor_from.x()) * eased,
                 self._cursor_from.y() + (self._cursor_to.y() - self._cursor_from.y()) * eased)
+        if self._cursor is not None:
+            self._trail.append(QPointF(self._cursor))
+            del self._trail[:-TRAIL_POINTS]
         if self._glide >= 1.0:
             self._glide_timer.stop()
             self._cursor = QPointF(self._cursor_to) if self._cursor_to else self._cursor
@@ -148,9 +155,14 @@ class ActionOverlay(QWidget):
         self._cursor = None
         self._cursor_from = None
         self._cursor_to = None
+        self._trail = []
         self._glide_timer.stop()
         self.hide()
         self.update()
+
+    def trail(self):
+        """The ghosts behind the pointer, oldest first. Read by the tests."""
+        return list(self._trail)
 
     def hide_cursor(self):
         """Take the pointer away when NOVA stops acting."""
@@ -249,6 +261,16 @@ class ActionOverlay(QWidget):
             shadow.addPath(self._translated(path, offset * 0.9, offset))
             painter.setBrush(QColor(4, 10, 22, alpha))
             painter.drawPath(shadow)
+
+        # The tail: older positions, smaller and fainter, so the path is visible.
+        for index, point in enumerate(self._trail):
+            ghost = self._cursor_path(QPointF(point.x() - self.geometry().left(),
+                                              point.y() - self.geometry().top()),
+                                      scale=0.5 + 0.12 * index)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(accent.red(), accent.green(), accent.blue(),
+                                    18 + 22 * index))
+            painter.drawPath(ghost)
 
         painter.setBrush(accent)
         # A dark hairline outside, then a light keyline inside: one of the two reads on

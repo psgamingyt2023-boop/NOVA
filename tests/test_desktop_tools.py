@@ -75,8 +75,15 @@ def test_handlers_call_the_existing_primitives(monkeypatch):
     from app.platform import desktop_automation, windows_actions
     from app.brain import desktop_tools
 
-    monkeypatch.setattr(windows_actions, "open_allowed_target", lambda target: f"opened {target}")
-    monkeypatch.setattr(desktop_automation, "list_visible_windows", lambda: ["Notepad"])
+    def open_target(target):
+        windows["opened"] = True
+        return f"opened {target}"
+
+    monkeypatch.setattr(windows_actions, "open_allowed_target", open_target)
+    # The window list grows when the app opens, so the claim can be checked on screen.
+    windows = {"before": ["NOVA"]}
+    monkeypatch.setattr(desktop_automation, "list_visible_windows",
+                        lambda: ["Notepad"] if windows.get("opened") else ["NOVA"])
     monkeypatch.setattr(desktop_automation, "activate_window", lambda title: f"focused {title}")
     monkeypatch.setattr(desktop_automation, "send_hotkey", lambda name: f"sent {name}")
     monkeypatch.setattr(desktop_automation, "type_into_active_window", lambda text: f"typed {text}")
@@ -84,7 +91,9 @@ def test_handlers_call_the_existing_primitives(monkeypatch):
     monkeypatch.setattr(desktop_tools, "run_read_only_diagnostic", lambda command: f"ran {command}")
 
     by_name = {spec.name: spec for spec in DESKTOP_TOOLS}
-    assert by_name["open_app"].handler(target="notepad") == "opened notepad"
+    opened = by_name["open_app"].handler(target="notepad")
+    assert opened.startswith("opened notepad")
+    assert "Its window is open" in opened
     assert by_name["list_windows"].handler() == ["Notepad"]
     assert by_name["focus_window"].handler(title="Notepad") == "focused Notepad"
     assert by_name["send_hotkey"].handler(name="ctrl+c") == "sent ctrl+c"

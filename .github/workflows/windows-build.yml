@@ -217,6 +217,37 @@ jobs:
             Windows installer for NOVA, built by GitHub Actions on `windows-latest`
             with Python 3.12, after the full test suite passed.
 
+            **What changed in this build (0.28.0)**
+
+            - **The window is five pages.** Overview, Assistant, Tasks, Memory, Settings.
+              Scheduled runs, cloud tasks, the code workspace, files, the PC tools,
+              automation and the health report are a row of words inside the page they
+              belong to instead of tabs of their own, and the menu still reaches every
+              one of them.
+            - **The brain you chose answers, and remembers the same thing whichever
+              model replies.** NVIDIA leads the reasoning, coding and general work; a
+              one-word turn still goes to the fastest model. Measured on a real call:
+              1.6 s for qwen4-35b, 1.2 s for nemotron-3.5-super-vl, against 0.54 s on
+              Groq. The memory block and the conversation are built once and handed to
+              every provider as the same text.
+            - **A model that only thinks is now a failure, not an empty answer.** One
+              NVIDIA model writes its reasoning first and pays for it from the same
+              budget; inside a small cap it returned no answer at all, and that used to
+              arrive as silence.
+            - **NOVA only answers your voice.** Six seconds of your voice, recorded on
+              your PC, becomes a voiceprint; a voice that does not match is not
+              answered and the window says so once. It is a filter for a noisy room,
+              not a lock: a recording of you could pass it, and the text in Settings
+              says exactly that.
+            - **Nothing says it worked unless it did.** A click now compares the screen
+              before and after and reports what changed, or says plainly that it cannot
+              confirm anything. Opening an app looks for the window it should have
+              created, and says so when no window appeared.
+            - **The pointer has a tail while it travels**, so the eye can follow it
+              across a busy screen.
+            - **What NOVA took from OpenUltron is written down** in `docs/THIRD_PARTY.md`:
+              the approach, not the code, with the licence named.
+
             **What changed in this build (0.27.0)**
 
             - **NOVA can press things on screen by name.** "Click the save button" now
