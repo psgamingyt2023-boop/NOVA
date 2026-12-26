@@ -126,9 +126,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if [ -n "$(git status --porcelain)" ]; then
-            echo "::error::the working tree changed during the build; the packaged backend would not be this tag"
-            git status --porcelain
+          # Tracked files only: the frozen backend and PyInstaller's scratch are
+          # untracked by design, and a change to a tracked file is the real signal.
+          if [ -n "$(git status --porcelain -uno)" ]; then
+            echo "::error::a tracked file changed during the build; the packaged backend would not be this tag"
+            git status --porcelain -uno
+            git diff --stat
             exit 1
           fi
           test "$(git rev-parse HEAD)" = "$(git rev-parse "${GITHUB_REF_NAME}^{commit}")" \
