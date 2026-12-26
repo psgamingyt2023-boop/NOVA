@@ -118,18 +118,36 @@ def test_an_empty_line_is_never_spoken(window):
     assert _said() == []
 
 
-def test_a_local_command_speaks_its_confirmation(window, monkeypatch):
+def test_a_local_command_speaks_what_actually_happened(window, monkeypatch):
+    """The sentence has to come from the action, not from the fact that he spoke.
+
+    This test used to expect a canned "Opening Notepad." spoken whether or not the
+    action ran, which is exactly how NOVA came to report a task it had not done.
+    """
     from app.ui import main_window as main_window_module
 
     monkeypatch.setattr(main_window_module, "parse_automation_command", lambda text: None)
     monkeypatch.setattr(main_window_module, "parse_local_command", lambda text: "notepad")
     opened = []
-    monkeypatch.setattr(window, "run_local_action", lambda target: opened.append(target))
+    monkeypatch.setattr(window, "run_local_action",
+                        lambda target: opened.append(target) or "Opening Notepad.")
     window.speak_replies.setChecked(True)
 
     window.on_voice_command("open notepad")
     assert opened == ["notepad"]
-    assert _said() == ["Certainly, Sir. Opening Notepad."]
+    assert _said() == ["Opening Notepad."]
+
+
+def test_a_local_command_that_fails_says_nothing_was_opened(window, monkeypatch):
+    from app.ui import main_window as main_window_module
+
+    monkeypatch.setattr(main_window_module, "parse_automation_command", lambda text: None)
+    monkeypatch.setattr(main_window_module, "parse_local_command", lambda text: "notepad")
+    monkeypatch.setattr(window, "run_local_action", lambda target: None)
+    window.speak_replies.setChecked(True)
+
+    window.on_voice_command("open notepad")
+    assert _said() == ["I could not open that, sir. Nothing was opened."]
 
 
 def test_a_spoken_question_goes_through_the_chat(window, monkeypatch):
@@ -149,3 +167,21 @@ def test_the_wake_word_says_one_short_word_and_nothing_else(window):
     window.on_voice_wake(command_in_same_phrase=False)
     assert _said() == ["Haan?"]
     assert window.orb_status_label.text().startswith("LISTENING")
+
+
+def test_a_misheard_app_name_is_repeated_back_not_acted_on(window, monkeypatch):
+    """He says "open telegram", the mic hears "open too". The old path handed that to
+    the model, which answered confidently; now NOVA says what it heard."""
+    from app.ui import main_window as main_window_module
+
+    monkeypatch.setattr(main_window_module, "parse_automation_command", lambda text: None)
+    monkeypatch.setattr(main_window_module, "parse_local_command", lambda text: None)
+    monkeypatch.setattr(window, "open_installed_app", lambda name: None)
+    sent = []
+    monkeypatch.setattr(window, "send_chat", lambda: sent.append("sent"))
+    window.speak_replies.setChecked(True)
+
+    window.on_voice_command("open too")
+    assert sent == []                      # it never reached the model
+    said = " ".join(window.chat_view.toPlainText().split())
+    assert "I heard" in said and "open too" in said

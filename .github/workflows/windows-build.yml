@@ -217,6 +217,17 @@ jobs:
             Windows installer for NOVA, built by GitHub Actions on `windows-latest`
             with Python 3.12, after the full test suite passed.
 
+            **What changed in this build (0.25.1)**
+
+            - **It no longer reports an action it did not do.** A spoken "open X" used to be
+              answered with a canned "Opening X" whether or not the app opened. The
+              sentence now comes from the action's own result, and a failure says plainly
+              that nothing was opened.
+            - **A misheard name is repeated back, not acted on.** If the microphone turns
+              "open telegram" into "open too" and no such app exists, NOVA says what it
+              heard and asks again instead of handing the phrase to the model and
+              confidently reporting success.
+
             **What changed in this build (0.25.0)**
 
             - **NVIDIA is the brain.** Add a free key from build.nvidia.com and NOVA runs

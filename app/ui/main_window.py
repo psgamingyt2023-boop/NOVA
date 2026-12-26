@@ -4652,12 +4652,19 @@ class MainWindow(QWidget):
         return Quarantine(base / "quarantine")
 
     def run_local_action(self, target):
+        """Open one allowlisted target and return the sentence that really happened.
+
+        Returns None when it did not happen. The caller must not say "opening" on a
+        None: that is how NOVA came to report an action it never performed.
+        """
         try:
             result = open_allowed_target(target)
-            self._record_code_activity(f"Opened app or folder · {target}")
-            self.status.setText(result)
-        except Exception as error:
-            QMessageBox.warning(self, "NOVA action", str(error))
+        except Exception as error:                             # noqa: BLE001
+            self.status.setText("Could not open that: " + str(error)[:120])
+            return None
+        self._record_code_activity(f"Opened app or folder · {target}")
+        self.status.setText(result)
+        return result
 
     def refresh_diagnostics(self):
         try:
@@ -7149,17 +7156,37 @@ class MainWindow(QWidget):
         if target is None:
             # Not one of the built-in tools: try the apps he actually installed before
             # handing the sentence to a model. "Open chrome" should not need a key.
-            opened = self.open_installed_app(parse_app_command(text))
+            app_name = parse_app_command(text)
+            opened = self.open_installed_app(app_name)
             if opened:
                 self._append_chat("Sir · Voice", text)
                 return
+            if app_name and len(app_name.split()) <= 4:
+                # He said "open <something>" and there is no such app. Say what was
+                # heard instead of handing a misheard phrase to the model, which is how
+                # "open telegram" became "open too" and then a confident "done".
+                heard = ("I heard \"%s\". I don't have an app called \"%s\", sir. "
+                         "Say the name again, or open it yourself and I'll take it from there."
+                         % (text.strip(), app_name))
+                self._append_chat("Sir · Voice", text)
+                self._append_chat("NOVA", heard)
+                if self.speak_replies.isChecked():
+                    self.speak(heard)
+                self._set_orb_state("error", "app not found", "open " + app_name)
+                return
         if target:
             self._append_chat("Sir · Voice", text)
-            self.run_local_action(target)
-            confirmation = f"Certainly, Sir. Opening {target.title()}."
-            self._append_chat("NOVA", confirmation)
-            if self.speak_replies.isChecked():
-                self.speak(confirmation)
+            said = self.run_local_action(target)
+            if said:
+                self._append_chat("NOVA", said)
+                if self.speak_replies.isChecked():
+                    self.speak(said)
+            else:
+                failed = ("I could not open that, sir. Nothing was opened.")
+                self._append_chat("NOVA", failed)
+                if self.speak_replies.isChecked():
+                    self.speak(failed)
+                self._set_orb_state("error", "open failed", target)
             return
         self.chat_input.setText(text)
         self.send_chat()
