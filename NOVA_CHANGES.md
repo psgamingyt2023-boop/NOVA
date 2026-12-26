@@ -25,7 +25,10 @@ Every file listed here carries a notice at the top saying it was changed for NOV
 | `src/ultron/launcher.py` | Also: the console's own words say NOVA (shortcut name, window title line, progress lines), and it runs the memory carry-over before starting the app |
 | `configs/ultron/prompts/personas/nova.md` | New: the bundled persona, rebranded and with the Hinglish and "sir" rules |
 | `README.md` | New header: NOVA, what it is, made by Poorav Solanki, a fork of Open Ultron under Apache 2.0 with their notices intact, not affiliated. The rest is upstream's documentation, kept and labelled as theirs |
-| `frontend/src/pages/SettingsPage.tsx` | The About section says NOVA, "Made by Poorav Solanki", and credits Open Ultron and OpenJarvis with their licence and links |
+| `frontend/src/pages/SettingsPage.tsx` | Its About section is now the shared `AboutSection` component |
+| `frontend/src/components/About.tsx` | New: the About section - NOVA, made by Poorav Solanki, a fork of Open Ultron under Apache 2.0 with the upstream notices kept |
+| `frontend/src/lib/authorship.ts` | New: the product name, the author and the upstream credit in one place |
+| `frontend/src/components/About.test.tsx` | New: three tests - it names him, it keeps the upstream credit and licence, and it does not claim to be upstream |
 | `src/ultron/server/pc_control.py` | Opening an app now waits up to 8 seconds for its window and answers with what it saw; if nothing comes up it says so instead of claiming it opened |
 | `src/ultron/server/desktop_control.py` | Added `visible_windows()` so that launch check has something to look at |
 | `tests/test_nova_open_app_verifies.py` | New: four tests - the window's title is reported, a missing window is said plainly, a differently named window still counts, and a machine that cannot be checked keeps the old answer |
