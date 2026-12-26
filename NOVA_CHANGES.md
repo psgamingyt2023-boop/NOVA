@@ -24,6 +24,7 @@ Every file listed here carries a notice at the top saying it was changed for NOV
 | `tests/test_nova030_import.py` | New: five tests for that import - the old database is never modified, a restart does not duplicate, existing facts win, a missing old database is not an error, a dry run writes nothing |
 | `src/ultron/launcher.py` | Also: the console's own words say NOVA (shortcut name, window title line, progress lines), and it runs the memory carry-over before starting the app |
 | `configs/ultron/prompts/personas/nova.md` | New: the bundled persona, rebranded and with the Hinglish and "sir" rules |
+| `frontend/src-tauri/src/lib.rs` | The bundled Ollama is now preferred beside the executable on x64 as well as ARM64; upstream only did it on ARM64, so an x64 install ignored its own sidecar |
 | `frontend/src-tauri/tauri.conf.json` | Product name NOVA, identifier com.nova.desktop, NSIS-only bundles, description names the fork |
 | `.github/workflows/nova-windows.yml` | New: builds the Windows app and publishes `NOVA-Setup-x64.exe` |
 | `.github/workflows/{desktop,pypi-publish,autotag,docker-validation,track-clones,claude-issues,claude-review,take-assign}.yml` | Removed: upstream release, PyPI, Docker and bot automation for a product NOVA does not publish |

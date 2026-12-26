@@ -193,9 +193,13 @@ fn home_dir() -> String {
 fn resolve_bin(name: &str) -> String {
     let home = home_dir();
 
-    // Tauri installs the Windows ARM64 sidecar beside the desktop executable.
-    // Prefer the bundled runtime over an unrelated Ollama install on PATH.
-    #[cfg(all(target_os = "windows", target_arch = "aarch64"))]
+    // Tauri installs the bundled sidecar beside the desktop executable on both
+    // Windows architectures. Prefer it over an unrelated Ollama on PATH, so a
+    // fresh install answers without anything else being installed first.
+    // NOVA: changed from Open Ultron by Poorav Solanki, 26 December 2026
+    // (upstream only looked beside the executable on ARM64, which left the
+    // x64 build downloading a sidecar it then never used).
+    #[cfg(target_os = "windows")]
     if name == "ollama" {
         if let Ok(exe) = std::env::current_exe() {
             if let Some(dir) = exe.parent() {

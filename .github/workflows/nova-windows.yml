@@ -100,9 +100,24 @@ jobs:
           fi
           ls -l frontend/src-tauri/binaries/
 
+      # Upstream's own config carries no externalBin; its release workflow writes
+      # this file at build time. Without it the sidecar above is downloaded and
+      # then not bundled, which is what the third run showed.
+      - name: Tell Tauri to bundle the sidecar
+        shell: bash
+        run: |
+          node <<'NODE'
+          const { writeFileSync } = require('node:fs');
+          writeFileSync(
+            'frontend/src-tauri/tauri.nova.conf.json',
+            JSON.stringify({ bundle: { externalBin: ['binaries/ollama'] } }, null, 2) + '\n',
+          );
+          NODE
+          cat frontend/src-tauri/tauri.nova.conf.json
+
       - name: Build the installer
         working-directory: frontend
-        run: npx tauri build --target x86_64-pc-windows-msvc --bundles nsis
+        run: npx tauri build --target x86_64-pc-windows-msvc --bundles nsis --config src-tauri/tauri.nova.conf.json
 
       - name: Give it the name his downloads use
         shell: pwsh
