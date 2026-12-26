@@ -18,6 +18,8 @@ from array import array
 
 from PySide6.QtCore import QSettings, QThread, Signal
 
+from app.voice import voiceprint as voiceprint_module
+
 from app.core.resilience import explain_audio_error
 from app.voice.commands import normalize_command
 
@@ -178,6 +180,10 @@ class VoiceListener(QThread):
     # wake that should not have happened can be read rather than guessed at.
     woke_on = Signal(str)
     level_changed = Signal(float)
+    # A voice that is not the enrolled one, with the score that decided it. Nothing
+    # is answered on this; it exists so the window can say "that was not you" once
+    # instead of silently ignoring a person who is trying to talk to NOVA.
+    voice_rejected = Signal(float)
 
     # NOVA's own voice suppresses the microphone so it cannot hear itself. If the
     # "it stopped talking" signal never arrives - a speech worker that dies, a player
@@ -199,9 +205,38 @@ class VoiceListener(QThread):
         self._clock = clock
         self._flush = False
         self.gate = WakeGate()
+        # The enrolled voice, when he has one. None means "answer whoever speaks",
+        # which is the behaviour before he enrolled and is said plainly in the UI.
+        self.voiceprint = None
+        self._utterance = bytearray()
+        self._sample_rate = 16000
 
     def stop(self):
         self._stop = True
+
+    def set_voiceprint(self, voiceprint):
+        """Only answer this voice. Passing None turns the filter off."""
+        self.voiceprint = voiceprint
+
+    def _accepts(self, audio):
+        """Whether this voice is the one NOVA was told to answer.
+
+        No enrolled voice means no filter: it answers, and the window says the filter
+        is off. With one, a voice it cannot recognise is not answered, because
+        answering the room is the thing he asked to stop.
+        """
+        print_ = self.voiceprint
+        if print_ is None:
+            return True
+        vector = voiceprint_module.vector_for(bytes(audio), self._sample_rate)
+        if not vector:
+            # Too short to tell. Not his voice as far as NOVA knows, so it stays quiet.
+            self.voice_rejected.emit(0.0)
+            return False
+        matched, score = print_.verdict(vector)
+        if not matched:
+            self.voice_rejected.emit(score)
+        return matched
 
     def set_wake_phrase(self, wake_phrase):
         value = " ".join(str(wake_phrase or "").split())
@@ -358,6 +393,7 @@ class VoiceListener(QThread):
             pattern = wake_pattern(self.wake_phrase)
 
             sample_rate = choose_input_format(sd, device_index)
+            self._sample_rate = int(sample_rate)
             self.status_changed.emit("Loading offline speech model...")
             model = Model(self.model_path)
             recognizer = KaldiRecognizer(model, sample_rate)
@@ -396,6 +432,11 @@ class VoiceListener(QThread):
                         self._flush = False
 
                     audio = bytes(data)
+                    # The last few seconds of sound, so the voice that produced a
+                    # sentence can be checked when the sentence is complete.
+                    self._utterance.extend(audio)
+                    if len(self._utterance) > sample_rate * 2 * 8:
+                        del self._utterance[: len(self._utterance) - sample_rate * 2 * 8]
                     # One number per block (about twelve a second): his voice, for the
                     # orb to draw. Nothing is stored and nothing leaves this process.
                     self.level_changed.emit(block_level(audio))
@@ -417,15 +458,17 @@ class VoiceListener(QThread):
                     # One recogniser cannot lie about what it heard.
                     partial = self._clean(
                         json.loads(recognizer.PartialResult()).get("partial", ""))
-                    if partial and not self.gate.is_awake() and pattern.search(partial):
+                    if (partial and not self.gate.is_awake() and pattern.search(partial)
+                            and self._accepts(self._utterance)):
                         self.gate.wake()
                         self.wake_detected.emit(False)
                         self._note_wake(partial)
 
                     if recognizer.AcceptWaveform(audio):
                         phrase = self._clean(json.loads(recognizer.Result()).get("text", ""))
-                        if phrase:
+                        if phrase and self._accepts(self._utterance):
                             self.handle_phrase(phrase, pattern)
+                        self._utterance.clear()
                         recognizer.Reset()
         except Exception as error:
             self.failed.emit(explain_audio_error("Voice is unavailable: " + str(error)))

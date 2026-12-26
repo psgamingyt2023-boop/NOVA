@@ -6589,6 +6589,25 @@ class MainWindow(QWidget):
         wake_row.addWidget(self.wake_phrase_input, 1)
         layout.addLayout(wake_row)
 
+        # His voice, learned from him, so the room does not get answered. The text says
+        # what it is: a filter, not a lock.
+        self.voice_filter_button = QPushButton("Learn my voice")
+        self.voice_filter_button.setToolTip(
+            "Records about six seconds of your voice and keeps it on this PC. After "
+            "that NOVA only answers a voice close to yours.")
+        self.voice_filter_button.clicked.connect(self.learn_my_voice)
+        self.forget_voice_button = QPushButton("Forget it")
+        self.forget_voice_button.clicked.connect(self.forget_my_voice)
+        self.voice_filter_label = QLabel("")
+        self.voice_filter_label.setWordWrap(True)
+        voice_filter_row = QHBoxLayout()
+        voice_filter_row.addWidget(self.voice_filter_button)
+        voice_filter_row.addWidget(self.forget_voice_button)
+        voice_filter_row.addStretch()
+        layout.addLayout(voice_filter_row)
+        layout.addWidget(self.voice_filter_label)
+        self._refresh_voice_filter_label()
+
         self.speak_replies = QCheckBox("Speak replies aloud")
         self.speak_replies.setChecked(self.settings.value("voice/speak_replies", True, bool))
         self.speak_replies.toggled.connect(
@@ -7178,8 +7197,73 @@ class MainWindow(QWidget):
         self.voice_worker.level_changed.connect(self.on_voice_level)
         self.voice_worker.barge_in.connect(self.on_voice_barge_in)
         self.voice_worker.woke_on.connect(self.on_voice_woke_on)
+        self.voice_worker.voice_rejected.connect(self.on_voice_rejected)
+        self.voice_worker.set_voiceprint(self.load_voiceprint())
         self.voice_worker.failed.connect(self.on_voice_failed)
         self.voice_worker.start()
+
+    def voiceprint_path(self):
+        return Path(self.app_data_dir) / "voiceprint.json"
+
+    def load_voiceprint(self):
+        """The voice he taught NOVA, if he did."""
+        from app.voice import voiceprint as voiceprint_module
+
+        return voiceprint_module.load(self.voiceprint_path())
+
+    def _refresh_voice_filter_label(self):
+        if not hasattr(self, "voice_filter_label"):
+            return
+        print_ = self.load_voiceprint()
+        if print_ is None:
+            self.voice_filter_label.setText(
+                "Only my voice: off. NOVA answers whoever is in the room.")
+            self.forget_voice_button.setVisible(False)
+            return
+        self.forget_voice_button.setVisible(True)
+        self.voice_filter_label.setText(
+            "Only my voice: on. " + print_.describe())
+
+    def learn_my_voice(self):
+        """Six seconds of his voice, kept on this PC, used to ignore everyone else."""
+        from app.voice import voiceprint as voiceprint_module
+        from app.voice.microphone import record_seconds
+
+        self.voice_filter_button.setEnabled(False)
+        self.voice_filter_label.setText(
+            "Say a sentence or two, in your normal voice, for six seconds...")
+        QApplication.processEvents()
+        try:
+            clip = record_seconds(6.0, self.mic_device.currentData()
+                                  if hasattr(self, "mic_device") else None)
+            learned = voiceprint_module.learn([clip])
+            voiceprint_module.save(self.voiceprint_path(), learned)
+        except Exception as error:                             # noqa: BLE001
+            self.voice_filter_label.setText("That did not work: " + str(error)[:200])
+            self.voice_filter_button.setEnabled(True)
+            return
+        self.voice_filter_button.setEnabled(True)
+        self._refresh_voice_filter_label()
+        if self.voice_worker is not None:
+            self.voice_worker.set_voiceprint(self.load_voiceprint())
+
+    def forget_my_voice(self):
+        try:
+            self.voiceprint_path().unlink(missing_ok=True)
+        except OSError:
+            pass
+        if self.voice_worker is not None:
+            self.voice_worker.set_voiceprint(None)
+        self._refresh_voice_filter_label()
+
+    def on_voice_rejected(self, score):
+        """A voice that is not his. Said once, quietly, and nothing is answered."""
+        self.voice_status.setText(
+            "That voice is not yours (%.2f), so I stayed quiet." % float(score))
+        try:
+            self.audit.record("voice_filter", "rejected %.2f" % float(score), "deny", "voice")
+        except Exception:                                      # noqa: BLE001
+            pass
 
     def on_voice_level(self, level):
         """His voice, handed to the orbs. Only the listening state draws it, so this

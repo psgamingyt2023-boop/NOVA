@@ -88,3 +88,26 @@ class MicrophoneTestWorker(QThread):
                 + ". Check Windows Settings > Privacy & security > Microphone "
                 "and confirm desktop-app access is enabled."
             )
+
+
+def record_seconds(seconds=5.0, device_index=None, rate=16000):
+    """Record one short clip from the microphone, in memory, for a voice sample.
+
+    Five seconds of 16 kHz mono is 160 kB, it is used once to learn a voiceprint and
+    then dropped. Nothing is written to disk and nothing leaves this process.
+    """
+    try:
+        import numpy as np
+        import sounddevice as sd
+    except Exception as error:                                  # noqa: BLE001
+        raise RuntimeError(
+            "Recording needs numpy and sounddevice, which this build does not have."
+        ) from error
+    frames = int(rate * max(1.0, float(seconds)))
+    try:
+        recorded = sd.rec(frames, samplerate=rate, channels=1, dtype="int16",
+                          device=device_index)
+        sd.wait()
+    except Exception as error:                                  # noqa: BLE001
+        raise RuntimeError("The microphone could not be opened: " + str(error)) from error
+    return np.asarray(recorded).tobytes()
