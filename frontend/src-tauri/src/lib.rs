@@ -1310,7 +1310,15 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
         return;
     }
 
-    let mut project_root = if bundled.is_some() { None } else { find_project_root() };
+    // NOVA: with a bundled backend the "project root" is the install directory, so
+    // relative paths the backend reads (configs/) resolve beside the executable.
+    let mut project_root = if bundled.is_some() {
+        std::env::current_exe()
+            .ok()
+            .and_then(|exe| exe.parent().map(|dir| dir.to_path_buf()))
+    } else {
+        find_project_root()
+    };
 
     if bundled.is_none() && project_root.is_none() {
         // Auto-clone on first launch
@@ -1529,15 +1537,10 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
         return;
     }
 
-    // NOVA: with a bundled backend there is no checkout; "." is never used for it.
-    let root_fallback;
-    let root: &std::path::PathBuf = match project_root.as_ref() {
-        Some(r) => r,
-        None => {
-            root_fallback = std::path::PathBuf::from(".");
-            &root_fallback
-        }
-    };
+    let root = project_root
+        .as_ref()
+        .cloned()
+        .unwrap_or_else(|| std::path::PathBuf::from("."));
 
     if bundled.is_none() {
     let cargo_bin = resolve_bin("cargo");
@@ -1582,7 +1585,7 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
         ])
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::piped())
-        .current_dir(root);
+        .current_dir(&root);
     // Avoid LD_LIBRARY_PATH leak when running inside an AppImage (#455).
     prepare_subprocess_for_appimage(&mut sync_cmd);
     prepare_backend_python(&mut sync_cmd);
@@ -1593,12 +1596,12 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
         Ok(out) if !out.status.success() => {
             let stderr = String::from_utf8_lossy(&out.stderr);
             let mut s = status.lock().await;
-            s.error = Some(format_uv_sync_failure(root, out.status.code(), &stderr));
+            s.error = Some(format_uv_sync_failure(&root, out.status.code(), &stderr));
             return;
         }
         Err(e) => {
             let mut s = status.lock().await;
-            s.error = Some(format_uv_sync_spawn_error(root, &uv_bin, &e.to_string()));
+            s.error = Some(format_uv_sync_spawn_error(&root, &uv_bin, &e.to_string()));
             return;
         }
         Ok(_) => {} // success — fall through
@@ -1608,7 +1611,7 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
         let mut s = status.lock().await;
         s.detail = "Verifying Rust extension (openjarvis_rust)...".into();
     }
-    if let Err(err) = verify_openjarvis_rust_extension(root, &uv_bin).await {
+    if let Err(err) = verify_openjarvis_rust_extension(&root, &uv_bin).await {
         let mut s = status.lock().await;
         s.error = Some(err);
         return;
@@ -1652,7 +1655,7 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
     cmd.args(&serve_argv)
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::piped())
-        .current_dir(root);
+        .current_dir(&root);
     // Avoid LD_LIBRARY_PATH leak when running inside an AppImage (#455) —
     // do this BEFORE cmd.env() calls below so our explicit cloud-key env
     // additions aren't accidentally stripped.
@@ -2021,7 +2024,7 @@ async fn run_ultron_command(args: Vec<String>) -> Result<String, String> {
     let uv_bin = resolve_bin("uv");
     let bundled = bundled_backend();
 
-    let mut cmd_args: Vec<String> = match bundled.as_ref() {
+    let cmd_args: Vec<String> = match bundled.as_ref() {
         Some(_) => args.iter().cloned().collect(),
         None => {
             let mut a = vec!["run".to_string(), "ultron".to_string()];
