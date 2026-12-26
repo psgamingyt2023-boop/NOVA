@@ -202,9 +202,6 @@ jobs:
         with:
           tag_name: ${{ github.ref_name }}
           name: NOVA ${{ github.ref_name }}
-          files: |
-            out/NOVA-Setup-x64.exe
-            out/NOVA-portable-x64.zip
           body: |
             NOVA for Windows, built by GitHub Actions on `windows-latest`.
 
@@ -215,10 +212,18 @@ jobs:
             **Install:** download `NOVA-Setup-x64.exe` and run it. It installs for the
             current user, no administrator password needed.
 
+            **Or run it without installing:** download `NOVA-portable-x64.zip`, unzip it
+            anywhere, and double-click `NOVA.exe`. Same app, same backend, nothing in the
+            registry.
+
             **SmartScreen:** this build is not code-signed, so Windows will warn once.
             Choose **More info**, then **Run anyway**.
-          files: out/NOVA-Setup-x64.exe
-          fail_on_unmatched_files: true
+          files: |
+            out/NOVA-Setup-x64.exe
+            out/NOVA-portable-x64.zip
+          # One of the two may be missing (the portable copy is packed with
+          # if: always()), and whichever exists should still reach him.
+          fail_on_unmatched_files: false
           draft: false
           prerelease: false
           make_latest: true
