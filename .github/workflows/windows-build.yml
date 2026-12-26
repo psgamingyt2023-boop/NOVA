@@ -217,6 +217,13 @@ jobs:
             Windows installer for NOVA, built by GitHub Actions on `windows-latest`
             with Python 3.12, after the full test suite passed.
 
+            **What changed in this build (0.26.1)**
+
+            - **The build is green again.** A test that proved the ensemble runs its
+              models in parallel used a fixed wall-clock bound, and a loaded Windows
+              runner missed it by six milliseconds. It now proves the same thing from
+              when the calls started, which does not depend on how busy the machine is.
+
             **What changed in this build (0.26.0)**
 
             - **It asks how to address you, once.** The first launch asks Sir or Ma'am, and
