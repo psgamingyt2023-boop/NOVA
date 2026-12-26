@@ -159,9 +159,23 @@ jobs:
           NODE
           cat frontend/src-tauri/tauri.nova.conf.json
 
+      # The job log needs Actions:read, which the build token does not have, so a
+      # failure here has to say why in an annotation the public API can read.
       - name: Build the installer
+        shell: bash
         working-directory: frontend
-        run: npx tauri build --target x86_64-pc-windows-msvc --bundles nsis --config src-tauri/tauri.nova.conf.json
+        run: |
+          set -uo pipefail
+          if npx tauri build --target x86_64-pc-windows-msvc --bundles nsis \
+               --config src-tauri/tauri.nova.conf.json 2>&1 | tee /tmp/tauri.log; then
+            echo "built"
+          else
+            rc=${PIPESTATUS[0]}
+            echo "::error::tauri build exited $rc"
+            echo "::error::$(grep -iE 'error(\[|:)|cannot find|failed to|panicked' /tmp/tauri.log | head -6 | tr '\n' ' ' | tr -d '\r' | cut -c1-900)"
+            echo "::error::$(tail -8 /tmp/tauri.log | tr '\n' ' ' | tr -d '\r' | cut -c1-900)"
+            exit "$rc"
+          fi
 
       - name: Give it the name his downloads use
         shell: pwsh
