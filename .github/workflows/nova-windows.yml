@@ -73,33 +73,6 @@ jobs:
         working-directory: frontend
         run: npm ci
 
-      # The runner's Git Bash has no unzip, and the script unpacks Ollama's
-      # Windows archive with it. Without this the step dies before the build.
-      - name: Give the runner unzip
-        shell: bash
-        run: |
-          if ! command -v unzip >/dev/null 2>&1; then
-            choco install unzip -y --no-progress
-          fi
-          command -v unzip
-
-      - name: Download the Ollama sidecar
-        shell: bash
-        run: |
-          set -uo pipefail
-          echo "disk free before: $(df -h . | tail -1)"
-          chmod +x frontend/src-tauri/scripts/download-ollama.sh
-          if frontend/src-tauri/scripts/download-ollama.sh x86_64-pc-windows-msvc 2>&1 | tee /tmp/ollama.log; then
-            echo "sidecar ready"
-          else
-            rc=${PIPESTATUS[0]}
-            echo "::error::download-ollama.sh exited $rc; last lines follow"
-            tail -25 /tmp/ollama.log
-            echo "::error::$(tail -6 /tmp/ollama.log | tr '\n' ' ' | tr -d '\r' | cut -c1-900)"
-            exit "$rc"
-          fi
-          ls -l frontend/src-tauri/binaries/
-
       # NOVA: the backend the installer carries. Frozen from this very commit, so the
       # installed app needs no Python, no uv and no git, and never clones anything.
       - name: Freeze the backend
@@ -150,8 +123,10 @@ jobs:
             'frontend/src-tauri/tauri.nova.conf.json',
             JSON.stringify({
               bundle: {
-                externalBin: ['binaries/ollama'],
-                // the frozen backend lands beside the app as <install>/backend/
+                // NOVA: no Ollama sidecar. He runs on NVIDIA, and 1.8 GB of local
+                // brain in an installer that is already near NSIS's limit is a bad
+                // trade. The launcher offers it as a download he asks for.
+                // The frozen backend lands beside the app as <install>/backend/
                 resources: { '../backend-dist/nova-backend/': 'backend/' },
               },
             }, null, 2) + '\n',
