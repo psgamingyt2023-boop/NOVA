@@ -52,6 +52,27 @@ def _running(app: str) -> int | None:
 _OPEN_WAIT_S = 8.0
 
 
+def _opened_website(host: str, base: str, before: dict[int, str]) -> str:
+    """What actually happened when a site was opened.
+
+    NOVA: it used to answer "Opened github.com." the moment the browser was asked,
+    whether or not a tab appeared. This waits for a window whose title shows the site
+    and says plainly when it cannot see one.
+    """
+    if not before:  # not Windows: the shell's word is all there is
+        return f"Opened {host}."
+    deadline = time.time() + _OPEN_WAIT_S
+    while True:
+        if _showing(base):
+            return f"Opened {host}."
+        if time.time() >= deadline:
+            return (
+                f"I asked the browser to open {host}, but I can't see it open yet. "
+                "It may still be loading; ask me to look again rather than assuming it opened."
+            )
+        time.sleep(0.25)
+
+
 def _opened(name: str, key: str, before: dict[int, str]) -> str:
     """What actually happened when *name* was launched.
 
@@ -541,9 +562,10 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
                 "desktop_click with app 'Edge' to read or click on it."
             )
         if base.split(".")[0] in said.lower() or base in said.lower():
+            before = _visible_windows()
             webbrowser.open(url)
             _OPENED[base] = time.monotonic()
-            return f"Opened {host}."
+            return _opened_website(host, base, before)
         # Not named by the user: could be injected (data exfiltration via URL).
         return {
             "confirm": f"I'd like to open {host}. Say yes to open it, or cancel.",

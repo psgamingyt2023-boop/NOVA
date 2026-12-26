@@ -38,6 +38,7 @@ Every file listed here carries a notice at the top saying it was changed for NOV
 | `frontend/src/lib/update.ts`, `frontend/src/lib/errorReport.ts`, `frontend/src/pages/GetStartedPage.tsx`, `frontend/src/pages/UltronPage.tsx`, `frontend/src-tauri/tauri.conf.json` | Their repo links, update feed and issue URL point at NOVA's repo |
 | `src/ultron/server/ultron_brain.py` | Also: a provider key on its own names its provider (NVIDIA first), so a missing ULTRON_PROVIDER line cannot leave him on the local model |
 | `src/ultron/server/app.py` | Also: the old NOVA's memories are carried over on the server's own startup, so it happens however NOVA is started - installed app, portable copy, or the console launcher |
+| `tests/test_nova_open_site_verifies.py` | New: three tests for the site-open check |
 | `src/ultron/server/typing_check.py` | New: judges whether the text NOVA typed reached the field, and what to say - a field it cannot read is not called a failure |
 | `src/ultron/server/desktop_control.py` | Also: typing reads the focused field afterwards and says plainly when the text is not there, instead of always reporting "Typed into X" |
 | `tests/test_nova_typed_check.py` | New: five tests for that judgement |
