@@ -1,7 +1,0 @@
-# Optional Windows desktop automation stack
-pyautogui>=0.9.54,<1
-pywinauto>=0.6.9,<1
-# The Windows accessibility tree itself: names, roles and rectangles for every
-# control an app draws, which is what turns "click Save" into a real click.
-uiautomation>=2.0,<3
-Pillow>=10,<13

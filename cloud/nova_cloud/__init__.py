@@ -1,1 +1,0 @@
-"""NOVA Cloud service package."""

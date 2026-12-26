@@ -1,5 +1,0 @@
--r requirements.txt
--r requirements-content.txt
--r requirements-voice.txt
--r requirements-automation.txt
-pyinstaller>=6.8,<7

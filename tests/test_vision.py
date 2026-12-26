@@ -1,101 +1,94 @@
-"""Reading a screenshot: the answer shape, the provider choice, the refusal."""
-import pytest
+"""Tests for vision input support: ``Message.images`` -> Ollama payload.
 
-from app.intelligence import vision
-from app.intelligence.providers import ProviderNotConfigured
+These cover the data-flow contract that makes vision work end to end:
+a ``Message`` can carry base64 images, the engine serializer forwards them
+to Ollama's ``/api/chat`` ``images`` field, and text-only messages are
+completely unaffected. The security guardrail must preserve images when it
+rewrites a flagged message.
+"""
 
+from __future__ import annotations
 
-def test_answer_is_pulled_out_of_a_fenced_block():
-    text = 'Here you go:\n```json\n{"error_line": "ModuleNotFoundError: requests", ' \
-           '"cause": "The package is not installed", "file": "app/main.py", ' \
-           '"project": "nova", "fix": "pip install requests"}\n```'
-    result = vision._as_json(text)
-    assert result["error_line"] == "ModuleNotFoundError: requests"
-    assert result["file"] == "app/main.py"
-    assert result["fix"] == "pip install requests"
+from types import SimpleNamespace
 
-
-def test_a_model_that_ignores_the_shape_still_gives_one_line():
-    result = vision._as_json("The screen shows a Windows activation warning.\nSecond line.")
-    assert result["error_line"] == "The screen shows a Windows activation warning."
-    assert result["cause"] == ""
+import ultron.engine.ollama as ollama_mod
+from ultron.core.types import Message, Role
+from ultron.engine._base import messages_to_dicts
 
 
-def test_missing_fields_become_empty_strings_not_none():
-    result = vision._as_json('{"error_line": "x"}')
-    assert result == {"error_line": "x", "cause": "", "file": "", "project": "", "fix": ""}
+def test_message_defaults_to_no_images() -> None:
+    assert Message(role=Role.USER, content="hi").images is None
 
 
-def test_one_line_joins_the_error_and_the_cause():
-    line = vision.one_line({"error_line": "ImportError: no module named yaml.",
-                            "cause": "PyYAML is not installed."})
-    assert line == "ImportError: no module named yaml. PyYAML is not installed."
+def test_messages_to_dicts_omits_images_for_text() -> None:
+    dicts = messages_to_dicts([Message(role=Role.USER, content="hi")])
+    assert "images" not in dicts[0]
 
 
-def test_one_line_never_returns_nothing():
-    assert vision.one_line({}).endswith(".")
+def test_messages_to_dicts_forwards_images() -> None:
+    b64 = "aGVsbG8="  # "hello"
+    dicts = messages_to_dicts(
+        [Message(role=Role.USER, content="what is this?", images=[b64])]
+    )
+    assert dicts[0]["role"] == "user"
+    assert dicts[0]["content"] == "what is this?"
+    assert dicts[0]["images"] == [b64]
 
 
-def test_no_key_means_no_vision_provider(monkeypatch):
-    monkeypatch.setattr(vision, "get_secret", lambda name: None)
-    assert vision.vision_provider() == ""
-    with pytest.raises(ProviderNotConfigured):
-        vision.read_screenshot(b"\x89PNG\r\n\x1a\n")
+def test_messages_to_dicts_empty_images_treated_as_text() -> None:
+    dicts = messages_to_dicts([Message(role=Role.USER, content="hi", images=[])])
+    assert "images" not in dicts[0]
 
 
-def test_gemini_is_preferred_when_it_is_the_one_connected(monkeypatch):
-    monkeypatch.setattr(
-        vision, "get_secret",
-        lambda name: "k" if name == "GEMINI_API_KEY" else None)
-    assert vision.vision_provider() == "gemini"
+def test_default_num_ctx_default_and_override(monkeypatch) -> None:
+    monkeypatch.delenv("ULTRON_NUM_CTX", raising=False)
+    assert ollama_mod._default_num_ctx() == 16384
+
+    monkeypatch.setenv("ULTRON_NUM_CTX", "8000")
+    assert ollama_mod._default_num_ctx() == 8000
+
+    # A non-integer override must fall back to the safe default, not crash.
+    monkeypatch.setenv("ULTRON_NUM_CTX", "not-an-int")
+    assert ollama_mod._default_num_ctx() == 16384
 
 
-def test_the_image_actually_reaches_the_provider(monkeypatch):
-    monkeypatch.setattr(
-        vision, "get_secret",
-        lambda name: "k" if name == "GEMINI_API_KEY" else None)
-    seen = {}
+def test_guardrails_preserves_images_when_sanitizing() -> None:
+    """A flagged message gets rewritten; its image must survive the rewrite."""
+    from ultron.security.guardrails import GuardrailsEngine
 
-    def fake(image, mime, prompt):
-        seen["bytes"] = image
-        seen["mime"] = mime
-        seen["prompt"] = prompt
-        return '{"error_line": "ImportError", "cause": "missing package", "file": "", "project": "", "fix": "install it"}'
+    class _RecordingEngine:
+        """Captures the messages the guardrail forwards to the real engine."""
 
-    monkeypatch.setitem(vision._ASK, "gemini", fake)
-    result = vision.read_screenshot(b"png-bytes", "image/png", "why did this happen")
-    assert seen["bytes"] == b"png-bytes"
-    assert seen["mime"] == "image/png"
-    assert "why did this happen" in seen["prompt"]
-    assert result["provider"] == "gemini"
-    assert result["error_line"] == "ImportError"
+        def __init__(self) -> None:
+            self.received: list[Message] = []
 
+        def generate(self, messages, *, model, **kwargs):
+            self.received = list(messages)
+            return {"content": "ok"}
 
-def test_an_oversized_screenshot_is_refused_before_any_upload(monkeypatch):
-    monkeypatch.setattr(vision, "get_secret", lambda name: "k")
-    with pytest.raises(ValueError):
-        vision.read_screenshot(b"x" * (vision.MAX_IMAGE_BYTES + 1))
+    class _AlwaysFlag:
+        """A scanner that flags everything, forcing the sanitize rewrite path."""
 
+        def scan(self, text: str):
+            finding = SimpleNamespace(
+                pattern_name="test",
+                threat_level=SimpleNamespace(value="low"),
+                description="always flags",
+            )
+            return SimpleNamespace(findings=[finding])
 
-def test_a_marked_file_comes_back_whole():
-    answer = "Here it is:\n<<<NOVA_FILE\nimport os\nprint('fixed')\nNOVA_FILE>>>\nDone."
-    assert vision.extract_fixed_file(answer) == "import os\nprint('fixed')"
+        def redact(self, text: str) -> str:
+            return text
 
+    engine = _RecordingEngine()
+    guarded = GuardrailsEngine(
+        engine,
+        scanners=[_AlwaysFlag()],
+        scan_input=True,
+        scan_output=False,
+    )
+    msg = Message(role=Role.USER, content="suspicious", images=["aGVsbG8="])
 
-def test_a_fenced_file_inside_the_markers_is_unwrapped():
-    answer = "<<<NOVA_FILE\n```python\nprint('x')\n```\nNOVA_FILE>>>"
-    assert vision.extract_fixed_file(answer) == "print('x')"
+    guarded.generate([msg], model="x")
 
-
-def test_no_fix_and_plain_prose_are_not_treated_as_a_file():
-    assert vision.extract_fixed_file("NO_FIX") == ""
-    assert vision.extract_fixed_file("I would change line 4.") == ""
-    assert vision.extract_fixed_file("") == ""
-
-
-def test_the_fix_prompt_carries_the_error_and_the_file():
-    prompt = vision.build_fix_prompt("ImportError: yaml", "not installed", "app/main.py", "import yaml")
-    assert "ImportError: yaml" in prompt
-    assert "app/main.py" in prompt
-    assert "import yaml" in prompt
-    assert "<<<NOVA_FILE" in prompt
+    assert engine.received[0].images == ["aGVsbG8="]

@@ -1,0 +1,37 @@
+# What NOVA changed from Open Ultron
+
+NOVA is a fork of [Ultron (Open Ultron)](https://github.com/codeWithNitish01/OpenUltron),
+used under the Apache License, Version 2.0. The upstream `LICENSE` and `NOTICE` are
+kept, and the upstream copyright notices are retained unchanged in both.
+
+Copyright 2026 Poorav Solanki. NOVA is not affiliated with or endorsed by Ultron,
+OpenJarvis, Hazy Research, the Scaling Intelligence Lab or Stanford University.
+
+## Files changed so far
+
+Every file listed here carries a notice at the top saying it was changed for NOVA.
+
+| File | Change |
+| --- | --- |
+| `pyproject.toml` | Project name is `nova`, description and authors updated, a `nova` console command added alongside `ultron` |
+| `NOTICE` | NOVA's copyright and the fork statement added, upstream text untouched |
+| `frontend/index.html` | Window title is NOVA |
+| `src/ultron/launcher.py` | The messages a person reads while it starts say NOVA |
+| `src/ultron/ultron_desktop.py` | The docstrings that name the assistant and its wake word say NOVA |
+| `Start NOVA.cmd` | Renamed from `Start Ultron.cmd`; its messages say NOVA |
+
+## What has not been touched yet
+
+The Python package namespace is still `ultron`, and the upstream module names,
+tests, docs and CI are unchanged. Renaming an import namespace across a repo this
+size breaks things in ways that only show up at run time, so it is done last, after
+the fork builds, tests and installs as NOVA.
+
+## What NOVA adds on top of upstream
+
+- PC control by name with a safety floor: look before clicking, refuse when nothing
+  or two things match, check the screen before and after, and ask before anything
+  destructive with the exact target shown.
+- Its own installer, `NOVA-Setup-x64.exe`, which installs over the previous NOVA and
+  carries the user's settings and memory across.
+- The NOVA voice chain and the offline fallbacks.
