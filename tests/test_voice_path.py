@@ -160,7 +160,8 @@ def test_a_spoken_question_goes_through_the_chat(window, monkeypatch):
 
     window.on_voice_command("what is on my calendar today")
     assert sent == ["what is on my calendar today"]
-    assert window.tabs.currentWidget() is window.chat_tab
+    assert window.tabs.currentWidget() is window.assistant_page
+    assert window.chat_tab.isVisible()
 
 
 def test_the_wake_word_says_one_short_word_and_nothing_else(window):

@@ -21,7 +21,7 @@ from PySide6.QtWidgets import (
     QApplication, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton,
     QFrame, QTabWidget, QFileDialog, QListWidget, QListWidgetItem,
     QProgressBar, QCheckBox, QTextBrowser, QMessageBox, QPlainTextEdit, QComboBox, QDialog, QSpinBox, QInputDialog, QMenu,
-    QScrollArea, QToolButton,
+    QScrollArea, QToolButton, QStackedWidget,
 )
 
 from app.core.brief import build_morning_brief, read_calendar
@@ -664,34 +664,45 @@ class MainWindow(QWidget):
         outer.addLayout(header)
 
         self.tabs = QTabWidget()
+        # Five pages, because five is what he asked for. Everything else is a row of
+        # words inside the page it belongs to.
         self.home_tab = self._build_home_tab()
-        self.tabs.addTab(self.home_tab, "Overview")
+        self.overview_page = self.home_tab
+        self.tabs.addTab(self.overview_page, "Overview")
+
         self.chat_tab = self._build_chat_tab()
-        self.tabs.addTab(self.chat_tab, "Assistant")
         self.code_tab = self._build_code_tab()
-        self.tabs.addTab(self.code_tab, "Code Studio")
-        self.files_tab = self._build_files_tab()
-        self.tabs.addTab(self.files_tab, "Files")
-        self.tools_tab = self._build_tools_tab()
-        self.tabs.addTab(self.tools_tab, "PC tools")
-        self.automation_tab = self._build_automation_tab()
-        self.tabs.addTab(self.automation_tab, "Automation")
-        self.cloud_tab = self._build_cloud_tasks_tab()
-        self.tabs.addTab(self.cloud_tab, "Cloud tasks")
-        self.memory_tab = self._build_memory_tab()
-        self.tabs.addTab(self.memory_tab, "Memory")
-        self.diagnostics_tab = self._build_diagnostics_tab()
+        self.assistant_page = self._group([("Chat", self.chat_tab),
+                                           ("Code", self.code_tab)])
+        self.tabs.addTab(self.assistant_page, "Assistant")
+
         self.tasks_tab = TaskPanel(runner_factory=self.task_runner)
-        self.tabs.addTab(self.tasks_tab, "Tasks")
         self.jobs_tab = JobsPanel(store=self.job_store, on_run_now=self.run_job_now,
                                   on_stop=self.cancel_run)
-        self.tabs.addTab(self.jobs_tab, "Jobs")
-        self.tabs.addTab(self.diagnostics_tab, "Diagnostics")
+        self.cloud_tab = self._build_cloud_tasks_tab()
+        self.tasks_page = self._group([("Runs", self.tasks_tab),
+                                       ("Scheduled", self.jobs_tab),
+                                       ("Cloud", self.cloud_tab)])
+        self.tabs.addTab(self.tasks_page, "Tasks")
+
+        self.memory_tab = self._build_memory_tab()
+        self.files_tab = self._build_files_tab()
+        self.memory_page = self._group([("Memory", self.memory_tab),
+                                        ("Files", self.files_tab)])
+        self.tabs.addTab(self.memory_page, "Memory")
+
         self.settings_tab = self._build_settings_tab()
-        self.tabs.addTab(self.settings_tab, "Settings")
+        self.tools_tab = self._build_tools_tab()
+        self.automation_tab = self._build_automation_tab()
+        self.diagnostics_tab = self._build_diagnostics_tab()
+        self.settings_page = self._group([("Keys and voice", self.settings_tab),
+                                          ("This PC", self.tools_tab),
+                                          ("Automation", self.automation_tab),
+                                          ("Health", self.diagnostics_tab)])
+        self.tabs.addTab(self.settings_page, "Settings")
         self.tabs.tabBar().hide()
         self.tabs.currentChanged.connect(self._on_primary_page_changed)
-        self.tabs.setCurrentWidget(self.home_tab)
+        self._show_page(self.home_tab)
         # Jobs are checked from the moment the window exists, so a scheduled run does
         # not depend on him opening the Jobs tab first.
         self.start_job_scheduler()
@@ -701,6 +712,86 @@ class MainWindow(QWidget):
         self.status = QLabel("")
         self.status.setObjectName("muted")
         outer.addWidget(self.status)
+
+    def _group(self, pages):
+        """One page of the window, holding the few things that belong to it.
+
+        He asked for fewer tabs. A tab promises its contents are separate work, and
+        most of what used to be a tab is one part of a bigger thing: scheduled runs
+        belong to tasks, the code workspace belongs to the assistant, the tools and
+        the diagnostics belong to settings. So they are a small row of words at the
+        top of the page, and the window is five pages instead of twelve.
+        """
+        if len(pages) == 1:
+            return pages[0][1]
+        holder = QWidget()
+        layout = QVBoxLayout(holder)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(10)
+        row = QHBoxLayout()
+        row.setContentsMargins(2, 0, 0, 0)
+        row.setSpacing(4)
+        stack = QStackedWidget()
+        buttons = []
+        for index, (label, page) in enumerate(pages):
+            button = QPushButton(label)
+            button.setCheckable(True)
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            button.setStyleSheet(
+                "QPushButton { background: transparent; border: none; color: #6F86A6;"
+                " font-size: 12px; font-weight: 600; letter-spacing: 1px;"
+                " padding: 4px 10px; border-radius: 7px; }"
+                "QPushButton:hover { color: #CFE3FF; }"
+                "QPushButton:checked { color: #EAF7FF; background: #14263F; }")
+            button.clicked.connect(lambda checked=False, at=index: self._choose(holder, at))
+            row.addWidget(button)
+            buttons.append(button)
+            stack.addWidget(page)
+        row.addStretch()
+        layout.addLayout(row)
+        layout.addWidget(stack, 1)
+        holder.segments = (stack, buttons, [page for _, page in pages])
+        holder.choose = lambda at: self._choose(holder, at)
+        self._choose(holder, 0)
+        return holder
+
+    @staticmethod
+    def _choose(holder, index):
+        """Switch the row of words at the top of a page."""
+        segments = getattr(holder, "segments", None)
+        if segments is None:
+            return
+        stack, buttons, _pages = segments
+        stack.setCurrentIndex(index)
+        for at, button in enumerate(buttons):
+            button.setChecked(at == index)
+
+    def _show_page(self, page):
+        """Bring any page to the front, opening the page it now lives inside."""
+        for index in range(self.tabs.count()):
+            holder = self.tabs.widget(index)
+            segments = getattr(holder, "segments", None)
+            if segments is None:
+                if holder is page:
+                    self.tabs.setCurrentIndex(index)
+                    return holder
+                continue
+            stack, buttons, pages = segments
+            if page in pages:
+                holder.choose(pages.index(page))
+                self.tabs.setCurrentIndex(index)
+                return holder
+        return None
+
+    def every_page(self):
+        """Every page that can be shown, in window order. The tests render these."""
+        for index in range(self.tabs.count()):
+            holder = self.tabs.widget(index)
+            segments = getattr(holder, "segments", None)
+            if segments is None:
+                yield holder
+            else:
+                yield from segments[2]
 
     def _build_home_tab(self):
         """The front screen: the orb, one line of state, one place to type.
@@ -808,7 +899,7 @@ class MainWindow(QWidget):
             return None
         self.home_input.clear()
         self.chat_input.setText(text)
-        self.tabs.setCurrentWidget(self.chat_tab)
+        self._show_page(self.chat_tab)
         self.send_chat()
         return True
 
@@ -997,11 +1088,11 @@ class MainWindow(QWidget):
         return line
 
     def _start_from_overview(self):
-        self.tabs.setCurrentWidget(self.chat_tab)
+        self._show_page(self.chat_tab)
         self.chat_input.setFocus()
 
     def _selftest_from_overview(self):
-        self.tabs.setCurrentWidget(self.tools_tab)
+        self._show_page(self.tools_tab)
         self.run_pc_selftest()
 
     def _build_chat_tab(self):
@@ -1063,7 +1154,7 @@ class MainWindow(QWidget):
         self.brain_setup_button.setToolTip(
             "Install the offline brain (no key), or add a cloud key if you want one.")
         self.brain_setup_button.clicked.connect(
-            lambda: self.tabs.setCurrentWidget(self.settings_tab))
+            lambda: self._show_page(self.settings_tab))
         setup_row.addWidget(self.brain_setup_button)
         setup_row.addStretch()
         layout.addLayout(setup_row)
@@ -1243,31 +1334,33 @@ class MainWindow(QWidget):
                 "Add key, and the key is free at console.groq.com/keys.")
 
     def _on_primary_page_changed(self, index):
-        if self.tabs.widget(index) is self.chat_tab:
+        if self.tabs.widget(index) is self.assistant_page:
             self.main_orb.start_animation()
         else:
             self.main_orb.stop_animation()
-        if self.tabs.widget(index) is self.home_tab:
+        if self.tabs.widget(index) is self.overview_page:
             self._refresh_overview()
 
     def show_tools_menu(self):
         menu = QMenu(self)
         sections = [
             ("Overview", self.home_tab),
-            ("Assistant", self.chat_tab),
-            ("Code Studio", self.code_tab),
-            ("Files", self.files_tab),
-            ("PC tools", self.tools_tab),
-            ("Automation", self.automation_tab),
-            ("Cloud tasks", self.cloud_tab),
+            ("Assistant: chat", self.chat_tab),
+            ("Assistant: code", self.code_tab),
+            ("Tasks: runs", self.tasks_tab),
+            ("Tasks: scheduled", self.jobs_tab),
+            ("Tasks: cloud", self.cloud_tab),
             ("Memory", self.memory_tab),
-            ("Diagnostics", self.diagnostics_tab),
-            ("Settings", self.settings_tab),
+            ("Memory: files", self.files_tab),
+            ("Settings: keys and voice", self.settings_tab),
+            ("Settings: this PC", self.tools_tab),
+            ("Settings: automation", self.automation_tab),
+            ("Settings: health", self.diagnostics_tab),
         ]
         for label, page in sections:
             action = menu.addAction(label)
             action.triggered.connect(
-                lambda checked=False, page=page: self.tabs.setCurrentWidget(page)
+                lambda checked=False, page=page: self._show_page(page)
             )
         # The one action that used to sit on the front screen. It is still one click,
         # and the screen stays empty until there is something to undo.
@@ -1605,7 +1698,7 @@ class MainWindow(QWidget):
         self.diagnostics_run_button.setEnabled(False)
         self.diagnostics_run_button.setText("Running...")
         self.diagnostics_status.setText("Trying every path now. This takes a few seconds.")
-        self.tabs.setCurrentWidget(self.diagnostics_tab)
+        self._show_page(self.diagnostics_tab)
         self.diagnostics_worker = DiagnosticsWorker(self._diagnostics_options(), self)
         self.diagnostics_worker.completed.connect(self.on_diagnostics_complete)
         self.diagnostics_worker.failed.connect(self.on_diagnostics_failed)
@@ -1964,7 +2057,7 @@ class MainWindow(QWidget):
         if self.screenshot_worker and self.screenshot_worker.isRunning():
             self._append_chat("NOVA", "Sir, I am still reading the last screenshot.")
             return
-        self.tabs.setCurrentWidget(self.chat_tab)
+        self._show_page(self.chat_tab)
         self._append_chat("Sir", f"[{source} screenshot, {width}x{height}]")
         self._append_chat("NOVA", f"Sir, reading it with {provider}.")
         self.status.setText(f"Reading screenshot with {provider}...")
@@ -2300,7 +2393,7 @@ class MainWindow(QWidget):
             return
         if normalized_prompt in ("show memories", "list memories", "what do you remember", "what do you remember about me"):
             self.refresh_memories()
-            self.tabs.setCurrentWidget(self.memory_tab)
+            self._show_page(self.memory_tab)
             self.chat_input.clear()
             return
         if normalized_prompt in ("forget all memories", "delete all memories", "clear memories"):
@@ -2449,7 +2542,7 @@ class MainWindow(QWidget):
         if is_project_build_request(prompt):
             self.chat_input.clear()
             self._append_chat("Sir", prompt)
-            self.tabs.setCurrentWidget(self.code_tab)
+            self._show_page(self.code_tab)
             self.code_project_input.setPlainText(prompt)
             self.start_code_project()
             return
@@ -3769,7 +3862,7 @@ class MainWindow(QWidget):
                 self, "Describe the app",
                 "Sir, describe the app in a sentence or two and NOVA will build it.")
             return
-        self.tabs.setCurrentWidget(self.code_tab)
+        self._show_page(self.code_tab)
         worker = AppBuilderWorker(self._build_workspace(), text, self)
         self.build_worker = worker
         worker.event.connect(self.on_build_event)
@@ -5277,7 +5370,7 @@ class MainWindow(QWidget):
         self.speak("Starting, sir. %d steps." % len(plan.steps))
         self.tasks_tab.set_runs(self.plan_store.recent(20))
         self._task_plan = plan
-        self.tabs.setCurrentWidget(self.tasks_tab)
+        self._show_page(self.tasks_tab)
         QTimer.singleShot(0, self._advance_task)
 
     def on_task_plan_failed(self, message):
@@ -6633,7 +6726,7 @@ class MainWindow(QWidget):
         memory_row = QHBoxLayout()
         open_memory = QPushButton("Read what NOVA knows")
         open_memory.clicked.connect(
-            lambda: self.tabs.setCurrentWidget(self.memory_tab)
+            lambda: self._show_page(self.memory_tab)
         )
         forget = QPushButton("Forget everything")
         forget.clicked.connect(self.clear_all_memories)
@@ -7216,7 +7309,7 @@ class MainWindow(QWidget):
             if self.speak_replies.isChecked():
                 self.speak("Certainly, Sir. Stop requested.")
             return
-        self.tabs.setCurrentWidget(self.chat_tab)
+        self._show_page(self.chat_tab)
         if parse_automation_command(text):
             self.chat_input.setText(text)
             self.send_chat()

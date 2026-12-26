@@ -26,19 +26,24 @@ from PySide6.QtWidgets import QApplication
 
 from app.ui.main_window import MainWindow
 
-TABS = [
-    "Overview",
-    "Assistant",
-    "Code Studio",
-    "Files",
-    "PC tools",
-    "Automation",
-    "Cloud tasks",
-    "Memory",
-    "Tasks",
-    "Jobs",
-    "Diagnostics",
-    "Settings",
+# The window is five pages. Everything else is a row of words inside one of them,
+# because he asked for the unnecessary tabs to go.
+TABS = ["Overview", "Assistant", "Tasks", "Memory", "Settings"]
+
+# Every page that still exists and must still draw, folded or not.
+PAGES = [
+    ("Overview", "home_tab"),
+    ("Assistant: chat", "chat_tab"),
+    ("Assistant: code", "code_tab"),
+    ("Tasks: runs", "tasks_tab"),
+    ("Tasks: scheduled", "jobs_tab"),
+    ("Tasks: cloud", "cloud_tab"),
+    ("Memory", "memory_tab"),
+    ("Memory: files", "files_tab"),
+    ("Settings: keys and voice", "settings_tab"),
+    ("Settings: this PC", "tools_tab"),
+    ("Settings: automation", "automation_tab"),
+    ("Settings: health", "diagnostics_tab"),
 ]
 
 # The size the window opens at, from MainWindow.__init__.
@@ -69,23 +74,24 @@ def _drawn(image):
     return len(counts), 1 - (most / len(samples))
 
 
-def test_every_tab_exists_and_draws_something():
+def test_every_page_exists_and_draws_something():
     app, window = _open_window()
     try:
         assert [window.tabs.tabText(i) for i in range(window.tabs.count())] == TABS
-        for index in range(window.tabs.count()):
-            window.tabs.setCurrentIndex(index)
+        assert [page for page in window.every_page()] == [getattr(window, name) for _, name in PAGES]
+        for label, name in PAGES:
+            assert window._show_page(getattr(window, name)) is not None, label
             app.processEvents()
             image = window.grab().toImage()
-            assert not image.isNull(), window.tabs.tabText(index)
+            assert not image.isNull(), label
             assert (image.width(), image.height()) == (OPEN_WIDTH, OPEN_HEIGHT)
             # Counting colours alone is not portable: the same tab came back with
             # 180 shades here and 14 on the Windows font renderer, and the tab was
             # fine both times. What actually distinguishes a drawn tab from a blank
             # one is that a real area of it is not the background colour.
             shades, drawn = _drawn(image)
-            assert shades > 2, (window.tabs.tabText(index), shades)
-            assert drawn > 0.05, (window.tabs.tabText(index), round(drawn, 3))
+            assert shades > 2, (label, shades)
+            assert drawn > 0.05, (label, round(drawn, 3))
     finally:
         window.close()
         app.processEvents()
@@ -100,7 +106,7 @@ def test_the_self_test_panel_is_usable_without_resizing():
     """
     app, window = _open_window()
     try:
-        window.tabs.setCurrentWidget(window.tools_tab)
+        window._show_page(window.tools_tab)
         app.processEvents()
         for name in (
             "selftest_button",
@@ -126,7 +132,7 @@ def test_the_tools_tab_scrolls_instead_of_squeezing():
 
     app, window = _open_window()
     try:
-        window.tabs.setCurrentWidget(window.tools_tab)
+        window._show_page(window.tools_tab)
         app.processEvents()
         scroll = window.tools_tab.findChild(QScrollArea)
         assert scroll is not None
@@ -150,7 +156,7 @@ def test_the_assistant_page_has_no_banner_and_no_button_row():
 
     app, window = _open_window()
     try:
-        window.tabs.setCurrentWidget(window.chat_tab)
+        window._show_page(window.chat_tab)
         app.processEvents()
         assert window.chat_tab.findChild(QWidget, "hero") is None, "the banner came back"
         assert window.orb_status_label.isVisibleTo(window.chat_tab)
@@ -170,7 +176,7 @@ def test_the_overview_is_the_orb_one_state_line_and_one_box():
     """The front screen: what it is doing, where to type, and what it did last."""
     app, window = _open_window()
     try:
-        assert window.tabs.currentWidget() is window.home_tab
+        assert window.tabs.currentWidget() is window.overview_page
         assert window.home_state.text().strip() == "Ready, sir."
         assert window.home_input.placeholderText()
         assert window.overview_last.text().strip()
@@ -183,7 +189,7 @@ def test_the_overview_is_the_orb_one_state_line_and_one_box():
         window.home_input.setText("what's left")
         window._ask_from_home()
         app.processEvents()
-        assert window.tabs.currentWidget() is window.chat_tab
+        assert window.tabs.currentWidget() is window.assistant_page
         assert sent == ["what's left"]
         assert window.home_input.text() == ""
     finally:
