@@ -54,6 +54,18 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@v3
 
+      # hatch-vcs derives the version from the git tag and only parses vX.Y.Z.
+      # A suffixed tag (v1.0.1-nova.1) made the install fail with "Can't parse
+      # version from tag", so the version is taken from the tag's numeric head
+      # and handed to the build explicitly. The first run failed on exactly this.
+      - name: Work out the version
+        shell: bash
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          base="$(printf '%s' "$tag" | grep -oE '^[0-9]+\.[0-9]+\.[0-9]+' || true)"
+          if [ -z "$base" ]; then base="0.0.0"; fi
+          echo "SETUPTOOLS_SCM_PRETEND_VERSION=$base" >> "$GITHUB_ENV"
+
       - name: Install the Python side
         run: uv sync --extra desktop --extra ultron-desktop --extra browser
 
