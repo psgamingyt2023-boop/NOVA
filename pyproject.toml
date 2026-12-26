@@ -184,6 +184,12 @@ ultron-desktop = [
     "edge-tts>=7.0",
     "icalendar>=6.0",
     "recurring-ical-events>=3.0",
+    # NOVA: the voice filters with scipy (src/ultron/ultron_voice.py) and screen
+    # reading captures with mss (src/ultron/cli/_screen.py). Both were imported
+    # but never declared, so a fresh install could have a voice that never loads
+    # and a screen it cannot see.
+    "scipy>=1.11",
+    "mss>=9.0",
 ]
 media =["openai>=1.30"]
 mining-pearl-vllm = ["docker>=7.0", "httpx>=0.27"]

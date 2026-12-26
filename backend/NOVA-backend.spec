@@ -23,8 +23,35 @@ static = SRC / "ultron" / "server" / "static"
 if static.is_dir():
     datas += [(str(p), str(p.relative_to(SRC / "ultron"))) for p in static.rglob("*") if p.is_file()]
 
+# Modules the backend imports inside functions, so a static analysis cannot see
+# them. Without this the frozen backend starts and then fails the moment it tries
+# to speak (edge_tts) or read the screen. Only the ones actually installed in the
+# build environment are added, so an optional extra that is absent stays absent.
+_LAZY_CANDIDATES = """
+PIL PyPDF2 anthropic click comtypes croniter cryptography ddgs docx edge_tts fastapi
+faster_whisper google_auth_oauthlib googleapiclient httpx huggingface_hub icalendar
+kokoro litellm mss numpy onnxruntime openai openjarvis_rust packaging pdfplumber
+playwright psutil pystray recurring_ical_events requests rich scipy sounddevice
+soundfile starlette tiktoken tomli tomlkit uiautomation uvicorn yaml
+""".split()
+
+import importlib.util
+
+
+def _installed(names):
+    out = []
+    for name in names:
+        try:
+            if importlib.util.find_spec(name) is not None:
+                out.append(name)
+        except (ImportError, ValueError):
+            continue
+    return out
+
+
 hidden = (
-    collect_submodules("ultron.server")
+    _installed(_LAZY_CANDIDATES)
+    + collect_submodules("ultron.server")
     + collect_submodules("ultron.cli")
     + collect_submodules("ultron.tools")
     + collect_submodules("uvicorn")

@@ -1,3 +1,5 @@
+# NOVA: changed from Open Ultron by Poorav Solanki, 26 December 2026
+# (the command's own name and help say NOVA).
 """Command-line interface for Ultron (Click-based)."""
 
 from __future__ import annotations
@@ -35,10 +37,10 @@ def _should_skip_update_check(ctx: click.Context, argv: list[str]) -> bool:
 
 
 @click.group(
-    help="Ultron — modular AI assistant backend",
+    help="NOVA — your assistant, running on your own machine",
     invoke_without_command=True,
 )
-@click.version_option(version=ultron.__version__, prog_name="ultron")
+@click.version_option(version=ultron.__version__, prog_name="nova")
 @click.option("--verbose", is_flag=True, default=False, help="Enable debug logging")
 @click.option("--quiet", is_flag=True, default=False, help="Suppress non-error output")
 @click.option(
