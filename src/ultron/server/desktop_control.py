@@ -1307,6 +1307,17 @@ def typed_landed(text: str, win: Any) -> bool | None:
         return None
 
 
+def element_at(x: int, y: int) -> str | None:
+    """The name of the control at a screen point, or None when it cannot be read."""
+    try:
+        import uiautomation as auto
+
+        el = auto.ControlFromPoint(int(x), int(y))
+        return (el.Name or "") if el is not None else ""
+    except Exception:  # cannot read it: not evidence that anything moved
+        return None
+
+
 def execute(action: str, args: dict[str, Any]) -> str:
     import uiautomation as auto
 
@@ -1336,6 +1347,11 @@ def execute(action: str, args: dict[str, Any]) -> str:
                     return _CHANGED
                 args = {**args, "at": list(spot[:2])}
             if args.get("at"):  # just checked: the very item asked for, not a namesake
+                from ultron.server.typing_check import stale_target
+
+                moved = stale_target(args["name"], element_at(*args["at"]))
+                if moved:
+                    return moved
                 ctrl = _El(args["name"], "", *args["at"], False)
             else:  # after a "yes": find it again, it may have moved
                 ctrl = _find(win, args["name"])

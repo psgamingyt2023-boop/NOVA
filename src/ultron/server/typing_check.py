@@ -35,3 +35,23 @@ def typed_message(where: str, landed: bool | None) -> str:
             "somewhere else - check before sending, or ask me to look again."
         )
     return f"Typed into {where}."
+
+
+def stale_target(name: str, under: str | None) -> str | None:
+    """Whether the thing under a saved point is no longer what was asked for.
+
+    NOVA: a click can carry a point chosen when the model last looked. If the page
+    moved in between, that point is now something else, and clicking it does the
+    wrong thing. *under* is what is at the point now; None means it could not be read,
+    which is not evidence of a change.
+    """
+    wanted = (name or "").strip().lower()
+    if not wanted or under is None:
+        return None
+    found = under.strip().lower()
+    if not found or found == wanted:
+        return None
+    return (
+        f"“{name}” is no longer where I saw it - “{under}” is there now. "
+        "Ask me to look again rather than clicking the wrong thing."
+    )

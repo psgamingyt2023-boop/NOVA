@@ -32,3 +32,26 @@ def test_did_land_reads_the_field():
     assert did_land("hello", "") is False
     assert did_land("hello", None) is None
     assert did_land("", "anything") is None
+
+
+def test_a_point_that_still_holds_the_same_control_is_fine():
+    from ultron.server.typing_check import stale_target
+
+    assert stale_target("Send", "Send") is None
+    assert stale_target("Send", "  send ") is None
+
+
+def test_a_point_that_now_holds_something_else_stops_the_click():
+    from ultron.server.typing_check import stale_target
+
+    said = stale_target("Send", "Delete account")
+    assert said and "no longer where I saw it" in said
+    assert "Delete account" in said
+
+
+def test_an_unreadable_point_is_not_treated_as_a_change():
+    from ultron.server.typing_check import stale_target
+
+    assert stale_target("Send", None) is None
+    assert stale_target("Send", "") is None
+    assert stale_target("", "Anything") is None
