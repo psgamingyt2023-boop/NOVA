@@ -91,8 +91,17 @@ def groq_model_candidates():
 # still show are retired for this account and answer HTTP 410, so these are the ids the
 # key actually lists. lightning answers; bolt and glm-5.3-flash did not answer inside
 # 45 s on a cold start, so they are not the fast path.
-NVIDIA_FAST_MODEL = "nvidia/nemotron-3.5-lightning-30b-a3b"
+# Measured again on 26 Dec with a real call and a tool list: qwen4-35b answers in
+# 1.6 s and super-vl-120b in 1.2 s, both with clean text. lightning answers too, but
+# it spends its budget on its own reasoning first, so it is a fallback rather than the
+# fast path.
+NVIDIA_FAST_MODEL = "qwen/qwen4-35b-a3b"
 NVIDIA_BIG_MODEL = "nvidia/nemotron-3.5-super-vl-120b-a12b"
+# A reasoning model writes its scratch work before the answer and pays for both out of
+# the same budget. Measured: nemotron-3.5-lightning returned no answer at all inside a
+# 64-token cap, and a clean one when given room. When the budget runs out on thinking
+# the reply is empty, and an empty reply must never be shown as an answer.
+NVIDIA_REASONING_MARKERS = ("nemotron", "reasoning", "lightning")
 HARD_PROMPT_MARKERS = (
     "code", "debug", "refactor", "function", "class ", "traceback", "error", "why",
     "explain", "prove", "derive", "analyse", "analyze", "plan", "design", "architecture",
@@ -791,6 +800,7 @@ def stream_openai_compatible(base_url, api_key, model, prompt, history=None,
         method="POST",
     )
     parts = []
+    thought = False
     try:
         with urlopen(request, timeout=timeout) as response:
             for raw_line in response:
@@ -807,7 +817,10 @@ def stream_openai_compatible(base_url, api_key, model, prompt, history=None,
                 choices = event.get("choices") or []
                 if not choices:
                     continue
-                piece = (choices[0].get("delta") or {}).get("content")
+                delta = choices[0].get("delta") or {}
+                if delta.get("reasoning_content") or delta.get("reasoning"):
+                    thought = True
+                piece = delta.get("content")
                 if piece:
                     parts.append(piece)
                     if on_delta is not None:
@@ -820,6 +833,9 @@ def stream_openai_compatible(base_url, api_key, model, prompt, history=None,
         ) from error
     text = "".join(parts).strip()
     if not text:
+        if thought:
+            raise ProviderRequestError(
+                "The model spent its whole budget thinking and returned no answer.")
         raise ProviderRequestError("The provider returned an empty response.")
     return text
 

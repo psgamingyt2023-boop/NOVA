@@ -36,28 +36,36 @@ ENV_KEY = "NOVA_MODEL_ROLES"
 ROLES = ("trivial", "fast", "reasoning", "coding", "vision", "general")
 
 # Role -> ordered (provider, model) candidates. First available wins.
+# NVIDIA is the brain he chose, so it answers first wherever it is the right tool.
+# It is not the fastest thing on this key - a measured 1.2 to 1.6 s against Groq's
+# 0.54 s - so a one-word turn and a quick command still go to Groq, and a provider
+# that is not configured is skipped rather than attempted.
 DEFAULT_ROLES: dict[str, list[tuple[str, str]]] = {
     # One word, a greeting, a yes/no: the fastest thing that can answer.
     "trivial": [("groq", "openai/gpt-oss-20b"),
-                ("groq", "qwen/qwen3.8-27b"),
+                ("nvidia", "qwen/qwen4-35b-a3b"),
                 ("gemini", "gemini-3.8-flash")],
     # First token / low-latency work where quality matters less than speed.
     "fast": [("groq", "openai/gpt-oss-20b"),
+             ("nvidia", "qwen/qwen4-35b-a3b"),
              ("groq", "qwen/qwen3.8-27b")],
-    # Hard planning and reasoning.
-    "reasoning": [("groq", "openai/gpt-oss-120b"),
-                  ("groq", "qwen/qwen3.8-27b"),
+    # Hard planning and reasoning: the brain he chose answers this.
+    "reasoning": [("nvidia", "nvidia/nemotron-3.5-super-vl-120b-a12b"),
+                  ("nvidia", "qwen/qwen4-35b-a3b"),
+                  ("groq", "openai/gpt-oss-120b"),
                   ("gemini", "gemini-3.8-flash")],
     # Code edits and review. The harness defaults to the same model.
-    "coding": [("groq", "openai/gpt-oss-120b"),
-               ("groq", "qwen/qwen3.8-27b"),
+    "coding": [("nvidia", "nvidia/nemotron-3.5-super-vl-120b-a12b"),
+               ("nvidia", "qwen/qwen4-35b-a3b"),
+               ("groq", "openai/gpt-oss-120b"),
                ("gemini", "gemini-3.8-flash")],
     # Looking at the screen or a screenshot. Groq has no vision model on his key.
     "vision": [("gemini", "gemini-3.8-flash")],
     # Hard general answers.
-    "general": [("groq", "openai/gpt-oss-120b"),
-                ("gemini", "gemini-3.8-flash"),
-                ("groq", "qwen/qwen3.8-27b")],
+    "general": [("nvidia", "nvidia/nemotron-3.5-super-vl-120b-a12b"),
+                ("nvidia", "qwen/qwen4-35b-a3b"),
+                ("groq", "openai/gpt-oss-120b"),
+                ("gemini", "gemini-3.8-flash")],
 }
 
 # What each model on the live list actually is, so a user reading the table knows.
