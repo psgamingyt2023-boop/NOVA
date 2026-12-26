@@ -1,3 +1,5 @@
+// NOVA: changed from Open Ultron by Poorav Solanki, 26 December 2026
+// (the About section names NOVA and its author, and credits the upstream work).
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   Palette,
@@ -1010,19 +1012,38 @@ export function SettingsPage() {
           <Section title="About">
             <div className="text-sm" style={{ color: 'var(--color-text-secondary)' }}>
               <p className="mb-2">
-                <span className="font-semibold" style={{ color: 'var(--color-text)' }}>Ultron</span> — Programming abstractions for on-device AI.
+                <span className="font-semibold" style={{ color: 'var(--color-text)' }}>NOVA</span> — your own assistant, running on your own machine.
+              </p>
+              <p className="mb-2">
+                Made by <span className="font-semibold" style={{ color: 'var(--color-text)' }}>Poorav Solanki</span>.
               </p>
               <p className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
-                Part of Intelligence Per Watt, a research initiative at Stanford SAIL.
+                NOVA is a fork of <a
+                  href="https://github.com/codeWithNitish01/OpenUltron"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  style={{ color: 'var(--color-accent)' }}
+                >Open Ultron</a> by Nitish, which builds on OpenJarvis from Intelligence Per Watt,
+                a research initiative at Stanford SAIL. Their work is used under the Apache
+                License 2.0, and their copyright notices stay in place in the LICENSE and NOTICE
+                files that ship with this app.
               </p>
               <div className="flex gap-3 mt-3 text-xs">
+                <a
+                  href="https://github.com/psgamingyt2023-boop/NOVA"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  style={{ color: 'var(--color-accent)' }}
+                >
+                  NOVA source
+                </a>
                 <a
                   href="https://openjarvis.stanford.edu/"
                   target="_blank"
                   rel="noopener noreferrer"
                   style={{ color: 'var(--color-accent)' }}
                 >
-                  Project site
+                  OpenJarvis
                 </a>
                 <a
                   href="https://codeWithNitish01.github.io/OpenUltron/"
@@ -1030,7 +1051,7 @@ export function SettingsPage() {
                   rel="noopener noreferrer"
                   style={{ color: 'var(--color-accent)' }}
                 >
-                  Documentation
+                  Open Ultron docs
                 </a>
               </div>
             </div>

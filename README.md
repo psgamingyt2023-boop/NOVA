@@ -1,3 +1,24 @@
+<!-- NOVA: changed from Open Ultron by Poorav Solanki, 26 December 2026 -->
+
+# NOVA
+
+**NOVA is a personal AI assistant that runs on your own Windows machine: it talks, it
+listens, it remembers, and it drives the PC for you.**
+
+Made by **Poorav Solanki**.
+
+NOVA is a fork of [Open Ultron](https://github.com/codeWithNitish01/OpenUltron) by Nitish,
+which builds on OpenJarvis from Intelligence Per Watt at Stanford SAIL. Their work is used
+under the Apache License 2.0; their copyright notices stay in `LICENSE` and `NOTICE`, and
+every file this fork changed is listed in [`NOVA_CHANGES.md`](NOVA_CHANGES.md). NOVA is not
+affiliated with or endorsed by the Open Ultron or OpenJarvis authors.
+
+The rest of this file is upstream's documentation, kept because it still describes how the
+engine works. Where it says "Ultron" or links to the Open Ultron site, that is upstream's
+name and their links, not NOVA's; the app itself is NOVA.
+
+---
+
 <div align="center">
 
 <img src="assets/ultron-banner.png" alt="Open Ultron: the glowing red neural orb next to the word ULTRON" width="820">
