@@ -47,15 +47,15 @@ _PROGRESS = {
     "Ears ready": "Microphone ready.",
 }
 _LINE = re.compile(r"^\S+ \S+ (?P<level>[A-Z]+) (?P<name>[\w.]+): (?P<msg>.*)$")
-_PORTS = re.compile(r"Ultron uses API (\d+), HUD (\d+)")
+_PORTS = re.compile(r"(?:Ultron|NOVA) uses API (\d+), HUD (\d+)")
 _FAILED = ("NOVA isn't running", "keeps crashing", "NOVA desktop crashed")
 
 
 # The shortcut Windows users look for, and the console script it starts. The console is
 # deliberate: on a first start it is what shows the setup questions and, if Ultron can't
 # start, the reason — a shortcut that opens nothing and says nothing is worse than none.
-SHORTCUT_NAME = "Ultron"
-TARGET_NAME = "Start Ultron.cmd"
+SHORTCUT_NAME = "NOVA"
+TARGET_NAME = "Start NOVA.cmd"
 
 # Windows' .lnk format is undocumented and pywin32 is not one of this app's extras, so
 # the shortcut is written by asking Windows to write it: CLSID_ShellLink's IShellLinkW
@@ -64,7 +64,7 @@ TARGET_NAME = "Start Ultron.cmd"
 # a profile called José or नितीश or Łukasz keeps its name: VBScript's cscript read the
 # script as ANSI and could not.
 SHORTCUT_DESCRIPTION = (
-    "Start Ultron: the tray icon, the floating orb and the Ultron window"
+    "Start NOVA: the tray icon, the floating orb and the NOVA window"
 )
 _CLSID_SHELL_LINK = "00021401-0000-0000-C000-000000000046"
 _IID_SHELL_LINK_W = "000214F9-0000-0000-C000-000000000046"
@@ -203,7 +203,7 @@ def check_install() -> list[Check]:
         found.append(
             Check(
                 False,
-                "The Ultron window's packages aren't installed",
+                "The NOVA window's packages aren't installed",
                 "cd frontend && npm install",
             )
         )
@@ -211,7 +211,7 @@ def check_install() -> list[Check]:
         found.append(
             Check(
                 False,
-                "Node.js isn't on PATH: the Ultron window can't open",
+                "Node.js isn't on PATH: the NOVA window can't open",
                 "install Node.js 22+ from https://nodejs.org, then open a new window",
             )
         )
@@ -299,7 +299,7 @@ def wait_for_start(procs: list) -> bool:
     except (psutil.Error, ValueError):
         return False
     if time.time() - started < START_TIMEOUT_S:
-        say("An Ultron copy is still starting: waiting for it...")
+        say("A NOVA copy is still starting: waiting for it...")
     while time.time() - started < START_TIMEOUT_S:
         if server_up():
             return True
@@ -343,6 +343,18 @@ def start_app() -> subprocess.Popen:
     )
 
 
+def carry_over() -> None:
+    """Bring the old NOVA's memories across, once, before the app starts."""
+    try:
+        from ultron.migration import from_nova030
+
+        report = from_nova030.run()
+    except Exception:  # noqa: BLE001 - a start must never fail on the import
+        return
+    if report.imported:
+        say(f"  Carried over {report.imported} memories from the earlier NOVA.")
+
+
 def new_lines(log: Path, offset: int) -> tuple[list[str], int]:
     try:
         with log.open("rb") as f:
@@ -376,19 +388,19 @@ def follow(proc: subprocess.Popen, log: Path, offset: int) -> bool:
             if level in ("ERROR", "CRITICAL") and msg.startswith(_FAILED):
                 return False
         if proc.poll() is not None:
-            say(f"  [X] Ultron stopped (exit code {proc.returncode}).")
+            say(f"  [X] NOVA stopped (exit code {proc.returncode}).")
             return False
         now = time.time()
         if not up_at and server_up(port):
             up_at = now
-            say("  The Ultron server is up.")
+            say("  The NOVA server is up.")
         if up_at and ears:
             return True
         if up_at and now - up_at > EARS_GRACE_S:
-            say("  [!] The microphone is still loading; Ultron is running anyway.")
+            say("  [!] The microphone is still loading; NOVA is running anyway.")
             return True
         if now - start > START_TIMEOUT_S:
-            say(f"  [X] Ultron didn't come up within {START_TIMEOUT_S // 60} minutes.")
+            say(f"  [X] NOVA didn't come up within {START_TIMEOUT_S // 60} minutes.")
             return False
         time.sleep(0.5)
 
@@ -656,7 +668,7 @@ def install_shortcuts() -> list[Path]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(prog="Start Ultron.cmd")
+    ap = argparse.ArgumentParser(prog="Start NOVA.cmd")
     ap.add_argument(
         "--setup", action="store_true", help="ask the setup questions again"
     )
@@ -664,11 +676,11 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument(
         "--shortcut",
         action="store_true",
-        help="add Ultron to the Desktop and the Start Menu, then exit",
+        help="add NOVA to the Desktop and the Start Menu, then exit",
     )
     args = ap.parse_args(argv)
 
-    say("Ultron")
+    say("NOVA")
     say("------")
     if args.shortcut:
         return create_shortcuts()
@@ -680,6 +692,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     keys = first_run.read_keys()
+    carry_over()
     say("")
     say("Checking...")
     report(check_ai(keys) + check_local(keys) + check_install())

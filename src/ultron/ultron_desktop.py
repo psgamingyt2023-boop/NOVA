@@ -321,7 +321,7 @@ def ensure_services() -> list[str]:
     HUD = f"http://localhost:{HUD_PORT}/ultron"
     if (port, HUD_PORT) != (8000, 5173):
         log.info(
-            "Default ports are used by another app; Ultron uses API %d, HUD %d",
+            "Default ports are used by another app; NOVA uses API %d, HUD %d",
             port,
             HUD_PORT,
         )

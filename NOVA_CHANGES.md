@@ -20,6 +20,9 @@ Every file listed here carries a notice at the top saying it was changed for NOV
 | `src/ultron/ultron_desktop.py` | The docstrings that name the assistant and its wake word say NOVA |
 | `Start NOVA.cmd` | Renamed from `Start Ultron.cmd`; its messages say NOVA |
 | `src/ultron/core/config.py` | The default system prompt is NOVA's: it names itself NOVA, addresses the user as "sir", and replies in Hinglish by default with a plain-English switch |
+| `src/ultron/migration/from_nova030.py` | New: on first start, the memories the old NOVA kept in its `memory.sqlite3` are carried into this NOVA's fact store, once, read-only, no duplicates |
+| `tests/test_nova030_import.py` | New: five tests for that import - the old database is never modified, a restart does not duplicate, existing facts win, a missing old database is not an error, a dry run writes nothing |
+| `src/ultron/launcher.py` | Also: the console's own words say NOVA (shortcut name, window title line, progress lines), and it runs the memory carry-over before starting the app |
 | `configs/ultron/prompts/personas/nova.md` | New: the bundled persona, rebranded and with the Hinglish and "sir" rules |
 | `frontend/src-tauri/tauri.conf.json` | Product name NOVA, identifier com.nova.desktop, NSIS-only bundles, description names the fork |
 | `.github/workflows/nova-windows.yml` | New: builds the Windows app and publishes `NOVA-Setup-x64.exe` |
