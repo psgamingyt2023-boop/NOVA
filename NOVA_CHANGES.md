@@ -19,6 +19,9 @@ Every file listed here carries a notice at the top saying it was changed for NOV
 | `src/ultron/launcher.py` | The messages a person reads while it starts say NOVA |
 | `src/ultron/ultron_desktop.py` | The docstrings that name the assistant and its wake word say NOVA |
 | `Start NOVA.cmd` | Renamed from `Start Ultron.cmd`; its messages say NOVA |
+| `frontend/src-tauri/tauri.conf.json` | Product name NOVA, identifier com.nova.desktop, NSIS-only bundles, description names the fork |
+| `.github/workflows/nova-windows.yml` | New: builds the Windows app and publishes `NOVA-Setup-x64.exe` |
+| `.github/workflows/{desktop,pypi-publish,autotag,docker-validation,track-clones,claude-issues,claude-review,take-assign}.yml` | Removed: upstream release, PyPI, Docker and bot automation for a product NOVA does not publish |
 
 ## What has not been touched yet
 
