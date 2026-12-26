@@ -217,6 +217,14 @@ jobs:
             Windows installer for NOVA, built by GitHub Actions on `windows-latest`
             with Python 3.12, after the full test suite passed.
 
+            **What changed in this build (0.25.0)**
+
+            - **A second free brain: NVIDIA.** Add a free key from build.nvidia.com and
+              NOVA falls back to NVIDIA's hosted open models when Groq is rate limited or
+              down. Same shape as the Groq key: one paste, one real call to check it, and
+              it is stored in the Windows credential vault. NVIDIA publishes no fixed
+              quota; the trial rate limit per model is shown on build.nvidia.com itself.
+
             **What changed in this build (0.24.0)**
 
             - **The small orb is the same object, not a smudge.** Below 96 pixels the

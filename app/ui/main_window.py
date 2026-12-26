@@ -1038,6 +1038,11 @@ class MainWindow(QWidget):
         # Two full-width "add a key" buttons used to sit here, which made a
         # no-key-needed app look like it could not work without one. One compact
         # line takes you to the place where either is set up.
+        self.nvidia_setup_button = QPushButton("Connect free NVIDIA key (backup brain)")
+        self.nvidia_setup_button.setToolTip(
+            "Optional. A free key from build.nvidia.com; NOVA falls back to it when "
+            "Groq is rate limited or down.")
+        self.nvidia_setup_button.clicked.connect(self.configure_nvidia_key)
         self.groq_setup_button = QPushButton("Connect free Groq API key (default)")
         self.groq_setup_button.clicked.connect(self.configure_groq_key)
         self.groq_setup_button.setVisible(False)
@@ -1051,6 +1056,7 @@ class MainWindow(QWidget):
         self.brain_setup_button.clicked.connect(
             lambda: self.tabs.setCurrentWidget(self.settings_tab))
         setup_row.addWidget(self.brain_setup_button)
+        setup_row.addWidget(self.nvidia_setup_button)
         setup_row.addStretch()
         layout.addLayout(setup_row)
         self.cloud_permission_button = QPushButton("Disable cloud AI permission")
@@ -1356,6 +1362,38 @@ class MainWindow(QWidget):
         if hasattr(self, "_refresh_key_rows"):
             self._refresh_key_rows()
         self.status.setText("Groq connected · answers come from the cloud in about a second.")
+
+    def configure_nvidia_key(self):
+        """Store a free NVIDIA API key, and prove it works before trusting it.
+
+        Same shape as the Groq key: open the page, take one paste, make one real call.
+        NVIDIA has no published quota, so the only honest test is the call itself.
+        """
+        from app.intelligence import providers as _providers
+
+        QDesktopServices.openUrl(QUrl("https://build.nvidia.com/"))
+        key, accepted = QInputDialog.getText(
+            self, "Connect NVIDIA",
+            "Create a free API key at build.nvidia.com (Developer account, no card), "
+            "then paste it here. NOVA stores it in the Windows credential vault and "
+            "uses it only when Groq cannot answer.")
+        if not accepted or not key.strip():
+            return
+        try:
+            set_secret("NVIDIA_API_KEY", key.strip())
+        except RuntimeError as error:
+            QMessageBox.warning(self, "Secure storage unavailable", str(error))
+            return
+        self.status.setText("Checking the NVIDIA key...")
+        ok, sentence = _providers.verify_nvidia_key(key.strip())
+        if not ok:
+            QMessageBox.warning(self, "NVIDIA key check", sentence)
+            self.status.setText(sentence)
+            return
+        QMessageBox.information(self, "NVIDIA connected", sentence)
+        self.status.setText("NVIDIA connected · used when Groq is busy")
+        if hasattr(self, "_refresh_key_rows"):
+            self._refresh_key_rows()
 
     def configure_gemini_key(self):
         """Store a user-supplied Gemini key in the OS credential vault."""

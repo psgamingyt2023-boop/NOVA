@@ -37,6 +37,14 @@ DEFAULT_GROQ_MODEL = "openai/gpt-oss-120b"
 DEFAULT_GROQ_FALLBACKS = ("openai/gpt-oss-20b", "qwen/qwen3.8-27b")
 GROQ_BASE_URL = "https://api.groq.com/openai/v1"
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
+# NVIDIA's API catalog: an OpenAI-compatible endpoint in front of NVIDIA-hosted open
+# models, free with a Developer account key (nvapi-...). There is no published quota;
+# NVIDIA replaced the old credit system with per-model trial rate limits that are shown
+# in the top right of build.nvidia.com. It is here as a second free brain, so a Groq
+# rate limit has somewhere to fall through to.
+NVIDIA_BASE_URL = "https://integrate.api.nvidia.com/v1"
+DEFAULT_NVIDIA_MODEL = "nvidia/llama-3.3-nemotron-super-49b-v1"
+DEFAULT_NVIDIA_FALLBACKS = ("meta/llama-3.3-70b-instruct", "deepseek-ai/deepseek-r1")
 DEFAULT_GEMINI_FALLBACKS = (
     "gemini-3.6-flash",
     "gemini-3.5-flash-lite",
@@ -75,6 +83,16 @@ def groq_model_candidates():
     fallbacks = (
         [item.strip() for item in configured.split(",") if item.strip()]
         if configured else list(DEFAULT_GROQ_FALLBACKS)
+    )
+    return list(dict.fromkeys([primary, *fallbacks]))
+
+
+def nvidia_model_candidates():
+    primary = os.getenv("NOVA_NVIDIA_MODEL", DEFAULT_NVIDIA_MODEL).strip()
+    configured = os.getenv("NOVA_NVIDIA_FALLBACK_MODELS", "").strip()
+    fallbacks = (
+        [item.strip() for item in configured.split(",") if item.strip()]
+        if configured else list(DEFAULT_NVIDIA_FALLBACKS)
     )
     return list(dict.fromkeys([primary, *fallbacks]))
 
@@ -188,6 +206,8 @@ def provider_status():
         "groq_unreadable": bool(read_error("GROQ_API_KEY")),
         "gemini_unreadable": bool(read_error("GEMINI_API_KEY")),
         "openrouter_configured": bool(get_secret("OPENROUTER_API_KEY")),
+        "nvidia_configured": bool(get_secret("NVIDIA_API_KEY")),
+        "nvidia_unreadable": bool(read_error("NVIDIA_API_KEY")),
         "local_brain_ready": local_brain_ready(),
         "openrouter_model_configured": bool(openrouter_model_candidates()),
     }
@@ -780,6 +800,16 @@ def stream_chat(prompt, history=None, on_delta=None):
             except (ProviderNotConfigured, ProviderRequestError) as error:
                 failures.append("groq (%s): %s" % (model, error))
 
+    if status.get("nvidia_configured"):
+        for model in nvidia_model_candidates():
+            try:
+                return "nvidia", stream_openai_compatible(
+                    NVIDIA_BASE_URL, get_secret("NVIDIA_API_KEY"), model,
+                    prompt, history, on_delta=on_delta,
+                )
+            except (ProviderNotConfigured, ProviderRequestError) as error:
+                failures.append("nvidia (%s): %s" % (model, error))
+
     if status.get("openrouter_configured"):
         for model in openrouter_model_candidates():
             try:
@@ -832,6 +862,31 @@ def stream_chat(prompt, history=None, on_delta=None):
 
 
 GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/models/"
+
+
+def verify_nvidia_key(api_key, timeout=15,
+                      base_url="https://integrate.api.nvidia.com/v1/models"):
+    """One real call to NVIDIA with this key. (ok, sentence a person can read)."""
+    import urllib.error
+    import urllib.request
+
+    key = str(api_key or "").strip()
+    if not key:
+        return False, "There was no key in the box."
+    request = urllib.request.Request(
+        base_url, headers={"Authorization": "Bearer " + key, "User-Agent": "NOVA/1.0"})
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            if response.status == 200:
+                return True, "The key works. NOVA can use NVIDIA when Groq is busy."
+            return False, "NVIDIA answered %d instead of 200." % response.status
+    except urllib.error.HTTPError as error:
+        if error.code in (401, 403):
+            return False, ("NVIDIA refused that key (%d). It may be mistyped or revoked; "
+                           "keys start with nvapi-." % error.code)
+        return False, "NVIDIA answered HTTP %d." % error.code
+    except Exception as error:                                  # noqa: BLE001
+        return False, "NOVA could not reach NVIDIA: " + str(error)[:160]
 
 
 def verify_groq_key(api_key, timeout=12, base_url="https://api.groq.com/openai/v1/models"):
