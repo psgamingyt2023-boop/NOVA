@@ -36,6 +36,7 @@ Every file listed here carries a notice at the top saying it was changed for NOV
 | `frontend/src-tauri/src/lib.rs` | Also: prefers the bundled backend beside the executable and skips uv, cargo, uv sync, the Rust extension check and the first-run clone when it is there; the clone it still offers for developers points at NOVA, never Open Ultron |
 | `frontend/src/lib/update.ts`, `frontend/src/lib/errorReport.ts`, `frontend/src/pages/GetStartedPage.tsx`, `frontend/src/pages/UltronPage.tsx`, `frontend/src-tauri/tauri.conf.json` | Their repo links, update feed and issue URL point at NOVA's repo |
 | `src/ultron/server/ultron_brain.py` | Also: a provider key on its own names its provider (NVIDIA first), so a missing ULTRON_PROVIDER line cannot leave him on the local model |
+| `src/ultron/server/app.py` | Also: the old NOVA's memories are carried over on the server's own startup, so it happens however NOVA is started - installed app, portable copy, or the console launcher |
 | `src/ultron/server/pc_control.py` | Opening an app now waits up to 8 seconds for its window and answers with what it saw; if nothing comes up it says so instead of claiming it opened |
 | `src/ultron/server/desktop_control.py` | Added `visible_windows()` so that launch check has something to look at |
 | `tests/test_nova_open_app_verifies.py` | New: four tests - the window's title is reported, a missing window is said plainly, a differently named window still counts, and a machine that cannot be checked keeps the old answer |

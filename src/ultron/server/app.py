@@ -1,3 +1,6 @@
+# NOVA: changed from Open Ultron by Poorav Solanki, 26 December 2026
+# (the server carries the old NOVA's memories over on its own startup, so it
+# happens however NOVA was started - installed app, portable copy, launcher).
 """FastAPI application factory for the Ultron API server."""
 
 from __future__ import annotations
@@ -442,6 +445,22 @@ def create_app(
             app.state.trace_store = TraceStore(db_path=cfg.traces.db_path)
     except Exception:
         pass  # traces are optional; don't block server startup
+
+    # NOVA: the memories the old NOVA kept are carried over here rather than in the
+    # console launcher, because an installed NOVA starts this server directly and
+    # would otherwise never run that step. It is a one-time, read-only import.
+    try:
+        from ultron.migration import from_nova030
+
+        _report = from_nova030.run()
+        if _report.imported:
+            logger.info(
+                "Carried over %d memories from the earlier NOVA (%s)",
+                _report.imported,
+                _report.legacy_dir,
+            )
+    except Exception as _exc:  # a start must never fail on the import
+        logger.debug("Old NOVA memory import skipped: %s", _exc)
 
     # Wire up external analytics if enabled (PostHog) — never block startup.
     # Note: we do NOT fire app_opened here. The frontend owns that event
