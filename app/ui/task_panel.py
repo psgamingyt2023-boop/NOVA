@@ -47,6 +47,9 @@ class TaskPanel(QWidget):
         # A long goal must wrap inside the list instead of running off the edge.
         self.runs.setWordWrap(True)
         self.runs.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        # Nothing to list yet, so nothing is shown: the words on the right say what to
+        # do instead of an empty frame saying nothing.
+        self.runs.setVisible(False)
         self.runs.currentItemChanged.connect(self._on_run_selected)
         body.addWidget(self.runs)
         right = QVBoxLayout()

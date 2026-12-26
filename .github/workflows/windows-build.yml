@@ -217,6 +217,12 @@ jobs:
             Windows installer for NOVA, built by GitHub Actions on `windows-latest`
             with Python 3.12, after the full test suite passed.
 
+            **What changed in this build (0.29.1)**
+
+            - **The empty task panel is gone before the first run, not only after a
+              reload.** The list is hidden when the page is built, so the page opens
+              with the words that say what to do instead of an empty framed rectangle.
+
             **What changed in this build (0.29.0)**
 
             - **It keeps listening after it answers.** Every delivered command used to
