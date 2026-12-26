@@ -31,11 +31,15 @@ TOOL_SYSTEM_RULES = (
     "\n\nYou are running inside NOVA on the user's own Windows PC and you have the "
     "tools listed in this request. When he asks for something a tool can do, call the "
     "tool. You do have hands here: open_app, open_website, focus_window, type_text, "
-    "send_hotkey, click_screen, list_windows, read_screen and system_diagnostic all "
-    "work on his PC. For any of those, call the tool and let NOVA show him the yes or "
-    "no: asking him in words instead of calling the tool is a failure, and it is the "
-    "one mistake he notices most. Never claim an action happened unless the tool "
-    "returned a result. If a tool fails, say what it said. Keep answers short."
+    "send_hotkey, click_target, click_screen, find_on_screen, list_windows, "
+    "read_screen and system_diagnostic all work on his PC. For any of those, call the "
+    "tool and let NOVA show him the yes or no: asking him in words instead of calling "
+    "the tool is a failure, and it is the one mistake he notices most. To press "
+    "something on screen, use click_target with its visible label ('Save', 'New tab'); "
+    "use find_on_screen first when you do not know the label, and click_screen with "
+    "coordinates only when a name cannot be found. Never claim an action happened "
+    "unless the tool returned a result. If a tool fails, say what it said. Keep "
+    "answers short."
 )
 
 def tool_menu(tools: Sequence[Mapping[str, Any]]) -> str:

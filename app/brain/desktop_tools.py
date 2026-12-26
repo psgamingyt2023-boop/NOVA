@@ -12,16 +12,46 @@ returns as a pending approval, so the user says yes before anything moves.
 from __future__ import annotations
 
 import re
-from typing import Any, Mapping
+import time
+from typing import Any, Callable, Mapping
 
 from app.brain.contracts import Risk, ToolSpec
 from app.brain.orchestrator import ToolRegistry
-from app.platform import desktop_automation, windows_actions
+from app.platform import desktop_automation, element_locator, windows_actions
 from app.platform.command_policy import READ_ONLY_COMMANDS, run_read_only_diagnostic
 
 MAX_TEXT_CHARS = 1000
 MAX_TITLE_CHARS = 180
 MAX_ADDRESS_CHARS = 2048
+MAX_TARGET_CHARS = 80
+
+# How long the pointer is given to be seen travelling to the target before the
+# click lands. Long enough to follow with the eye, short enough not to be a wait.
+POINTER_SETTLE_S = 0.34
+_POINTER_HOOK: Callable[[str, int, int], Any] | None = None
+
+
+def set_pointer_hook(hook: Callable[[str, int, int], Any] | None) -> None:
+    """How the window shows NOVA's pointer. None falls back to a short wait.
+
+    The hook is supplied by the UI because drawing is the UI's job: this module
+    only knows that something on screen should travel to a point before a click
+    lands there.
+    """
+    global _POINTER_HOOK
+    _POINTER_HOOK = hook
+
+
+def _point(caption: str, x: int, y: int) -> None:
+    """Put NOVA's pointer on the target and let it be seen before the click."""
+    hook = _POINTER_HOOK
+    if hook is None:
+        time.sleep(0.2)
+        return
+    try:
+        hook(caption, int(x), int(y))
+    except Exception:                                          # noqa: BLE001
+        time.sleep(0.2)
 
 
 def _required_text(args: Mapping[str, Any], key: str, limit: int) -> str:
@@ -106,6 +136,24 @@ def _validate_screen_question(args: Mapping[str, Any]) -> Mapping[str, Any]:
     return {"question": question}
 
 
+def _validate_lookup(args: Mapping[str, Any]) -> Mapping[str, Any]:
+    """A name to look for, and optionally the window to look in."""
+    target = str(args.get("target", "") or "").strip()
+    if len(target) > MAX_TARGET_CHARS:
+        raise ValueError(f"A target name is limited to {MAX_TARGET_CHARS} characters.")
+    window = str(args.get("window", "") or "").strip()
+    if len(window) > MAX_TITLE_CHARS:
+        raise ValueError("A window title is limited to 180 characters.")
+    return {"target": target, "window": window}
+
+
+def _validate_click_target(args: Mapping[str, Any]) -> Mapping[str, Any]:
+    looked_up = _validate_lookup(args)
+    if not looked_up["target"]:
+        raise ValueError("Name the thing to click, for example 'Save'.")
+    return {**looked_up, "double": bool(args.get("double", False))}
+
+
 def _validate_diagnostic(args: Mapping[str, Any]) -> Mapping[str, Any]:
     command = " ".join(_required_text(args, "command", 60).lower().split())
     if command not in READ_ONLY_COMMANDS:
@@ -162,6 +210,38 @@ def _read_screen(question: str = "") -> str:
 
 def _diagnostic(command: str) -> str:
     return run_read_only_diagnostic(command)
+
+
+def _find_on_screen(target: str = "", window: str = "") -> str:
+    """Where a named control is, or what can be clicked at all.
+
+    This is the look-before-you-click step: NOVA can ask what is on the screen
+    instead of inventing a name, and a name that is not there is reported as not
+    there rather than clicked at a guessed position.
+    """
+    if target:
+        located = element_locator.locate(target, window=window)
+        where = f" in {located.window}" if located.window else ""
+        return located.describe() + where + "."
+    names = element_locator.visible_names(window=window, limit=30)
+    if not names:
+        raise ValueError("Nothing on this screen publishes a name I can click. "
+                         "The window may publish no structure, and its text was not readable.")
+    return "Clickable here: " + ", ".join(names) + "."
+
+
+def _click_target(target: str, window: str = "", double: bool = False) -> str:
+    """Find the named control, show the pointer on it, then click it.
+
+    The click lands on the control's own rectangle, never on a coordinate a model
+    guessed. The pointer travels first, so the click is something he can see coming
+    rather than something that happened off-screen.
+    """
+    located = element_locator.wait_for(target, window=window)
+    x, y = located.centre
+    _point("Clicking " + located.label(), x, y)
+    sentence = desktop_automation.click_screen(x, y, double)
+    return sentence + f" That was {located.label()}."
 
 
 # -- specs ------------------------------------------------------------------
@@ -295,6 +375,47 @@ DESKTOP_TOOLS: tuple[ToolSpec, ...] = (
                 "double": {"type": "boolean"},
             },
             "required": ["x", "y"],
+        },
+    ),
+    ToolSpec(
+        name="find_on_screen",
+        description=(
+            "Look before clicking. Given a control name, says where it is; with no "
+            "name, lists what can be clicked on the screen right now. Use this "
+            "instead of guessing a name or a position."),
+        risk=Risk.READ_ONLY,
+        validate=_validate_lookup,
+        handler=_find_on_screen,
+        parameters={
+            "type": "object",
+            "properties": {
+                "target": {"type": "string",
+                           "description": "The control's visible label, such as 'Save'."},
+                "window": {"type": "string",
+                           "description": "Optional window title to look inside."},
+            },
+        },
+    ),
+    ToolSpec(
+        name="click_target",
+        description=(
+            "Click a named control, such as 'Save' or 'New tab'. NOVA finds it on "
+            "screen, shows the pointer on it, then clicks. Prefer this over "
+            "click_screen: it cannot land on the wrong pixel because it does not "
+            "take a pixel."),
+        risk=Risk.SENSITIVE,
+        validate=_validate_click_target,
+        handler=_click_target,
+        parameters={
+            "type": "object",
+            "properties": {
+                "target": {"type": "string",
+                           "description": "The control's visible label, such as 'Save'."},
+                "window": {"type": "string",
+                           "description": "Optional window title to click inside."},
+                "double": {"type": "boolean"},
+            },
+            "required": ["target"],
         },
     ),
 )

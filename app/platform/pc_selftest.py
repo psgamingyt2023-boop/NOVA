@@ -150,6 +150,19 @@ class WindowsDesktop:
     def window_title(self, needle: str) -> str:
         return self.find_window(needle, timeout=2.0)
 
+    def locate(self, name: str, title: str = "") -> tuple[str, int, int]:
+        """Find a control by its name, the same way a click finds it."""
+        from app.platform import element_locator
+
+        located = element_locator.locate(name, window=title)
+        x, y = located.centre
+        return located.label(), x, y
+
+    def click_at(self, x: int, y: int) -> str:
+        from app.platform.desktop_automation import click_screen
+
+        return click_screen(x, y)
+
     def read_window_text(self, title: str) -> str:
         """Every string UI Automation can read inside the window."""
         from pywinauto import Desktop
@@ -325,6 +338,8 @@ class PcSelfTest:
                 "the accessibility tree could not be read, so this is not checked here",
                 _describe(error)))
 
+        # Its failure is reported, not fatal: the close below still runs.
+        step("Click a control by its name", self._click_close_by_name)
         closed = step("Close it without saving", self._close_without_saving)
         if closed is None:
             self._safe_force_close(report)
@@ -335,6 +350,24 @@ class PcSelfTest:
                                      else "the process is still running"))
         self._finish(report, started)
         return report
+
+    def _click_close_by_name(self) -> str:
+        """Find Notepad's own close button by name and click it.
+
+        This is the whole screen-control path in one step: the accessibility tree
+        names the control, the locator turns that name into a rectangle, and a real
+        click lands in the middle of it. The proof is the response: with text in the
+        window, clicking Close brings up the save prompt, which the next step
+        dismisses. If the name is not found, this fails with what was on screen
+        instead of clicking somewhere and hoping.
+        """
+        title = self.desktop.window_title("notepad")
+        label, x, y = self.desktop.locate("Close", title)
+        self.desktop.click_at(x, y)
+        time.sleep(0.6)
+        after = self.desktop.window_title("notepad")
+        return (f"found {label} at {x}, {y} and clicked it; the window is now "
+                f"{after or 'gone'!r}")
 
     def _close_without_saving(self) -> str:
         self.desktop.send_close(self.desktop.window_title("notepad"))

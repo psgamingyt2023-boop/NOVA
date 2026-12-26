@@ -10,8 +10,9 @@ Two ways, tried in this order:
     text without layout, so it is described as what it is.
 
 What this module cannot do, and never claims: it cannot click, type or fix
-anything. It reads. The screenshot lives in memory for the length of one call
-and is never written to disk.
+anything. It reads. The boxes it can return are where a word sits, and pointing
+at one is done by the layer that acts, not here. The screenshot lives in memory
+for the length of one call and is never written to disk.
 """
 from __future__ import annotations
 
@@ -32,6 +33,10 @@ class ScreenReadError(RuntimeError):
 
 def capture_png(max_width: int = MAX_WIDTH) -> bytes:
     """One frame of the screen as PNG bytes, or b"" when it cannot be read."""
+    return _grab(max_width)
+
+
+def _grab(max_width: int) -> bytes:
     try:
         from PIL import ImageGrab
     except Exception:                                          # noqa: BLE001
@@ -48,6 +53,66 @@ def capture_png(max_width: int = MAX_WIDTH) -> bytes:
         return buffer.getvalue()
     except Exception:                                          # noqa: BLE001
         return b""
+
+
+def native_png() -> bytes:
+    """The primary screen at native resolution, or empty bytes when it cannot be read.
+
+    Unscaled on purpose: the OCR boxes below are used to move the real pointer, and
+    a box measured on a shrunk image would put the click somewhere else.
+    """
+    return _grab(0)
+
+
+def ocr_boxes(png_bytes: bytes) -> list[tuple[str, tuple[int, int, int, int]]]:
+    """Each word Windows' OCR can find, with its box in screen pixels.
+
+    Word-level rather than line-level, because a line can be a whole sentence and
+    the target is usually one word inside it. Empty when the engine is missing.
+    """
+    if not png_bytes:
+        return []
+    try:
+        from winsdk.windows.graphics.imaging import BitmapDecoder
+        from winsdk.windows.media.ocr import OcrEngine
+        from winsdk.windows.storage.streams import DataWriter
+    except Exception:                                          # noqa: BLE001
+        return []
+    try:
+        engine = OcrEngine.try_create_from_user_profile_languages()
+        if engine is None:
+            return []
+        loop = asyncio.new_event_loop()
+        try:
+            return loop.run_until_complete(
+                _ocr_boxes_async(png_bytes, engine, DataWriter, BitmapDecoder))
+        finally:
+            loop.close()
+    except Exception:                                          # noqa: BLE001
+        return []
+
+
+async def _ocr_boxes_async(png_bytes: bytes, engine, writer_cls,
+                           decoder_cls) -> list[tuple[str, tuple[int, int, int, int]]]:
+    writer = writer_cls()
+    writer.write_bytes(png_bytes)
+    stream = writer.detach_stream()
+    decoder = await decoder_cls.create_async(stream)
+    bitmap = await decoder.get_software_bitmap_async()
+    result = await engine.recognize_async(bitmap)
+    boxes: list[tuple[str, tuple[int, int, int, int]]] = []
+    for line in getattr(result, "lines", None) or []:
+        for word in getattr(line, "words", None) or []:
+            text = str(getattr(word, "text", "") or "").strip()
+            if not text:
+                continue
+            try:
+                box = word.bounding_rect
+                boxes.append((text, (int(box.x), int(box.y),
+                                     int(box.width), int(box.height))))
+            except Exception:                                # noqa: BLE001
+                continue
+    return boxes
 
 
 def local_ocr(png_bytes: bytes) -> str:

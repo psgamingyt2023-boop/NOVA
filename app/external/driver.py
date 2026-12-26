@@ -86,6 +86,15 @@ class UiDriver:
     def read_window_text(self, window: str = "", limit: int = 4000) -> str:
         raise PlatformUnsupported(self.why_unavailable())
 
+    def walk(self, window: str = "", limit: int = 200,
+             max_depth: int = 9) -> list[Element]:
+        """Every named control the app publishes, with its rectangle."""
+        raise PlatformUnsupported(self.why_unavailable())
+
+    def foreground_window(self) -> str:
+        """The title of the window he is looking at, so an unnamed action lands there."""
+        raise PlatformUnsupported(self.why_unavailable())
+
     # -- acting ------------------------------------------------------------
     def focus_window(self, window: str) -> str:
         raise PlatformUnsupported(self.why_unavailable())
@@ -244,6 +253,72 @@ class WindowsUiDriver(UiDriver):
             automation_id=str(getattr(element, "AutomationId", "") or ""),
             rect=rect, ref=element, window=window,
         )
+
+    def walk(self, window: str = "", limit: int = 200,
+             max_depth: int = 9) -> list[Element]:
+        """Breadth-first over the app's own tree: names, kinds, rectangles.
+
+        Depth-limited and capped, because a browser tab publishes thousands of
+        nodes and the one being looked for is nearly always near the top. An
+        unnamed or zero-sized node is skipped: it cannot be clicked.
+        """
+        auto = self._uia()
+        root = auto.GetRootControl()
+        if window:
+            found = auto.WindowControl(searchDepth=1, Name=window)
+            if not found.Exists(3):
+                raise ElementNotFound(f"No window titled {window!r}.")
+            root = found
+        out: list[Element] = []
+        queue: list[tuple[Any, int]] = [(root, 0)]
+        while queue and len(out) < limit:
+            node, depth = queue.pop(0)
+            if depth >= max_depth:
+                continue
+            try:
+                children = node.GetChildren()
+            except Exception:                                # noqa: BLE001
+                continue
+            for child in children or []:
+                try:
+                    name = str(child.Name or "").strip()
+                    kind = str(getattr(child, "ControlTypeName", "") or "")
+                except Exception:                            # noqa: BLE001
+                    continue
+                rect = (0, 0, 0, 0)
+                try:
+                    box = child.BoundingRectangle
+                    rect = (int(box.left), int(box.top),
+                            int(box.width()), int(box.height()))
+                except Exception:                            # noqa: BLE001
+                    pass
+                if name and rect[2] > 0 and rect[3] > 0:
+                    out.append(Element(name=name, control_type=kind, rect=rect,
+                                       ref=child, window=window))
+                queue.append((child, depth + 1))
+        self.last_tier = TIER_TREE
+        return out
+
+    def foreground_window(self) -> str:
+        """The window in front, by title. An action with no window named uses it."""
+        auto = self._uia()
+        try:
+            node = auto.GetForegroundControl()
+        except Exception:                                    # noqa: BLE001
+            return ""
+        for _ in range(12):
+            if node is None:
+                break
+            try:
+                if str(getattr(node, "ControlTypeName", "") or "") == "WindowControl":
+                    return str(getattr(node, "Name", "") or "").strip()
+                node = node.GetParentControl()
+            except Exception:                                # noqa: BLE001
+                break
+        try:
+            return str(getattr(node, "Name", "") or "").strip()
+        except Exception:                                    # noqa: BLE001
+            return ""
 
     def read_window_text(self, window: str = "", limit: int = 4000) -> str:
         auto = self._uia()

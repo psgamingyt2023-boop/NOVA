@@ -151,6 +151,11 @@ class MainWindow(QWidget):
         self.resize(1040, 740)
         self.setMinimumSize(800, 600)
         self.desktop_action.connect(self._on_desktop_action)
+        # The click tools ask the window how to show their pointer. Without this the
+        # click still lands; it just lands invisibly, which is the complaint.
+        from app.brain.desktop_tools import set_pointer_hook
+
+        set_pointer_hook(self._pointer_glide)
         self.settings = QSettings("NOVA", "NOVA")
         self.language_mode = self.settings.value("conversation/language", "hinglish", str) or "hinglish"
         app_data = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppLocalDataLocation)
@@ -3575,6 +3580,31 @@ class MainWindow(QWidget):
             self.desktop_action.emit(caption, x, y)
         except RuntimeError:
             pass
+
+    def _pointer_glide(self, caption, x, y):
+        """Show NOVA's pointer travelling to the target, and let it be seen.
+
+        The click handler runs on the window's own thread, so the event loop has to be
+        pumped for the length of the glide: without that the overlay would only be
+        painted after the click had already landed, which is the same as not showing
+        it at all. From any other thread it goes over as a signal, which is safe.
+        """
+        from PySide6.QtCore import QPoint as _QPoint, QThread
+
+        if QThread.currentThread() is not self.thread():
+            self.desktop_action.emit(str(caption), int(x), int(y))
+            time.sleep(0.4)
+            return
+        from PySide6.QtWidgets import QApplication
+
+        from app.brain.desktop_tools import POINTER_SETTLE_S
+        from app.ui.action_overlay import show_action
+
+        show_action(caption, _QPoint(int(x), int(y)))
+        deadline = time.monotonic() + POINTER_SETTLE_S
+        while time.monotonic() < deadline:
+            QApplication.processEvents()
+            time.sleep(0.01)
 
     def _show_desktop_action(self, caption, point=None, at_target_window=False):
         """Put the action on screen while it happens. Never let it break the action.

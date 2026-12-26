@@ -73,6 +73,16 @@ class FakeDesktop:
         self._maybe_fail("title")
         return self.typed_title if self.typed else self.initial_title
 
+    def locate(self, name, title=""):
+        self._maybe_fail("locate")
+        if not self.running:
+            raise LookupError("no window to look in")
+        return 'button %r' % name, 1230, 12
+
+    def click_at(self, x, y):
+        self._maybe_fail("click")
+        return "Clicked screen position %d, %d." % (x, y)
+
     def read_window_text(self, title):
         self._maybe_fail("read")
         return self.window_text
@@ -108,6 +118,7 @@ def test_every_step_passes_on_a_working_desktop(tmp_path):
     names = [step.name for step in report.steps]
     assert names[0] == "Open Notepad"
     assert "Confirm the text is in the window" in names
+    assert "Click a control by its name" in names
     assert "Notepad has exited" in names
     assert report.screenshot.endswith(".png")
     assert "everything passed" in report.render()

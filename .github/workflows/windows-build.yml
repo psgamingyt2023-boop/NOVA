@@ -217,6 +217,25 @@ jobs:
             Windows installer for NOVA, built by GitHub Actions on `windows-latest`
             with Python 3.12, after the full test suite passed.
 
+            **What changed in this build (0.27.0)**
+
+            - **NOVA can press things on screen by name.** "Click the save button" now
+              finds that control through the Windows accessibility tree, travels NOVA's
+              own pointer onto it, and clicks the middle of it. Nothing is clicked by a
+              coordinate a model invented: the click lands on the control's own rectangle.
+            - **It refuses to guess.** When two controls answer to the same name, or
+              nothing does, it stops and says what was actually on screen instead of
+              clicking the nearest thing.
+            - **You can see it working.** The pointer is a filled arrow in NOVA's colour
+              with a name pill, it glides to the target instead of jumping, a ripple marks
+              the click, and a caption says what it is about to do.
+            - **The self-test now proves it on your PC.** The self-test finds Notepad's
+              own Close button by name and clicks it, so screen control is checked on
+              your machine, not just in tests that cannot reach a real window.
+            - **Apps that publish nothing still work.** When a window exposes no
+              accessibility tree, the text on screen is read with Windows' own OCR and the
+              word itself is the target. Every result says which of the two found it.
+
             **What changed in this build (0.26.1)**
 
             - **The build is green again.** A test that proved the ensemble runs its
