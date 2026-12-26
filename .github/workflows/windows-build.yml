@@ -217,6 +217,32 @@ jobs:
             Windows installer for NOVA, built by GitHub Actions on `windows-latest`
             with Python 3.12, after the full test suite passed.
 
+            **What changed in this build (0.29.0)**
+
+            - **It keeps listening after it answers.** Every delivered command used to
+              close the conversation, so the next sentence needed the wake word again.
+              It now stays open for 25 seconds measured from the end of its own speech,
+              and only a stop word or that much silence closes it.
+            - **The voice is OpenUltron's voice.** Kokoro-82M speaking as `bm_george`, a
+              British male voice, on an Apache-2.0 model: the same engine and the same
+              default speaker, running on your PC with no key and no internet. It is a
+              one-time 338 MB download offered in Settings, and the offline Piper voice
+              speaks instead of silence if it is not there.
+            - **Chrome opens.** Chrome installs no Start Menu shortcut on many machines,
+              and shortcuts were the only place NOVA looked. It now asks Windows' own
+              App Paths registry, then the folders installers use, then PATH, and it
+              translates the spoken name to the real program, so "vs code" reaches
+              Code.exe.
+            - **The orb is rebuilt as a body of grains**, the way OpenUltron draws its
+              own: 2400 points on a sphere that knead when idle, swell with your voice,
+              fold into sheets while it thinks, ripple while it speaks, lock into two
+              counter-rotating rings while a tool runs, scatter on an error and flush
+              amber when a task is done, lit from inside with a web of firing synapses.
+              It is painted on the CPU, so the grain count is a few thousand rather
+              than a GPU shader's hundred thousand; 10 to 15 ms a frame here.
+            - **The voice filter, the screen control and the truthful result reporting
+              from the last build are unchanged and still on.**
+
             **What changed in this build (0.28.1)**
 
             - **The window says which brain it actually has.** The Assistant page and

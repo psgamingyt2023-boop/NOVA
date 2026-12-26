@@ -1,5 +1,5 @@
 #define AppName "NOVA"
-#define AppVersion "0.28.1"
+#define AppVersion "0.29.0"
 #define AppPublisher "NOVA"
 
 [Setup]
