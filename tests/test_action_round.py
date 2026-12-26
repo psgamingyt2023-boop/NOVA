@@ -51,7 +51,7 @@ def test_an_installed_app_can_be_named_the_way_he_says_it(monkeypatch):
     from app.platform import app_index
 
     monkeypatch.setattr(app_index, "resolve_app",
-                        lambda name: r"C:\shortcuts\Google Chrome.lnk"
+                        lambda name, index=None: r"C:\shortcuts\Google Chrome.lnk"
                         if name == "chrome" else None)
     assert _validate_open_app({"target": "Chrome"}) == {"target": "chrome"}
     with pytest.raises(ValueError):

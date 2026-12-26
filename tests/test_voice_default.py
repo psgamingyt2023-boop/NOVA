@@ -29,12 +29,21 @@ def _window(tmp_path, monkeypatch):
     return MainWindow()
 
 
-def test_a_fresh_install_speaks_with_neerja(tmp_path, monkeypatch):
+def test_a_fresh_install_speaks_with_openultrons_voice(tmp_path, monkeypatch):
+    """He said the voice was female and not the one he wanted.
+
+    OpenUltron's speech stack picks Kokoro first and its default speaker is bm_george,
+    a British male voice with an Apache-2.0 model, so that is what a fresh install
+    speaks with. Neerja is still one choice away for anyone who wants her.
+    """
     window = _window(tmp_path, monkeypatch)
     try:
-        assert window.voice_preference.currentData() == "neural"
-        assert "Neerja" in window.voice_preference.currentText()
-        assert window.settings.value("voice/output_preference", "", str) == "neural"
+        assert window.voice_preference.currentData() == "kokoro"
+        assert "Kokoro" in window.voice_preference.currentText()
+        assert window.settings.value("voice/output_preference", "", str) == "kokoro"
+        choices = [window.voice_preference.itemData(i)
+                   for i in range(window.voice_preference.count())]
+        assert "neural" in choices
     finally:
         window.close()
 

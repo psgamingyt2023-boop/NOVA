@@ -6,3 +6,6 @@ pyttsx3>=2.90,<3
 pywin32>=306; platform_system == "Windows"
 piper-tts==1.9.0
 edge-tts>=7.0,<8
+# OpenUltron's voice: Kokoro-82M, Apache-2.0, offline. The model files are fetched
+# once on first use rather than bundled, so the installer stays the size it is.
+kokoro-onnx>=0.4,<1

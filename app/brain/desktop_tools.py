@@ -77,9 +77,9 @@ def _validate_open_app(args: Mapping[str, Any]) -> Mapping[str, Any]:
     if target in allowed:
         return {"target": target}
     try:
-        from app.platform.app_index import resolve_app
+        from app.platform.app_index import resolve_app_or_program
 
-        if resolve_app(target):
+        if resolve_app_or_program(target):
             return {"target": target}
     except Exception:                                          # noqa: BLE001
         pass

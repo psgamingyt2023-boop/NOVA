@@ -83,9 +83,9 @@ def parse_app_command(text):
 
 def open_app_by_name(name):
     """Open an installed app by the name he said. Returns a sentence, or None."""
-    from app.platform.app_index import resolve_app
+    from app.platform.app_index import resolve_app_or_program
 
-    path = resolve_app(name)
+    path = resolve_app_or_program(name)
     if not path:
         return None
     if sys.platform != "win32":

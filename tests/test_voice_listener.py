@@ -1,7 +1,6 @@
-from app.voice.listener import (
-    AWAKE_WINDOW_SECONDS, VoiceListener, WakeGate, is_stop_phrase, is_wake_phrase,
-    wake_pattern, wake_variants,
-)
+from app.voice.listener import (AWAKE_WINDOW_SECONDS, CONVERSATION_WINDOW_SECONDS,
+                                VoiceListener, WakeGate, is_stop_phrase, is_wake_phrase,
+                                wake_pattern, wake_variants)
 
 
 def test_wake_phrase_accepts_common_vosk_spellings():
@@ -40,9 +39,11 @@ def test_the_spoken_acknowledgement_does_not_close_the_conversation():
     clock.now += 9.0
     gate.speech_finished()
     assert gate.is_awake()
-    clock.now += 11.0
+    # After an answer the conversation window runs, not the short wake window: he
+    # asked for it to keep listening after it speaks, with no wake word needed.
+    clock.now += 20.0
     assert gate.is_awake()
-    clock.now += 2.0
+    clock.now += CONVERSATION_WINDOW_SECONDS
     assert not gate.is_awake()
 
 
@@ -57,14 +58,26 @@ def test_the_window_does_not_run_out_while_nova_is_still_speaking():
     assert gate.is_awake()
 
 
-def test_a_delivered_command_closes_the_window():
+def test_a_delivered_command_leaves_the_window_open():
+    """It used to close here, which is why every sentence needed the wake word."""
     clock = _Clock()
-    gate = WakeGate(window_seconds=10, clock=clock)
+    gate = WakeGate(window_seconds=10, conversation_seconds=25, clock=clock)
     gate.wake()
     assert gate.is_awake()
-    gate.consume()
+    gate.stay_open()
+    assert gate.is_awake()
+    clock.now += 20.0
+    assert gate.is_awake()
+    clock.now += 6.0
     assert not gate.is_awake()
-    clock.now += 1.0
+
+
+def test_a_stop_word_is_the_thing_that_closes_it():
+    clock = _Clock()
+    gate = WakeGate(window_seconds=10, conversation_seconds=25, clock=clock)
+    gate.wake()
+    gate.stay_open()
+    gate.consume()
     assert not gate.is_awake()
 
 

@@ -28,6 +28,11 @@ DEFAULT_WAKE_PHRASE = "hey nova"
 # say a sentence after a one-word acknowledgement, short enough that ordinary
 # background speech is not mistaken for a command.
 AWAKE_WINDOW_SECONDS = 12.0
+# Once he has said the wake word and NOVA has answered, the conversation stays open:
+# his next sentence needs no wake word at all. This is how long it waits for that
+# sentence before going back to watching for the wake word. Measured from the end of
+# NOVA's own speech, so it never counts down while NOVA is talking.
+CONVERSATION_WINDOW_SECONDS = 25.0
 
 # The offline recogniser is a small English model, so it spells the product name
 # in a few predictable ways. Only the wake word itself needs aliases.
@@ -107,8 +112,10 @@ class WakeGate:
     a delivered command (or the timeout) closes it.
     """
 
-    def __init__(self, window_seconds=AWAKE_WINDOW_SECONDS, clock=time.monotonic):
+    def __init__(self, window_seconds=AWAKE_WINDOW_SECONDS, clock=time.monotonic,
+                 conversation_seconds=CONVERSATION_WINDOW_SECONDS):
         self.window_seconds = float(window_seconds)
+        self.conversation_seconds = float(conversation_seconds)
         self._clock = clock
         self._awake_until = 0.0
         self._armed = False
@@ -123,9 +130,24 @@ class WakeGate:
             self._awake_until = float("inf")
 
     def speech_finished(self):
-        """NOVA stopped talking: give the user the full window from now."""
+        """NOVA stopped talking: the conversation stays open from here.
+
+        He complained that the microphone dropped the moment NOVA answered, so the
+        window after an answer is the conversation window, not the wake window: the
+        next sentence needs no wake word, and only a stop word or that much silence
+        closes it.
+        """
         if self._armed:
-            self._awake_until = self._clock() + self.window_seconds
+            self._awake_until = self._clock() + self.conversation_seconds
+
+    def stay_open(self):
+        """A turn was answered. Keep the conversation open, do not close it.
+
+        This is the fix for "it stops listening after it answers": delivering a
+        command used to close the window, so every sentence needed the wake word.
+        """
+        self._armed = True
+        self._awake_until = self._clock() + self.conversation_seconds
 
     def is_awake(self):
         return self._armed and self._clock() <= self._awake_until
@@ -296,13 +318,13 @@ class VoiceListener(QThread):
                 # say the wake word inside his sentence is how a conversation turns into
                 # "hey" over and over.
                 if remainder:
-                    self.gate.consume()
+                    self.gate.stay_open()
                     self.command_recognized.emit(normalize_command(remainder))
                 return True
             self.gate.wake()
             self.wake_detected.emit(bool(remainder))
             if remainder:
-                self.gate.consume()
+                self.gate.stay_open()
                 self.command_recognized.emit(normalize_command(remainder))
             return True
         if is_stop_phrase(text):
@@ -310,7 +332,8 @@ class VoiceListener(QThread):
             self.command_recognized.emit("nova stop")
             return False
         if self.gate.is_awake():
-            self.gate.consume()
+            # Answered, and still listening: the next sentence needs no wake word.
+            self.gate.stay_open()
             self.command_recognized.emit(normalize_command(text))
         return False
 

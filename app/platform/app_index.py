@@ -129,3 +129,143 @@ def resolve_app(spoken, index=None):
         if name.startswith(wanted + " "):
             return path
     return None
+
+
+# -- apps that are not in the Start Menu at all ------------------------------
+# Chrome is the one he named, and it is the usual case: on many Windows machines it
+# installs no Start Menu shortcut, only a desktop icon and a registry entry. So a
+# name that is not in the Start Menu is looked for in the two places Windows itself
+# keeps: the App Paths registry key, which every launchable app registers, and the
+# folders programs install into.
+APP_PATHS_KEY = r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths"
+
+# The executable a spoken name means, when it is not simply the name plus .exe.
+EXE_NAMES = {
+    "chrome": "chrome.exe",
+    "google chrome": "chrome.exe",
+    "edge": "msedge.exe",
+    "microsoft edge": "msedge.exe",
+    "firefox": "firefox.exe",
+    "brave": "brave.exe",
+    "opera": "launcher.exe",
+    "code": "Code.exe",
+    "vs code": "Code.exe",
+    "visual studio code": "Code.exe",
+    "spotify": "Spotify.exe",
+    "telegram": "Telegram.exe",
+    "whatsapp": "WhatsApp.exe",
+    "discord": "Discord.exe",
+    "steam": "steam.exe",
+    "vlc": "vlc.exe",
+    "notepad": "notepad.exe",
+    "calculator": "calc.exe",
+    "paint": "mspaint.exe",
+    "word": "WINWORD.EXE",
+    "excel": "EXCEL.EXE",
+    "powerpoint": "POWERPNT.EXE",
+    "outlook": "OUTLOOK.EXE",
+    "zoom": "Zoom.exe",
+    "obs": "obs64.exe",
+}
+
+# Where the installers put them, relative to a standard Windows folder.
+WELL_KNOWN = {
+    "chrome.exe": (r"Google\Chrome\Application\chrome.exe",),
+    "msedge.exe": (r"Microsoft\Edge\Application\msedge.exe",),
+    "firefox.exe": (r"Mozilla Firefox\firefox.exe",),
+    "brave.exe": (r"BraveSoftware\Brave-Browser\Application\brave.exe",),
+    "Code.exe": (r"Microsoft VS Code\Code.exe",),
+    "Spotify.exe": (r"Spotify\Spotify.exe",),
+    "Telegram.exe": (r"Telegram Desktop\Telegram.exe",),
+    "WhatsApp.exe": (r"WhatsApp\WhatsApp.exe",),
+    "Discord.exe": (r"Discord\Discord.exe",),
+    "steam.exe": (r"Steam\steam.exe",),
+    "vlc.exe": (r"VideoLAN\VLC\vlc.exe",),
+}
+
+
+def _registry_lookup(exe, registry=None):
+    """The path Windows keeps for a launchable program, or "" when it has none."""
+    if registry is not None:
+        return str(registry.get(exe.casefold(), "") or "")
+    try:
+        import winreg
+    except Exception:                                          # noqa: BLE001
+        return ""
+    for root in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+        for view in (0, getattr(winreg, "KEY_WOW64_64KEY", 0),
+                     getattr(winreg, "KEY_WOW64_32KEY", 0)):
+            try:
+                with winreg.OpenKey(root, APP_PATHS_KEY + "\\" + exe, 0,
+                                    winreg.KEY_READ | view) as key:
+                    value, _kind = winreg.QueryValueEx(key, "")
+                    if value:
+                        return str(value)
+            except OSError:
+                continue
+    return ""
+
+
+def _well_known(exe, environ=None, exists=None):
+    environ = os.environ if environ is None else environ
+    exists = (lambda path: Path(path).is_file()) if exists is None else exists
+    bases = [environ.get("LOCALAPPDATA", ""), environ.get("PROGRAMFILES", ""),
+             environ.get("PROGRAMFILES(X86)", ""), environ.get("PROGRAMW6432", "")]
+    for relative in WELL_KNOWN.get(exe, ()):
+        for base in bases:
+            if not base:
+                continue
+            # Split on the separator Windows writes, so the join is right on any
+            # machine and the path is a real one on Windows.
+            candidate = str(Path(base, *relative.split("\\")))
+            if exists(candidate):
+                return candidate
+    return ""
+
+
+def executable_for(spoken, *, registry=None, environ=None, exists=None,
+                   which=None):
+    """The full path of the program a spoken name means, or "" when unknown.
+
+    Start Menu first, because that is the name he sees. Then App Paths, which is how
+    Windows itself resolves "chrome" from the Run box. Then the folders installers
+    use. A miss is still a miss: no path is invented.
+    """
+    import shutil
+
+    wanted = _clean(spoken)
+    if not wanted:
+        return ""
+    which = shutil.which if which is None else which
+    names = []
+    exe = EXE_NAMES.get(wanted)
+    if exe:
+        names.append(exe)
+    alias = SPOKEN_ALIASES.get(wanted, "")
+    if alias and EXE_NAMES.get(alias):
+        names.append(EXE_NAMES[alias])
+    names.append(wanted.replace(" ", "") + ".exe")
+    names.append(wanted + ".exe")
+    seen = []
+    for name in names:
+        if name.casefold() in seen:
+            continue
+        seen.append(name.casefold())
+        found = _registry_lookup(name, registry)
+        if found:
+            return found
+        found = _well_known(name, environ, exists)
+        if found:
+            return found
+        found = which(name) or ""
+        if found:
+            return found
+    return ""
+
+
+def resolve_app_or_program(spoken, index=None):
+    """The thing to launch for a spoken name: a shortcut, or a program's path."""
+    path = resolve_app(spoken) if index is None else resolve_app(spoken, index)
+    if path:
+        return path
+    return executable_for(spoken) or None

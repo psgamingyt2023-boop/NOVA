@@ -134,9 +134,21 @@ def voice_id_for(preference: str, saved_id: str = "") -> str:
     "Microsoft David Desktop" makes it fail and fall back. So the online path is
     always asked for its own default voice.
     """
-    if str(preference or "").strip() == "neural":
-        return ""
+    chosen = str(preference or "").strip()
+    if chosen in ("neural", "kokoro"):
+        # Neither takes a Windows SAPI name: the online voice has its own list, and
+        # Kokoro's names are its own (bm_george and the rest). An empty string means
+        # "use that engine's default", which is what he asked for.
+        return "" if chosen == "neural" else _kokoro_voice(saved_id)
     return str(saved_id or "").strip()
+
+
+def _kokoro_voice(saved_id: str = "") -> str:
+    """A Kokoro voice name from settings, or OpenUltron's default."""
+    from app.voice import kokoro_voice
+
+    name = str(saved_id or "").strip()
+    return name if name in kokoro_voice.VOICES else kokoro_voice.DEFAULT_VOICE
 
 
 class SpeechWorker(QThread):
@@ -188,6 +200,33 @@ class SpeechWorker(QThread):
                                 + ". Offline Piper failed: " + str(piper_error)[:200]
                                 + ". Windows male fallback also failed: "
                                 + str(fallback_error)[:200]
+                            ) from fallback_error
+            elif self.voice_preference == "kokoro":
+                # OpenUltron's voice: the same engine, the same default voice, offline
+                # and with no key. If it is not installed or cannot run, he is told and
+                # the offline Piper voice speaks instead of silence.
+                from app.voice import kokoro_voice
+
+                try:
+                    kokoro_voice.speak(
+                        self.text, voice=self.voice_id or kokoro_voice.DEFAULT_VOICE,
+                        stop=self._stop_requested.is_set)
+                except Exception as kokoro_error:                # noqa: BLE001
+                    if self._stop_requested.is_set():
+                        return
+                    self.used_offline_fallback = True
+                    self.fell_back.emit(str(kokoro_error)[:200])
+                    try:
+                        self._speak_piper()
+                    except Exception as piper_error:
+                        try:
+                            self._speak_windows_male()
+                        except Exception as fallback_error:
+                            raise RuntimeError(
+                                "Kokoro voice failed: " + str(kokoro_error)[:160]
+                                + ". Offline Piper failed: " + str(piper_error)[:160]
+                                + ". Windows male fallback also failed: "
+                                + str(fallback_error)[:160]
                             ) from fallback_error
             elif self.voice_preference == "neural":
                 # The good voice, which needs the internet and no key at all. If it

@@ -10,7 +10,7 @@ from datetime import datetime, timedelta
 
 from PySide6.QtCore import (
     Qt, QUrl, QStandardPaths, QSettings, Signal, QTimer, QDateTime, QEvent, QBuffer, QIODevice,
-    QEasingCurve, QPropertyAnimation,
+    QEasingCurve, QPropertyAnimation, QThread,
 )
 from PySide6.QtGui import (
     QDesktopServices, QFont, QPixmap, QIcon, QPainter, QTextCursor, QImage, QKeySequence,
@@ -136,6 +136,27 @@ TASK_ACTION_CAPTIONS = {
     "screenshot": "Taking a screenshot",
     "capture_screen": "Taking a screenshot",
 }
+
+
+class KokoroVoiceWorker(QThread):
+    """Fetch OpenUltron's voice once, in the background, and say how it went."""
+
+    finished_ok = Signal(str)
+    failed = Signal(str)
+
+    def __init__(self, directory, parent=None):
+        super().__init__(parent)
+        self.directory = directory
+        self.progress_text = ""
+
+    def run(self):
+        try:
+            from app.voice import kokoro_voice
+
+            kokoro_voice.download(self.directory)
+            self.finished_ok.emit(kokoro_voice.describe())
+        except Exception as error:                             # noqa: BLE001
+            self.failed.emit(str(error)[:300])
 
 
 class MainWindow(QWidget):
@@ -6635,6 +6656,12 @@ class MainWindow(QWidget):
         voice_row = QHBoxLayout()
         voice_row.addWidget(QLabel("Voice"))
         self.voice_preference = QComboBox()
+        # OpenUltron's voice first, because that is the voice he asked for: the same
+        # Kokoro engine and the same default speaker, running here with no key.
+        from app.voice import kokoro_voice
+
+        self.voice_preference.addItem(
+            "Kokoro · British male · OpenUltron's voice · offline", "kokoro")
         self.voice_preference.addItem("Neerja · Indian English · female · online", "neural")
         self.voice_preference.addItem("Offline voice · male · no internet", "piper")
         self.voice_preference.addItem("Windows male voice", "masculine")
@@ -6643,16 +6670,18 @@ class MainWindow(QWidget):
         # The spec asks for a female Indian English voice, so the neural voice is the
         # default now. The offline voice is still one choice away, and it is still what
         # speaks when the neural voice cannot be reached.
-        saved_voice = self.settings.value("voice/output_preference", "neural", str)
-        if not self.settings.value("voice/neural_default_v1", False, bool):
-            saved_voice = "neural"
+        saved_voice = self.settings.value("voice/output_preference", "kokoro", str)
+        # He said the voice was female and not the one he wanted, so the default moved
+        # to OpenUltron's voice once. A choice he makes afterwards is kept.
+        if not self.settings.value("voice/kokoro_default_v1", False, bool):
+            saved_voice = "kokoro"
             self.settings.setValue("voice/output_preference", saved_voice)
-            self.settings.setValue("voice/neural_default_v1", True)
-        allowed_voices = ["neural", "piper", "masculine"]
+            self.settings.setValue("voice/kokoro_default_v1", True)
+        allowed_voices = ["kokoro", "neural", "piper", "masculine"]
         if elevenlabs_configured():
             allowed_voices.append("elevenlabs")
         if saved_voice not in allowed_voices:
-            saved_voice = "neural"
+            saved_voice = "kokoro"
             self.settings.setValue("voice/output_preference", saved_voice)
         saved_index = self.voice_preference.findData(saved_voice)
         if saved_index >= 0:
@@ -6663,6 +6692,21 @@ class MainWindow(QWidget):
             )
         )
         voice_row.addWidget(self.voice_preference, 1)
+
+        # OpenUltron's voice is a 338 MB download, so it is offered rather than
+        # bundled, and the line says which state it is in instead of leaving him to
+        # find out by hearing the wrong voice.
+        self.kokoro_button = QPushButton("Install OpenUltron's voice · about 338 MB")
+        self.kokoro_button.setToolTip(
+            "Kokoro-82M with the bm_george voice: the same engine and speaker "
+            "OpenUltron uses, running here with no key. Downloaded once, kept on this PC.")
+        self.kokoro_button.clicked.connect(self.install_kokoro_voice)
+        self.kokoro_label = QLabel("")
+        self.kokoro_label.setWordWrap(True)
+        self.kokoro_label.setObjectName("muted")
+        layout.addWidget(self.kokoro_button)
+        layout.addWidget(self.kokoro_label)
+        self._refresh_kokoro_label()
         voice_row.addWidget(QLabel("Windows voice"))
         self.windows_voice = QComboBox()
         self.windows_voice.setToolTip(
@@ -7240,6 +7284,45 @@ class MainWindow(QWidget):
         self.forget_voice_button.setVisible(True)
         self.voice_filter_label.setText(
             "Only my voice: on. " + print_.describe())
+
+    def _refresh_kokoro_label(self):
+        if not hasattr(self, "kokoro_label"):
+            return
+        from app.voice import kokoro_voice
+
+        try:
+            self.kokoro_label.setText(kokoro_voice.describe())
+            self.kokoro_button.setVisible(not kokoro_voice.installed())
+        except Exception:                                      # noqa: BLE001
+            self.kokoro_label.setText("Kokoro could not be checked on this PC.")
+
+    def install_kokoro_voice(self):
+        """Download the voice once, in the background, and report what happened."""
+        from app.voice import kokoro_voice
+
+        if not kokoro_voice.available():
+            self.kokoro_label.setText(
+                "This build does not include the Kokoro engine, so the offline Piper "
+                "voice will speak instead.")
+            return
+        if getattr(self, "kokoro_worker", None) is not None and self.kokoro_worker.isRunning():
+            return
+        self.kokoro_button.setEnabled(False)
+        self.kokoro_label.setText("Downloading the voice... it is a one-time 338 MB.")
+        worker = KokoroVoiceWorker(kokoro_voice.model_dir(self.app_data_dir), self)
+        worker.finished_ok.connect(self.on_kokoro_ready)
+        worker.failed.connect(self.on_kokoro_failed)
+        worker.finished.connect(lambda: self.kokoro_button.setEnabled(True))
+        self.kokoro_worker = worker
+        worker.start()
+
+    def on_kokoro_ready(self, line):
+        self.kokoro_label.setText(line)
+        self.kokoro_button.setVisible(False)
+        self.audit.record("voice", "kokoro installed", "allow", "settings")
+
+    def on_kokoro_failed(self, message):
+        self.kokoro_label.setText("The voice could not be installed: " + message)
 
     def learn_my_voice(self):
         """Six seconds of his voice, kept on this PC, used to ignore everyone else."""
