@@ -1,3 +1,5 @@
+# NOVA: changed from Open Ultron by Poorav Solanki, 26 December 2026
+# (the hint names Start NOVA.cmd).
 """First-time setup for the Ultron desktop app, asked in the console.
 
 Asks which AI Ultron should think with, its key, which Ollama and local models to
@@ -32,7 +34,7 @@ DEFAULT_LOCAL_MODEL = "qwen3.5:2b"  # small, runs on CPU, and can read images
 DEFAULT_OLLAMA = "http://localhost:11434"
 # Ollama's address, the model that answers locally, the model that reads the screen.
 LOCAL_KEYS = ("OLLAMA_HOST", "OMNIROUTE_LOCAL_FALLBACK", "ULTRON_VISION_MODEL")
-SETUP_HINT = "Start Ultron.cmd --setup"
+SETUP_HINT = "Start NOVA.cmd --setup"
 
 
 def keys_file() -> Path:

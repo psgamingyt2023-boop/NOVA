@@ -29,6 +29,8 @@ Every file listed here carries a notice at the top saying it was changed for NOV
 | `frontend/src/components/About.tsx` | New: the About section - NOVA, made by Poorav Solanki, a fork of Open Ultron under Apache 2.0 with the upstream notices kept |
 | `frontend/src/lib/authorship.ts` | New: the product name, the author and the upstream credit in one place |
 | `frontend/src/components/About.test.tsx` | New: three tests - it names him, it keeps the upstream credit and licence, and it does not claim to be upstream |
+| `src/ultron/local_brain.py` | New: the offline brain (Ollama) is downloaded only when he asks - temp file, size and zip check, unpack to a temp folder, one move into place, so an interrupted download never leaves half a brain |
+| `tests/test_nova_local_brain.py` | New: six tests - it installs a whole archive, refuses a short one, a damaged one and one without ollama.exe, does not download twice, and never damages an installed copy |
 | `backend/nova_server.py` | New: the entry point of the backend the installer carries |
 | `backend/NOVA-backend.spec` | New: freezes the backend into a folder, so an installed NOVA needs no Python, uv or git |
 | `frontend/src-tauri/src/lib.rs` | Also: prefers the bundled backend beside the executable and skips uv, cargo, uv sync, the Rust extension check and the first-run clone when it is there; the clone it still offers for developers points at NOVA, never Open Ultron |

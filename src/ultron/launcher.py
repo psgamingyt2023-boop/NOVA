@@ -173,8 +173,8 @@ def check_local(keys: dict[str, str]) -> list[Check]:
             Check(
                 False,
                 f"No Ollama at {url}: no local answers, no screen reading",
-                "start Ollama (https://ollama.com/download), or set its address: "
-                + setup,
+                "install the offline brain with: " + first_run.SETUP_HINT.replace("--setup", "--local-brain")
+                + " (about 1.8 GB), or start Ollama yourself, or set its address: " + setup,
             )
         )
         return found
@@ -341,6 +341,18 @@ def start_app() -> subprocess.Popen:
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
+
+
+def download_local_brain() -> int:
+    """Fetch the offline brain only because he asked, with plain progress."""
+    from ultron import local_brain
+
+    result = local_brain.download(say=say)
+    say("")
+    say(result.message)
+    if result.ok:
+        say("NOVA will use it when there is no cloud answer to be had.")
+    return 0 if result.ok else 1
 
 
 def carry_over() -> None:
@@ -674,6 +686,14 @@ def main(argv: list[str] | None = None) -> int:
     )
     ap.add_argument("--no-start", action="store_true", help="setup and checks only")
     ap.add_argument(
+        "--local-brain",
+        action="store_true",
+        help=(
+            "download the offline brain (Ollama, about 1.8 GB), check it, and install it; "
+            "NOVA runs on your cloud provider without it"
+        ),
+    )
+    ap.add_argument(
         "--shortcut",
         action="store_true",
         help="add NOVA to the Desktop and the Start Menu, then exit",
@@ -684,6 +704,8 @@ def main(argv: list[str] | None = None) -> int:
     say("------")
     if args.shortcut:
         return create_shortcuts()
+    if args.local_brain:
+        return download_local_brain()
     interactive = sys.stdin is not None and sys.stdin.isatty()
     try:
         first_run.ensure(force=args.setup, interactive=interactive, say=say)
