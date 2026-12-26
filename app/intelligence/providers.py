@@ -87,14 +87,54 @@ def groq_model_candidates():
     return list(dict.fromkeys([primary, *fallbacks]))
 
 
-def nvidia_model_candidates():
-    primary = os.getenv("NOVA_NVIDIA_MODEL", DEFAULT_NVIDIA_MODEL).strip()
-    configured = os.getenv("NOVA_NVIDIA_FALLBACK_MODELS", "").strip()
-    fallbacks = (
-        [item.strip() for item in configured.split(",") if item.strip()]
-        if configured else list(DEFAULT_NVIDIA_FALLBACKS)
-    )
-    return list(dict.fromkeys([primary, *fallbacks]))
+NVIDIA_FAST_MODEL = "meta/llama-3.1-8b-instruct"
+NVIDIA_BIG_MODEL = "nvidia/llama-3.3-nemotron-super-49b-v1"
+HARD_PROMPT_MARKERS = (
+    "code", "debug", "refactor", "function", "class ", "traceback", "error", "why",
+    "explain", "prove", "derive", "analyse", "analyze", "plan", "design", "architecture",
+    "compare", "summarise", "summarize", "essay", "write", "step by step",
+)
+
+
+def is_hard_prompt(prompt: str) -> bool:
+    """Whether this turn is worth the big model.
+
+    Cheap and local: length and a handful of markers that mean reasoning rather than
+    conversation. It is a guess, so the big model is also the fallback when the fast
+    one fails, which is what keeps a wrong guess cheap.
+    """
+    text = " ".join(str(prompt or "").lower().split())
+    if len(text) > 400:
+        return True
+    return any(marker in text for marker in HARD_PROMPT_MARKERS)
+
+
+def nvidia_model_candidates(prompt: str = ""):
+    """The model order for this turn: fast first for chat, big first for hard work."""
+    configured = os.getenv("NOVA_NVIDIA_MODEL", "").strip()
+    if configured:
+        return [configured]
+    fast = os.getenv("NOVA_NVIDIA_FAST_MODEL", NVIDIA_FAST_MODEL).strip()
+    big = os.getenv("NOVA_NVIDIA_MODEL_BIG", NVIDIA_BIG_MODEL).strip()
+    order = (big, fast) if is_hard_prompt(prompt) else (fast, big)
+    extras = [item.strip() for item in
+              os.getenv("NOVA_NVIDIA_FALLBACK_MODELS", "").split(",") if item.strip()]
+    return list(dict.fromkeys([*order, *extras]))
+
+
+def legacy_fallback_enabled() -> bool:
+    """Whether Groq and Gemini may answer when NVIDIA cannot. Off unless he says so."""
+    value = os.getenv("NOVA_LEGACY_FALLBACK", "").strip().lower()
+    if value in ("1", "true", "yes", "on"):
+        return True
+    if value in ("0", "false", "no", "off"):
+        return False
+    try:
+        from PySide6.QtCore import QSettings
+
+        return bool(QSettings("NOVA", "NOVA").value("brain/legacy_fallback", False, bool))
+    except Exception:                                          # noqa: BLE001
+        return False
 
 
 def openrouter_model_candidates():
@@ -790,7 +830,20 @@ def stream_chat(prompt, history=None, on_delta=None):
     status = provider_status()
     failures = []
 
-    if status.get("groq_configured"):
+    # NVIDIA is the brain he chose: try it first, always.
+    if status.get("nvidia_configured"):
+        for model in nvidia_model_candidates(prompt):
+            try:
+                return "nvidia", stream_openai_compatible(
+                    NVIDIA_BASE_URL, get_secret("NVIDIA_API_KEY"), model,
+                    prompt, history, on_delta=on_delta,
+                )
+            except (ProviderNotConfigured, ProviderRequestError) as error:
+                failures.append("nvidia (%s): %s" % (model, error))
+
+    # Groq and Gemini are kept, but only speak when he turns the fallback on, so an
+    # NVIDIA outage does not leave NOVA mute while the old keys stay where they are.
+    if legacy_fallback_enabled() and status.get("groq_configured"):
         for model in groq_model_candidates():
             try:
                 return "groq", stream_openai_compatible(
@@ -799,16 +852,6 @@ def stream_chat(prompt, history=None, on_delta=None):
                 )
             except (ProviderNotConfigured, ProviderRequestError) as error:
                 failures.append("groq (%s): %s" % (model, error))
-
-    if status.get("nvidia_configured"):
-        for model in nvidia_model_candidates():
-            try:
-                return "nvidia", stream_openai_compatible(
-                    NVIDIA_BASE_URL, get_secret("NVIDIA_API_KEY"), model,
-                    prompt, history, on_delta=on_delta,
-                )
-            except (ProviderNotConfigured, ProviderRequestError) as error:
-                failures.append("nvidia (%s): %s" % (model, error))
 
     if status.get("openrouter_configured"):
         for model in openrouter_model_candidates():
@@ -881,9 +924,14 @@ def verify_nvidia_key(api_key, timeout=15,
                 return True, "The key works. NOVA can use NVIDIA when Groq is busy."
             return False, "NVIDIA answered %d instead of 200." % response.status
     except urllib.error.HTTPError as error:
-        if error.code in (401, 403):
-            return False, ("NVIDIA refused that key (%d). It may be mistyped or revoked; "
-                           "keys start with nvapi-." % error.code)
+        if error.code == 403:
+            return False, ("NVIDIA accepted the key but refused the call (403). That "
+                           "usually means the model page needs one \"Try API\" click "
+                           "before its API works for your account: open the model on "
+                           "build.nvidia.com, press Try API once, then test again.")
+        if error.code == 401:
+            return False, ("NVIDIA rejected that key (401). It may be mistyped or revoked; "
+                           "keys start with nvapi-.")
         return False, "NVIDIA answered HTTP %d." % error.code
     except Exception as error:                                  # noqa: BLE001
         return False, "NOVA could not reach NVIDIA: " + str(error)[:160]

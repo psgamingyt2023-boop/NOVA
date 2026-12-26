@@ -219,11 +219,15 @@ jobs:
 
             **What changed in this build (0.25.0)**
 
-            - **A second free brain: NVIDIA.** Add a free key from build.nvidia.com and
-              NOVA falls back to NVIDIA's hosted open models when Groq is rate limited or
-              down. Same shape as the Groq key: one paste, one real call to check it, and
-              it is stored in the Windows credential vault. NVIDIA publishes no fixed
-              quota; the trial rate limit per model is shown on build.nvidia.com itself.
+            - **NVIDIA is the brain.** Add a free key from build.nvidia.com and NOVA runs
+              on NVIDIA's hosted open models: a fast model for ordinary chat and a big one
+              for hard work, chosen per turn. One paste, one real call to check the key,
+              and it is stored in the Windows credential vault. If NVIDIA refuses a call
+              with 403, NOVA says what that means: the model page needs one "Try API"
+              click before its API works for that account.
+            - **Groq and Gemini are a fallback, off by default.** Both keys are kept and
+              one switch in Settings lets them answer when NVIDIA cannot, so an outage
+              does not leave NOVA mute.
 
             **What changed in this build (0.24.0)**
 

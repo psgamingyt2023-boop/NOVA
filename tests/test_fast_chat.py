@@ -42,6 +42,9 @@ def _status(**overrides):
 def test_deltas_arrive_in_order_and_join_into_the_answer(monkeypatch):
     pieces = ["Ho ", "gaya ", "sir."]
     monkeypatch.setattr(providers, "provider_status", lambda: _status(groq_configured=True))
+    # These tests are about Groq's own behaviour, so the legacy fallback is on: it is
+    # off by default now that NVIDIA is the brain.
+    monkeypatch.setattr(providers, "legacy_fallback_enabled", lambda: True)
     monkeypatch.setattr(providers, "get_secret", lambda name: "test-key")
     monkeypatch.setattr(providers, "urlopen", lambda request, timeout=0: _FakeStream(pieces))
     seen = []
@@ -60,6 +63,9 @@ def _no_fallback(monkeypatch):
 
 def test_an_empty_stream_is_an_error_not_an_empty_answer(monkeypatch):
     monkeypatch.setattr(providers, "provider_status", lambda: _status(groq_configured=True))
+    # These tests are about Groq's own behaviour, so the legacy fallback is on: it is
+    # off by default now that NVIDIA is the brain.
+    monkeypatch.setattr(providers, "legacy_fallback_enabled", lambda: True)
     monkeypatch.setattr(providers, "get_secret", lambda name: "test-key")
     monkeypatch.setattr(providers, "urlopen", lambda request, timeout=0: _FakeStream([]))
     _no_fallback(monkeypatch)
@@ -69,6 +75,9 @@ def test_an_empty_stream_is_an_error_not_an_empty_answer(monkeypatch):
 
 def test_a_dropped_connection_mid_stream_is_reported(monkeypatch):
     monkeypatch.setattr(providers, "provider_status", lambda: _status(groq_configured=True))
+    # These tests are about Groq's own behaviour, so the legacy fallback is on: it is
+    # off by default now that NVIDIA is the brain.
+    monkeypatch.setattr(providers, "legacy_fallback_enabled", lambda: True)
     monkeypatch.setattr(providers, "get_secret", lambda name: "test-key")
     monkeypatch.setattr(
         providers, "urlopen", lambda request, timeout=0: _FakeStream(["half"], fail_after=1)
@@ -86,6 +95,9 @@ def _http_error(code, message):
 
 def test_rate_limit_and_server_errors_say_something_useful(monkeypatch):
     monkeypatch.setattr(providers, "provider_status", lambda: _status(groq_configured=True))
+    # These tests are about Groq's own behaviour, so the legacy fallback is on: it is
+    # off by default now that NVIDIA is the brain.
+    monkeypatch.setattr(providers, "legacy_fallback_enabled", lambda: True)
     monkeypatch.setattr(providers, "get_secret", lambda name: "test-key")
 
     def raise_429(request, timeout=0):
@@ -107,6 +119,9 @@ def test_rate_limit_and_server_errors_say_something_useful(monkeypatch):
 
 def test_a_rejected_key_says_the_key_was_rejected(monkeypatch):
     monkeypatch.setattr(providers, "provider_status", lambda: _status(groq_configured=True))
+    # These tests are about Groq's own behaviour, so the legacy fallback is on: it is
+    # off by default now that NVIDIA is the brain.
+    monkeypatch.setattr(providers, "legacy_fallback_enabled", lambda: True)
     monkeypatch.setattr(providers, "get_secret", lambda name: "bad-key")
 
     def raise_401(request, timeout=0):

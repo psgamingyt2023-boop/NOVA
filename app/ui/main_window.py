@@ -1038,7 +1038,8 @@ class MainWindow(QWidget):
         # Two full-width "add a key" buttons used to sit here, which made a
         # no-key-needed app look like it could not work without one. One compact
         # line takes you to the place where either is set up.
-        self.nvidia_setup_button = QPushButton("Connect free NVIDIA key (backup brain)")
+        self.nvidia_setup_button = QPushButton("Connect free NVIDIA key (the brain)")
+        self.nvidia_setup_button.setVisible(False)
         self.nvidia_setup_button.setToolTip(
             "Optional. A free key from build.nvidia.com; NOVA falls back to it when "
             "Groq is rate limited or down.")
@@ -1056,7 +1057,6 @@ class MainWindow(QWidget):
         self.brain_setup_button.clicked.connect(
             lambda: self.tabs.setCurrentWidget(self.settings_tab))
         setup_row.addWidget(self.brain_setup_button)
-        setup_row.addWidget(self.nvidia_setup_button)
         setup_row.addStretch()
         layout.addLayout(setup_row)
         self.cloud_permission_button = QPushButton("Disable cloud AI permission")
@@ -6312,14 +6312,25 @@ class MainWindow(QWidget):
         cloud_layout = QVBoxLayout(self.cloud_keys_block)
         cloud_layout.setContentsMargins(0, 0, 0, 0)
         cloud_layout.setSpacing(6)
+        self.legacy_fallback = QCheckBox(
+            "Let Groq or Gemini answer when NVIDIA cannot (off by default)")
+        self.legacy_fallback.setChecked(
+            str(self.settings.value("brain/legacy_fallback", False, bool)) == "True")
+        self.legacy_fallback.toggled.connect(
+            lambda on: self._change_setting("brain/legacy_fallback", bool(on)))
+        self.legacy_fallback.setToolTip(
+            "NVIDIA is the brain. With this on, a NVIDIA outage or rate limit falls "
+            "back to the Groq or Gemini key if one is saved.")
         cloud_heading = QLabel("Or use a cloud key (optional)")
         cloud_heading.setObjectName("muted")
+        cloud_layout.addWidget(self.legacy_fallback)
         cloud_layout.addWidget(cloud_heading)
         key_row = QHBoxLayout()
         self.key_rows = {}
         for label, name, configure, clear in (
-            ("Groq", "GROQ_API_KEY", self.configure_groq_key, self.clear_groq_key),
-            ("Gemini", "GEMINI_API_KEY", self.configure_gemini_key, self.clear_gemini_key),
+            ("NVIDIA", "NVIDIA_API_KEY", self.configure_nvidia_key, self.clear_groq_key),
+            ("Groq (fallback)", "GROQ_API_KEY", self.configure_groq_key, self.clear_groq_key),
+            ("Gemini (fallback)", "GEMINI_API_KEY", self.configure_gemini_key, self.clear_gemini_key),
         ):
             row = QHBoxLayout()
             state = QLabel(label + " · " + describe(name))
