@@ -36,7 +36,20 @@ not a derivative work of OpenUltron: nothing was copied, so no notice is carried
 the source. This file is the record of the reading, and the licence text is at
 https://www.apache.org/licenses/LICENSE-2.0.
 
-## Kokoro and Piper voices
+## Kokoro voice (OpenUltron's voice)
+
+- **Engine:** `kokoro-onnx`, MIT licence. **Model:** Kokoro-82M, Apache License 2.0.
+- **What NOVA uses it for:** the spoken voice, as `bm_george`, which is the default
+  speaker in OpenUltron's speech stack. The two model files are downloaded once from
+  the release the library publishes them from and kept in the app's folder; they are
+  not redistributed with NOVA.
+- **What is the same and what is not:** the engine, the default speaker and the
+  language are the same. OpenUltron's style also comes from the reply text itself,
+  which NOVA writes in his own register already. The rest of its speech stack (cloud
+  OpenAI, Cartesia and ElevenLabs backends) is not used: NOVA speaks offline with
+  Kokoro and falls back to Piper.
+
+## Piper voices
 
 NOVA speaks with Piper (`piper-tts`, MIT) offline, and with an online neural voice
 when a key is present. The voice names offered in Settings, including the British

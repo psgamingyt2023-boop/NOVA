@@ -66,3 +66,34 @@ def test_a_download_that_is_too_big_is_refused_and_removed(tmp_path, monkeypatch
     with pytest.raises(kokoro_voice.KokoroError):
         kokoro_voice.download(tmp_path)
     assert not (tmp_path / (kokoro_voice.MODEL_FILE + ".part")).exists()
+
+
+def test_the_speech_worker_uses_kokoro_when_it_is_the_chosen_voice(monkeypatch):
+    """The path from the picker to the engine, without a speaker."""
+    from app.voice import speaker as speaker_module
+
+    said = []
+    monkeypatch.setattr(kokoro_voice, "speak",
+                        lambda text, voice=None, stop=None: said.append((text, voice)))
+    worker = speaker_module.SpeechWorker("Good evening, sir.", "kokoro")
+    worker.run()
+    assert said and said[0][0] == "Good evening, sir."
+    assert said[0][1] == kokoro_voice.DEFAULT_VOICE
+
+
+def test_when_kokoro_cannot_speak_the_offline_voice_does(monkeypatch):
+    """Silence is the one outcome that is never acceptable."""
+    from app.voice import speaker as speaker_module
+
+    def refuse(*args, **kwargs):
+        raise kokoro_voice.KokoroError("The voice is not installed yet.")
+
+    spoke = []
+    monkeypatch.setattr(kokoro_voice, "speak", refuse)
+    worker = speaker_module.SpeechWorker("hello", "kokoro")
+    monkeypatch.setattr(worker, "_speak_piper", lambda: spoke.append("piper"))
+    fell_back = []
+    worker.fell_back.connect(fell_back.append)
+    worker.run()
+    assert spoke == ["piper"]
+    assert fell_back and "not installed" in fell_back[0]
