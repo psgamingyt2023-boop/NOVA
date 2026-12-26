@@ -26,6 +26,9 @@ Every file listed here carries a notice at the top saying it was changed for NOV
 | `configs/ultron/prompts/personas/nova.md` | New: the bundled persona, rebranded and with the Hinglish and "sir" rules |
 | `README.md` | New header: NOVA, what it is, made by Poorav Solanki, a fork of Open Ultron under Apache 2.0 with their notices intact, not affiliated. The rest is upstream's documentation, kept and labelled as theirs |
 | `frontend/src/pages/SettingsPage.tsx` | The About section says NOVA, "Made by Poorav Solanki", and credits Open Ultron and OpenJarvis with their licence and links |
+| `src/ultron/server/pc_control.py` | Opening an app now waits up to 8 seconds for its window and answers with what it saw; if nothing comes up it says so instead of claiming it opened |
+| `src/ultron/server/desktop_control.py` | Added `visible_windows()` so that launch check has something to look at |
+| `tests/test_nova_open_app_verifies.py` | New: four tests - the window's title is reported, a missing window is said plainly, a differently named window still counts, and a machine that cannot be checked keeps the old answer |
 | `frontend/src-tauri/src/lib.rs` | The bundled Ollama is now preferred beside the executable on x64 as well as ARM64; upstream only did it on ARM64, so an x64 install ignored its own sidecar |
 | `frontend/src-tauri/tauri.conf.json` | Product name NOVA, identifier com.nova.desktop, NSIS-only bundles, description names the fork |
 | `.github/workflows/nova-windows.yml` | New: builds the Windows app and publishes `NOVA-Setup-x64.exe` |

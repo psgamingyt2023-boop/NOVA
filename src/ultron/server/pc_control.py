@@ -1,3 +1,5 @@
+# NOVA: changed from Open Ultron by Poorav Solanki, 26 December 2026
+# (opening an app now waits for its window and says what it saw).
 """Ultron PC control (Windows): open/close apps, system status, temp cleanup,
 startup apps.
 
@@ -43,6 +45,60 @@ def _running(app: str) -> int | None:
     except Exception:  # not on Windows
         return None
     return app_window(app)
+
+
+# How long a launched app gets to put a window on screen. NOVA: a constant so a
+# test can set it to zero instead of sleeping through it.
+_OPEN_WAIT_S = 8.0
+
+
+def _opened(name: str, key: str, before: dict[int, str]) -> str:
+    """What actually happened when *name* was launched.
+
+    NOVA: a launch is only "opened" once a window is on screen. If nothing appears
+    the answer says so, so the brain cannot tell him it opened something it didn't.
+    """
+    if not before:  # not Windows: the shell's word is all there is
+        return f"Opened {name}."
+    title = _wait_for_window(before, key, _OPEN_WAIT_S)
+    if title:
+        return f"Opened {name}: the window is \u201c{title}\u201d."
+    return (
+        f"I started {name}, but no window of it appeared within {int(_OPEN_WAIT_S)} seconds. "
+        "It may still be loading; ask me to look again rather than assuming it opened."
+    )
+
+
+def _visible_windows() -> dict[int, str]:
+    """The windows on screen now (Windows only; empty elsewhere)."""
+    try:
+        from ultron.server.desktop_control import visible_windows
+    except Exception:  # not on Windows
+        return {}
+    try:
+        return visible_windows()
+    except Exception:  # a Windows call that failed must not stop a launch
+        return {}
+
+
+def _wait_for_window(before: dict[int, str], key: str, seconds: float = 8.0) -> str:
+    """Wait for a window that was not on screen before. Returns its title, or "".
+
+    NOVA: "Opened Calculator." used to be printed the moment the shell returned,
+    whether or not anything came up. This waits, so the answer is what happened.
+    """
+    deadline = time.time() + seconds
+    while True:
+        now = _visible_windows()
+        fresh = [(h, t) for h, t in now.items() if h not in before]
+        for hwnd, title in fresh:
+            if key and key in title.lower():
+                return title
+        if fresh and time.time() >= deadline:
+            return fresh[0][1]  # something came up, just not named after the app
+        if time.time() >= deadline:
+            return ""
+        time.sleep(0.25)
 
 
 def _switch_to_tab(site: str) -> bool:
@@ -426,8 +482,9 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
             open_path(str(Path.home()))  # whichever file manager is the default
             return f"Opened {target}."
         if key in _ALIASES and not _MAC and not _LINUX:  # Windows targets
+            before = _visible_windows()
             open_path(_ALIASES[key])  # a fixed allow-list target
-            return f"Opened {target}."
+            return _opened(target, key, before)
         lnks = _start_menu_shortcuts()
         hit = lnks.get(key)
         if _LINUX and hit is None and key:
@@ -454,8 +511,9 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
             )
             return f"Opened {_desktop_entry(hit)['Name']}."
         if hit:
+            before = _visible_windows()
             open_path(str(hit))  # noqa: S606 -- a Start Menu shortcut / installed app
-            return f"Opened {hit.stem}."
+            return _opened(hit.stem, key, before)
         return f"I couldn't find an app called {target} on this PC."
 
     if name == "open_website":

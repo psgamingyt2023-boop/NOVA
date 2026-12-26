@@ -1,3 +1,5 @@
+# NOVA: changed from Open Ultron by Poorav Solanki, 26 December 2026
+# (added visible_windows so a launched app can be seen to have opened).
 """Ultron desktop control: real mouse clicks and key presses in any Windows app.
 
 Ultron finds *where* to click with Windows UI Automation (the accessibility
@@ -558,6 +560,35 @@ def _automated(pid: int) -> bool:
         return "--remote-debugging-pipe" in " ".join(psutil.Process(pid).cmdline())
     except psutil.Error:
         return False
+
+
+def visible_windows() -> dict[int, str]:
+    """Every visible top-level window the user has, as hwnd -> title.
+
+    NOVA: used to tell whether an app that was just launched actually put a window
+    on screen, instead of trusting the launcher and reporting "opened" regardless.
+    Ultron's own windows are left out, the same as everywhere else here.
+    """
+    out: dict[int, str] = {}
+
+    @ctypes.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM)
+    def each(hwnd: int, _lp: int) -> bool:
+        if (
+            _user32.IsWindowVisible(hwnd)
+            and not _user32.IsIconic(hwnd)
+            and _user32.GetWindowTextLengthW(hwnd)
+        ):
+            pid = w.DWORD()
+            _user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            if _automated(pid.value):
+                return True
+            buf = ctypes.create_unicode_buffer(512)
+            _user32.GetWindowTextW(hwnd, buf, 512)
+            out[hwnd] = buf.value
+        return True
+
+    _user32.EnumWindows(each, 0)
+    return out
 
 
 def _windows(exes: set[str]) -> list[int]:
