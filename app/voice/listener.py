@@ -232,6 +232,7 @@ class VoiceListener(QThread):
         self.voiceprint = None
         self._utterance = bytearray()
         self._sample_rate = 16000
+        self._refused = 0
 
     def stop(self):
         self._stop = True
@@ -249,6 +250,7 @@ class VoiceListener(QThread):
         """
         print_ = self.voiceprint
         if print_ is None:
+            self._refused = 0
             return True
         vector = voiceprint_module.vector_for(bytes(audio), self._sample_rate)
         if not vector:
@@ -256,9 +258,21 @@ class VoiceListener(QThread):
             self.voice_rejected.emit(0.0)
             return False
         matched, score = print_.verdict(vector)
-        if not matched:
-            self.voice_rejected.emit(score)
-        return matched
+        if matched:
+            self._refused = 0
+            return True
+        self._refused = getattr(self, "_refused", 0) + 1
+        self.voice_rejected.emit(score)
+        if self._refused >= 3:
+            # Three sentences in a row it will not recognise. Answering the room is
+            # bad; being deaf to the person in front of it is worse, and silent is
+            # how it reads as broken. So it answers, and says why.
+            self._refused = 0
+            self.status_changed.emit(
+                "That did not sound like the voice it learned (%.2f), so the filter is "
+                "off until you set it again in Settings." % float(score))
+            return True
+        return False
 
     def set_wake_phrase(self, wake_phrase):
         value = " ".join(str(wake_phrase or "").split())
@@ -358,6 +372,20 @@ class VoiceListener(QThread):
         overlap = sum(1 for word in heard_words if word in said_words) / len(heard_words)
         return overlap >= 0.6
 
+    def _just_started_speaking(self) -> bool:
+        """True only in the first moments of NOVA's own line.
+
+        A greeting is short and he talks over it; a full answer is long and what
+        arrives during it is almost always NOVA's own voice coming back through the
+        microphone.
+        """
+        if not self._speech_started_at:
+            return True
+        try:
+            return (self._clock() - self._speech_started_at) <= 2.5
+        except Exception:                                      # noqa: BLE001
+            return True
+
     def handle_while_speaking(self, phrase, pattern=None):
         """What a phrase means while NOVA is talking: cut it off, or nothing.
 
@@ -382,11 +410,17 @@ class VoiceListener(QThread):
             self.barge_in.emit("wake")
             self.wake_detected.emit(False)
             return "wake"
-        if self.gate.is_awake() and not self.is_own_voice(text):
-            # The conversation window is open and this is not NOVA's own line coming
-            # back: it is the command he was already saying when NOVA answered. Take
-            # it and cut the acknowledgement, instead of dropping it and making him
-            # repeat himself.
+        if (self.gate.is_awake() and not self.is_own_voice(text)
+                and self._just_started_speaking() and len(text.split()) >= 2):
+            # He was already talking when NOVA answered: this is the rest of his
+            # sentence arriving under the acknowledgement. Take it and cut the
+            # acknowledgement, instead of dropping it and making him repeat himself.
+            #
+            # It is limited to the first couple of seconds and to a phrase that shares
+            # no words with NOVA's own line, because otherwise NOVA hears its own
+            # answer through the speaker, does not recognise it, treats it as a
+            # command, and cuts itself off - which looks exactly like "it stopped
+            # listening to me".
             self.gate.consume()
             self.barge_in.emit("command")
             self.command_recognized.emit(normalize_command(text))

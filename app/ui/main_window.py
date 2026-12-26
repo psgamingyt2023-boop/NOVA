@@ -6661,8 +6661,12 @@ class MainWindow(QWidget):
         # Kokoro engine and the same default speaker, running here with no key.
         from app.voice import kokoro_voice
 
+        # OpenUltron's orb voice first, because that is what he asked for: Edge
+        # Christopher with the metallic chain, then Kokoro offline, then Piper.
         self.voice_preference.addItem(
-            "Kokoro · British male · OpenUltron's voice · offline", "kokoro")
+            "Ultron · Christopher · metallic · needs internet", "ultron")
+        self.voice_preference.addItem(
+            "Kokoro · British male · offline fallback", "kokoro")
         self.voice_preference.addItem("Neerja · Indian English · female · online", "neural")
         self.voice_preference.addItem("Offline voice · male · no internet", "piper")
         self.voice_preference.addItem("Windows male voice", "masculine")
@@ -6671,18 +6675,18 @@ class MainWindow(QWidget):
         # The spec asks for a female Indian English voice, so the neural voice is the
         # default now. The offline voice is still one choice away, and it is still what
         # speaks when the neural voice cannot be reached.
-        saved_voice = self.settings.value("voice/output_preference", "kokoro", str)
+        saved_voice = self.settings.value("voice/output_preference", "ultron", str)
         # He said the voice was female and not the one he wanted, so the default moved
         # to OpenUltron's voice once. A choice he makes afterwards is kept.
-        if not self.settings.value("voice/kokoro_default_v1", False, bool):
-            saved_voice = "kokoro"
+        if not self.settings.value("voice/ultron_default_v1", False, bool):
+            saved_voice = "ultron"
             self.settings.setValue("voice/output_preference", saved_voice)
-            self.settings.setValue("voice/kokoro_default_v1", True)
-        allowed_voices = ["kokoro", "neural", "piper", "masculine"]
+            self.settings.setValue("voice/ultron_default_v1", True)
+        allowed_voices = ["ultron", "kokoro", "neural", "piper", "masculine"]
         if elevenlabs_configured():
             allowed_voices.append("elevenlabs")
         if saved_voice not in allowed_voices:
-            saved_voice = "kokoro"
+            saved_voice = "ultron"
             self.settings.setValue("voice/output_preference", saved_voice)
         saved_index = self.voice_preference.findData(saved_voice)
         if saved_index >= 0:
@@ -7268,9 +7272,16 @@ class MainWindow(QWidget):
         return Path(self.app_data_dir) / "voiceprint.json"
 
     def load_voiceprint(self):
-        """The voice he taught NOVA, if he did."""
+        """The voice he taught NOVA, and only when he asked for the filter.
+
+        A filter that switches itself on and then refuses him in silence is how the app
+        looks dead, which is exactly what he reported after the build that had it. It
+        is off unless he turns it on, and the switch is his.
+        """
         from app.voice import voiceprint as voiceprint_module
 
+        if not self.settings.value("voice/only_my_voice", False, bool):
+            return None
         return voiceprint_module.load(self.voiceprint_path())
 
     def _refresh_voice_filter_label(self):
@@ -7339,6 +7350,8 @@ class MainWindow(QWidget):
                                   if hasattr(self, "mic_device") else None)
             learned = voiceprint_module.learn([clip])
             voiceprint_module.save(self.voiceprint_path(), learned)
+            # Teaching it his voice is the moment he asks for the filter.
+            self.settings.setValue("voice/only_my_voice", True)
         except Exception as error:                             # noqa: BLE001
             self.voice_filter_label.setText("That did not work: " + str(error)[:200])
             self.voice_filter_button.setEnabled(True)
@@ -7349,6 +7362,7 @@ class MainWindow(QWidget):
             self.voice_worker.set_voiceprint(self.load_voiceprint())
 
     def forget_my_voice(self):
+        self.settings.setValue("voice/only_my_voice", False)
         try:
             self.voiceprint_path().unlink(missing_ok=True)
         except OSError:

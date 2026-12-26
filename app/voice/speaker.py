@@ -135,6 +135,9 @@ def voice_id_for(preference: str, saved_id: str = "") -> str:
     always asked for its own default voice.
     """
     chosen = str(preference or "").strip()
+    if chosen == "ultron":
+        # Its own voice name, not a Windows one.
+        return ""
     if chosen in ("neural", "kokoro"):
         # Neither takes a Windows SAPI name: the online voice has its own list, and
         # Kokoro's names are its own (bm_george and the rest). An empty string means
@@ -201,6 +204,35 @@ class SpeechWorker(QThread):
                                 + ". Windows male fallback also failed: "
                                 + str(fallback_error)[:200]
                             ) from fallback_error
+            elif self.voice_preference == "ultron":
+                # The voice OpenUltron's orb speaks with: Edge Christopher with its
+                # metallic chain. It needs the internet, so a failure here is not the
+                # end of the sentence: Kokoro speaks next, then Piper, then Windows.
+                from app.voice import ultron_voice
+
+                try:
+                    ultron_voice.speak(self.text, stop=self._stop_requested.is_set)
+                except Exception as ultron_error:                 # noqa: BLE001
+                    if self._stop_requested.is_set():
+                        return
+                    self.used_offline_fallback = True
+                    self.fell_back.emit(str(ultron_error)[:200])
+                    try:
+                        self._speak_kokoro()
+                    except Exception as kokoro_error:
+                        try:
+                            self._speak_piper()
+                        except Exception as piper_error:
+                            try:
+                                self._speak_windows_male()
+                            except Exception as fallback_error:
+                                raise RuntimeError(
+                                    "Ultron voice failed: " + str(ultron_error)[:120]
+                                    + ". Kokoro failed: " + str(kokoro_error)[:120]
+                                    + ". Piper failed: " + str(piper_error)[:120]
+                                    + ". Windows male failed: "
+                                    + str(fallback_error)[:120]
+                                ) from fallback_error
             elif self.voice_preference == "kokoro":
                 # OpenUltron's voice: the same engine, the same default voice, offline
                 # and with no key. If it is not installed or cannot run, he is told and
@@ -275,6 +307,12 @@ class SpeechWorker(QThread):
                 self._speak_windows_male()
         except Exception as error:
             self.failed.emit(str(error)[:700])
+
+    def _speak_kokoro(self):
+        from app.voice import kokoro_voice
+
+        kokoro_voice.speak(self.text, voice=self.voice_id or kokoro_voice.DEFAULT_VOICE,
+                           stop=self._stop_requested.is_set)
 
     def _speak_elevenlabs(self):
         import numpy as np

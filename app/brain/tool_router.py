@@ -323,6 +323,44 @@ def groq_transport(messages: Sequence[Mapping[str, Any]],
         )
 
 
+def nvidia_transport(messages: Sequence[Mapping[str, Any]],
+                     tools: Sequence[Mapping[str, Any]],
+                     model: str) -> dict[str, Any]:
+    """One OpenAI-compatible call to NVIDIA with function tools attached.
+
+    NVIDIA's endpoint is the same shape as Groq's, and measured on 26 December both
+    of NOVA's models answer a tool request with a real tool call: "open chrome"
+    returns open_app {"target": "chrome"}. Without this transport, a machine with only
+    an NVIDIA key had no tool calling at all, and "open chrome" could only ever be a
+    sentence.
+    """
+    key = providers.get_secret("NVIDIA_API_KEY")
+    if not key:
+        raise providers.ProviderNotConfigured("NVIDIA_API_KEY is not configured.")
+    payload: dict[str, Any] = {
+        "model": model,
+        "messages": [
+            {"role": "system", "content": SYSTEM_PERSONALITY + TOOL_SYSTEM_RULES
+                                          + tool_menu(tools)},
+            *_openai_messages(messages),
+        ],
+        "tools": _openai_tools(tools),
+        "tool_choice": "auto",
+        "temperature": 0.3,
+        "max_tokens": 1200,
+    }
+    if any(marker in str(model).casefold() for marker in ("nemotron", "reasoning", "lightning")):
+        # Its thinking is billed against the same budget as the answer.
+        payload["max_tokens"] = 1600
+    try:
+        return providers._post_json(
+            providers.NVIDIA_BASE_URL + "/chat/completions",
+            {"Authorization": "Bearer " + key}, payload,
+        )
+    except providers.ProviderRequestError:
+        raise
+
+
 class ToolCallingRouter:
     """Use native tool calling when it can help, and the existing engine otherwise."""
 
@@ -336,8 +374,14 @@ class ToolCallingRouter:
         self.inner = inner
         self.model = model
         if transport is None:
-            # Groq is the shipped free default; Gemini stays as the alternate.
-            if providers.get_secret("GROQ_API_KEY"):
+            # NVIDIA first, because it is the brain he chose and it is the key this
+            # machine has. Then Groq, then Gemini. Before this, a machine with only an
+            # NVIDIA key had no tool calling at all: every action request came back as
+            # a sentence, which is exactly "it still can't open an app".
+            if providers.get_secret("NVIDIA_API_KEY"):
+                self.transport, self.parser, self.provider_name = (
+                    nvidia_transport, parse_openai_response, "nvidia")
+            elif providers.get_secret("GROQ_API_KEY"):
                 self.transport, self.parser, self.provider_name = (
                     groq_transport, parse_openai_response, "groq")
             else:
@@ -353,6 +397,8 @@ class ToolCallingRouter:
     def _model(self) -> str:
         if self.model:
             return self.model
+        if self.provider_name == "nvidia":
+            return providers.NVIDIA_FAST_MODEL
         if self.provider_name == "groq":
             return providers.DEFAULT_GROQ_MODEL
         return providers.DEFAULT_GEMINI_MODEL
