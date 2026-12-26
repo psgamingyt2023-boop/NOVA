@@ -95,6 +95,13 @@ jobs:
           cat backend-dist/nova-backend/BUILD.txt
           du -sh backend-dist/nova-backend
 
+      # NOVA: the frozen binary has to say, itself, that the pieces NOVA needs are
+      # inside it - Windows automation, screen capture, the voice, the server. A
+      # package that would fail on his machine fails here instead.
+      - name: Ask the frozen backend what it carries
+        shell: bash
+        run: backend-dist/nova-backend/nova-server.exe --self-check
+
       - name: Refuse to package a tree that is not this tag
         shell: bash
         run: |

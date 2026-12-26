@@ -4,10 +4,56 @@
 It is the same CLI the app runs with `uv run ultron serve`, frozen so that a machine
 with no Python, no uv and no git can still run the backend this release was built and
 tested with.
+
+`--self-check` is for the build: it asks the frozen binary whether the pieces NOVA
+actually needs are inside it, so a package that would fail on his machine fails here
+instead.
 """
+
+from __future__ import annotations
+
+import sys
+
+# What the packaged app must be able to do, and why each one matters.
+_REQUIRED = {
+    "uiautomation": "finding and clicking controls in Windows apps",
+    "comtypes": "the Windows automation layer underneath it",
+    "mss": "reading the screen",
+    "scipy": "the voice's filters",
+    "edge_tts": "speaking",
+    "fastapi": "serving the app",
+    "uvicorn": "serving the app",
+}
+_OPTIONAL = {
+    "playwright": "driving a browser directly",
+    "sounddevice": "the microphone",
+    "soundfile": "reading recorded audio",
+    "icalendar": "the calendar feed",
+}
+
+
+def self_check() -> int:
+    import importlib.util
+
+    missing = []
+    for name, why in _REQUIRED.items():
+        found = importlib.util.find_spec(name) is not None
+        print(f"{'ok  ' if found else 'MISS'} {name} - {why}")
+        if not found:
+            missing.append(name)
+    for name, why in _OPTIONAL.items():
+        found = importlib.util.find_spec(name) is not None
+        print(f"{'ok  ' if found else 'none'} {name} (optional) - {why}")
+    if missing:
+        print(f"MISSING REQUIRED: {', '.join(missing)}")
+        return 1
+    print("self-check: every required piece is in this build")
+    return 0
 
 
 def main() -> int:
+    if "--self-check" in sys.argv[1:]:
+        return self_check()
     from ultron.cli import main as cli
 
     # ultron.cli.main() is the console-script entry point: it reads sys.argv itself,
