@@ -41,6 +41,22 @@ def self_check() -> int:
         print(f"{'ok  ' if found else 'MISS'} {name} - {why}")
         if not found:
             missing.append(name)
+    # The screen reader runs a PowerShell script that must travel beside the module:
+    # without it NOVA can still click by name but cannot read what is written on screen.
+    try:
+        from pathlib import Path
+
+        from ultron.server import screen_text
+
+        script = Path(screen_text._SCRIPT)  # noqa: SLF001 - the module's own path
+        found = script.is_file()
+        print(f"{'ok  ' if found else 'MISS'} ocr.ps1 - reading words off the screen")
+        if not found:
+            missing.append(f"ocr.ps1 ({script})")
+    except Exception as exc:  # noqa: BLE001 - a check must not crash the check
+        print(f"MISS ocr.ps1 - reading words off the screen ({exc})")
+        missing.append("ocr.ps1")
+
     for name, why in _OPTIONAL.items():
         found = importlib.util.find_spec(name) is not None
         print(f"{'ok  ' if found else 'none'} {name} (optional) - {why}")
