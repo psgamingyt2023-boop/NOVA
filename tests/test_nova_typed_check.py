@@ -1,0 +1,34 @@
+# NOVA: new in the fork from Open Ultron by Poorav Solanki, 26 December 2026.
+"""Typing says what actually happened, not what was attempted."""
+
+from __future__ import annotations
+
+from ultron.server.typing_check import did_land, landed_probe, typed_message
+
+
+def test_a_field_that_shows_the_text_is_a_plain_success():
+    assert typed_message("Notepad", True) == "Typed into Notepad."
+
+
+def test_a_field_that_cannot_be_read_is_not_called_a_failure():
+    # A browser's page body has no value to read; that is not evidence of a miss.
+    assert typed_message("Edge", None) == "Typed into Edge."
+
+
+def test_a_field_that_does_not_show_the_text_says_so():
+    said = typed_message("Edge", False)
+    assert "doesn't show the text" in said
+    assert "check before sending" in said
+
+
+def test_the_probe_is_the_first_non_empty_line_trimmed():
+    assert landed_probe("\n\n  hello Poorav, how are you  \nsecond line") == "hello Poorav, how ar"
+    assert landed_probe("   ") == ""
+    assert landed_probe("") == ""
+
+
+def test_did_land_reads_the_field():
+    assert did_land("hello Poorav", "hello Poorav, how are you") is True
+    assert did_land("hello", "") is False
+    assert did_land("hello", None) is None
+    assert did_land("", "anything") is None

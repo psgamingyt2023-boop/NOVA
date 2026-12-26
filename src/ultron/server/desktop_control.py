@@ -1279,9 +1279,32 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
             # break lines with Shift+Enter (a new line in chats, X and comment boxes).
             newline = "shift+enter" if "\n" in text and _enter_sends(win) else "enter"
             type_text(text, newline=newline)
-            return f"Typed into {field or win.Name}."
+            from ultron.server.typing_check import typed_message
+
+            return typed_message(field or win.Name, typed_landed(text, win))
 
     return f"Unknown desktop tool {name}"
+
+
+def typed_landed(text: str, win: Any) -> bool | None:
+    """Did the text we typed reach the focused field? None when it cannot be read."""
+    from ultron.server.typing_check import did_land, landed_probe
+
+    probe = landed_probe(text)
+    if not probe:
+        return None
+    try:
+        import uiautomation as auto
+
+        ctrl = auto.GetFocusedControl()
+        if ctrl is None:
+            return None
+        pattern = ctrl.GetValuePattern()
+        if pattern is None:
+            return None
+        return did_land(probe, pattern.Value or "")
+    except Exception:  # a control that cannot be read is not evidence of failure
+        return None
 
 
 def execute(action: str, args: dict[str, Any]) -> str:
