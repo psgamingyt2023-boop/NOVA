@@ -94,6 +94,7 @@ from app.voice.listener import VoiceListener
 from app.voice.model_download import VoiceModelDownloadWorker, MODEL_NAME
 from app.voice.elevenlabs import elevenlabs_configured
 from app.voice.speaker import SpeechWorker, VoiceWarmupWorker, installed_windows_voices
+from app.ui.orb_grains import GrainOrb
 from app.ui.chat_view import ChatView
 from app.ui.orb_window import OrbCanvas
 from app.ui.theme import EmptyList, NOVAHeroPanel
@@ -836,7 +837,7 @@ class MainWindow(QWidget):
         content.setContentsMargins(0, 0, 0, 0)
         content.setSpacing(0)
 
-        self.home_orb = OrbCanvas(embedded=True)
+        self.home_orb = GrainOrb(embedded=True)
         self.home_orb.setFixedSize(260, 260)
         self.home_orb.clicked.connect(self._start_from_overview)
         content.addWidget(self.home_orb, 0, Qt.AlignmentFlag.AlignHCenter)
@@ -1128,7 +1129,7 @@ class MainWindow(QWidget):
         status_row.setContentsMargins(4, 0, 4, 0)
         # The orb lives on the front screen, where there is room for it. At 22 pixels
         # the same drawing is noise, so this page gets the words instead.
-        self.main_orb = OrbCanvas(page)
+        self.main_orb = GrainOrb(page)
         self.main_orb.setFixedSize(22, 22)
         self.main_orb.hide()
         self.orb_status_label = QLabel("READY")
