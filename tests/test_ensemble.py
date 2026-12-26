@@ -85,16 +85,32 @@ def test_a_hard_turn_fans_out_in_parallel_then_reviews(monkeypatch):
         budget=ens.CallBudget(max_calls=4, max_per_minute=10),
     )
     import time
-    started = time.monotonic()
+    # Concurrency is proven by when the calls started, not by a wall-clock bound: a
+    # loaded CI runner adds jitter that has nothing to do with the code, and this test
+    # used to fail on Windows for exactly that reason.
+    starts = []
+    inner_ask = ask
+
+    def timed_ask(*args, **kwargs):
+        starts.append(time.monotonic())
+        return inner_ask(*args, **kwargs)
+
+    engine = ens.Ensemble(
+        ask=timed_ask, reviewer=review,
+        candidates=lambda: [("groq", "g1"), ("gemini", "ge1"), ("openrouter", "or1")],
+        budget=ens.CallBudget(max_calls=4, max_per_minute=10),
+    )
     result = engine.answer("Refactor the module and make the failing test pass")
-    elapsed = time.monotonic() - started
 
     assert sorted(calls) == [("gemini", "ge1"), ("groq", "g1"), ("openrouter", "or1")]
     assert result.chosen == "gemini"
     assert result.answer == "gemini answer"
     assert "failing test" in result.reason
     assert result.calls == 4                      # three candidates plus one review
-    assert elapsed < 0.15                         # parallel, not three in a row
+    # The three candidates started inside one call's own duration, which only happens
+    # if they ran together.
+    assert len(starts) == 3
+    assert max(starts) - min(starts) < 0.05
     assert "Chosen gemini" in result.note
     assert "4 calls" in result.note
     assert "Not verified here" in result.note
