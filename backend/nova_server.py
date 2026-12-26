@@ -21,6 +21,7 @@ _REQUIRED = {
     "mss": "reading the screen",
     "scipy": "the voice's filters",
     "edge_tts": "speaking",
+    "faster_whisper": "hearing him",
     "fastapi": "serving the app",
     "uvicorn": "serving the app",
 }
