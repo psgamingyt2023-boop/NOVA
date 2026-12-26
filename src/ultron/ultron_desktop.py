@@ -1,6 +1,6 @@
 # NOVA: changed from Open Ultron by Poorav Solanki, 26 December 2026.
 # The upstream notice and licence are in NOTICE and LICENSE.
-"""Ultron desktop app: a tray icon that keeps Ultron running in the background
+"""NOVA desktop app: a tray icon that keeps NOVA running in the background
 and always listening for "Nova".
 
 Run:  .venv\\Scripts\\pythonw.exe -m ultron.ultron_desktop   (Windows)
@@ -10,7 +10,7 @@ Run:  .venv\\Scripts\\pythonw.exe -m ultron.ultron_desktop   (Windows)
 Privacy by design:
 - Microphone audio never leaves this PC. The wake word (openWakeWord) and
   speech-to-text (faster-whisper) both run locally. Only the sentence you say
-  after "Ultron" is sent, as text, to the Ultron server on 127.0.0.1.
+  after "Nova" is sent, as text, to the NOVA server on 127.0.0.1.
 - After a reply NOVA listens for a follow-up for a few seconds only, so
   nearby conversation isn't transcribed and sent to the cloud.
 - "Private voice" in the tray speaks with the offline Windows voice (espeak-ng on
@@ -80,13 +80,17 @@ _HALLUCINATION = re.compile(
 _STOP = re.compile(
     r"^\W*(stop|wait|enough|quiet|shut up|cancel|ruko|bas|chup)\b\W*$", re.I
 )
-# ponytail: speech-to-text spellings of "Ultron"; add more here if it misses you.
-_ULTRON = r"(ultron|ultrons|iron ?tron|iron throne|ultran|ultrin|altron|alltron|all tron|ul tron|ultra on|ultraon|old ron|ultrón)"
+# NOVA: the wake word is NOVA's, and "Ultron" still answers because he is used to
+# saying it. Speech-to-text spellings of both, because a misheard wake word is a
+# silent assistant.
+_ULTRON = (r"(nova|novas|no va|know va|noba|nover|nava|novah|novaa"
+           r"|ultron|ultrons|iron ?tron|iron throne|ultran|ultrin|altron|alltron"
+           r"|all tron|ul tron|ultra on|ultraon|old ron|ultrón)")
 _WAKE_PREFIX = re.compile(r"^\W*(hey|hi|he|okay|ok)?\W*" + _ULTRON + r"\b\W*", re.I)
 _WAKE_ANY = re.compile(
     r"\b" + _ULTRON + r"\b", re.I
 )  # detection: "Ultron" anywhere in the burst
-_STT_HINTS = "Ultron, bug bounty, recon, scope, findings, Telegram, Gmail, calendar, reminder, YouTube, Chrome."
+_STT_HINTS = "Nova, Ultron, bug bounty, recon, scope, findings, Telegram, Gmail, calendar, reminder, YouTube, Chrome."
 _VIRTUAL = re.compile(
     r"virtual|oculus|vad|stereo mix|sound mapper|hands-free|cable|voicemeeter", re.I
 )
@@ -98,7 +102,7 @@ _VIRTUAL = re.compile(
 def load_settings() -> dict:
     try:
         s = {**_DEFAULTS, **json.loads(SETTINGS.read_text(encoding="utf-8"))}
-        if s["voice"] == "en-GB-RyanNeural":  # the old Ultron voice -> Ultron's
+        if s["voice"] == "en-GB-RyanNeural":  # the old voice -> NOVA's own
             s["voice"] = ""
         return s
     except (OSError, ValueError):
@@ -110,7 +114,7 @@ def save_settings(s: dict) -> None:
 
 
 def load_env() -> None:
-    """Same environment as 'Start Ultron.cmd' (keys stay in memory, never logged)."""
+    """Same environment as 'Start NOVA.cmd' (keys stay in memory, never logged)."""
     for k, v in {
         "OMNIROUTE_SERVER_HOST": "127.0.0.1",
         "ULTRON_NUM_CTX": "8192",
@@ -157,7 +161,7 @@ def _is_ultron(port: int) -> bool:
 def _is_hud(port: int) -> bool:
     try:
         return (
-            "<title>Ultron</title>"
+            "<title>NOVA</title>"
             in httpx.get(f"http://localhost:{port}/", timeout=2).text
         )
     except httpx.HTTPError:
@@ -231,7 +235,7 @@ def ensure_ollama(url: str, enabled: bool, out) -> str | None:  # noqa: ANN001
     """Start Ollama for the local model, when the user asked for it. Returns a plain
     problem for the tray, or None.
 
-    Off unless desktop.json says so: Ultron starting a service nobody asked for is
+    Off unless desktop.json says so: NOVA starting a service nobody asked for is
     indistinguishable from a fault. It is already on for most Windows installs —
     Ollama's own installer adds itself to the Run key — so this matters for the PCs
     where it was turned off, or installed from a zip."""
@@ -253,7 +257,7 @@ def ensure_ollama(url: str, enabled: bool, out) -> str | None:  # noqa: ANN001
 
 
 def _ultron_cmd() -> list[str]:
-    """Runs Ultron's CLI: never ultron.exe, which Smart App Control blocks (#46).
+    """Runs NOVA's CLI: never ultron.exe, which Smart App Control blocks (#46).
     Windows keeps its fixed venv path; elsewhere the running interpreter is the venv's."""
     exe = str(ROOT / ".venv" / "Scripts" / "python.exe") if IS_WIN else sys.executable
     return [exe, "-m", "ultron.cli"]
@@ -278,7 +282,7 @@ def _spawn(what: str, cmd: list[str], out, cwd: Path) -> subprocess.Popen | None
 
 
 def ensure_services() -> list[str]:
-    """Start OmniRoute and the Ultron server (hidden) unless already running.
+    """Start OmniRoute and the NOVA server (hidden) unless already running.
 
     Never raises for a service that can't start. Each one is logged and returned as a
     short, plain problem, so the app still comes up (on the local model if need be)
