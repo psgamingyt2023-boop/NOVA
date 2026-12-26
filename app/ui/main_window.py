@@ -585,7 +585,7 @@ class MainWindow(QWidget):
             QFrame#panel QCheckBox { background: transparent; }
             QLabel#muted { color: #8298B8; }
             QLabel#heading { color: #7FA6D6; font-size: 11px; letter-spacing: 2px; font-weight: 600; }
-            QLineEdit, QPlainTextEdit { background: #0D192B; border: 1px solid #213B60; border-radius: 12px; padding: 11px; color: #F2F7FF; }
+            QLineEdit, QPlainTextEdit, QTextEdit { background: #0D192B; border: 1px solid #213B60; border-radius: 12px; padding: 11px; color: #F2F7FF; }
             QPushButton { background: #123D78; border: 1px solid #286BC0; border-radius: 11px; padding: 10px 16px; }
             QPushButton:hover { background: #18549D; border-color: #3C86E0; }
             QPushButton:pressed { background: #0E2E5C; border-color: #1F4F92; padding-top: 11px; padding-bottom: 9px; }
@@ -1030,7 +1030,9 @@ class MainWindow(QWidget):
                     "keep it here until it is done.")
         first = " ".join(str(threads[0].get("content", "")).split())[:200]
         extra = "" if len(threads) == 1 else f"  (+{len(threads) - 1} more open)"
-        return f"Still open from before: {first}{extra}"
+        # His own words, labelled as his own words: a line on the front screen that
+        # cannot be traced to something he said reads as leftover text.
+        return f'From your own notes: "{first}"{extra}'
 
     def _overview_last_line(self):
         """The last thing NOVA did, said the way a person would say it."""
@@ -1119,7 +1121,12 @@ class MainWindow(QWidget):
             "Ask me anything, sir. Type below, or say “Hey NOVA” if the microphone is on.")
         layout.addWidget(self.chat_view, 1)
         provider = provider_status()
-        if provider.get("local_brain_ready"):
+        # NVIDIA is the brain he chose, so it is named first and a connected key means
+        # there is nothing to set up. A banner that says "no brain yet" over a working
+        # key is the app lying about itself on the first screen he looks at.
+        if provider.get("nvidia_configured"):
+            provider_message = "BRAIN CONNECTED · NVIDIA"
+        elif provider.get("local_brain_ready"):
             provider_message = "NOVA'S OWN BRAIN · LOCAL · NO KEY NEEDED"
         elif provider["groq_configured"]:
             provider_message = "FREE CLOUD BRAIN READY · GROQ"
@@ -1130,7 +1137,8 @@ class MainWindow(QWidget):
         elif provider["local_llama_enabled"] and provider["local_llama_available"]:
             provider_message = "OFFLINE BRAIN READY · " + provider["local_llama_model"]
         else:
-            provider_message = "NO BRAIN YET · INSTALL THE OFFLINE ONE IN SETTINGS"
+            provider_message = ("NO BRAIN CONNECTED YET · ADD THE FREE NVIDIA KEY IN "
+                                "SETTINGS, OR INSTALL THE OFFLINE ONE")
         self.provider_label = QLabel(provider_message)
         self.provider_label.setObjectName("muted")
         layout.addWidget(self.provider_label)
@@ -1155,6 +1163,11 @@ class MainWindow(QWidget):
             "Install the offline brain (no key), or add a cloud key if you want one.")
         self.brain_setup_button.clicked.connect(
             lambda: self._show_page(self.settings_tab))
+        # Only shown when there is actually nothing to answer with.
+        self.brain_setup_button.setVisible(
+            not (provider.get("nvidia_configured") or provider.get("local_brain_ready")
+                 or provider["groq_configured"] or provider["gemini_configured"]
+                 or provider["openrouter_configured"]))
         setup_row.addWidget(self.brain_setup_button)
         setup_row.addStretch()
         layout.addLayout(setup_row)
@@ -6449,6 +6462,9 @@ class MainWindow(QWidget):
         if status.get("groq_unreadable") or status.get("gemini_unreadable"):
             provider_message = ("Your saved key could not be read on this PC or Windows "
                                 "account · using NOVA's own brain")
+        elif status.get("nvidia_configured"):
+            provider_message = ("NVIDIA · connected · the brain he chose, and it answers "
+                                "first. The offline brains below are optional.")
         elif status.get("local_brain_ready"):
             provider_message = "NOVA's own brain · on this PC · no key"
         elif status.get("groq_configured"):
@@ -6460,7 +6476,8 @@ class MainWindow(QWidget):
         elif status.get("local_llama_enabled") and status.get("local_llama_available"):
             provider_message = "Local llama.cpp · offline"
         else:
-            provider_message = ("No brain yet · install the offline one below, or add a key")
+            provider_message = ("No brain connected yet · add the free NVIDIA key below, "
+                                "or install an offline brain")
         self.settings_provider_label = QLabel(provider_message)
         self.settings_provider_label.setObjectName("muted")
         layout.addWidget(self.settings_provider_label)

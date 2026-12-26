@@ -52,6 +52,9 @@ class TaskPanel(QWidget):
         right = QVBoxLayout()
         self.steps = QTextEdit()
         self.steps.setReadOnly(True)
+        # An empty box with no words in it reads as broken. This is what the page says
+        # before the first run.
+        self.steps.setPlaceholderText('No runs yet. Say "run" and a goal.')
         right.addWidget(self.steps, 1)
         controls = QHBoxLayout()
         self.retry_button = QPushButton("Try this step again")
@@ -82,6 +85,9 @@ class TaskPanel(QWidget):
             self.runs.addItem(item)
             if plan.plan_id == current:
                 self.runs.setCurrentItem(item)
+        # An empty list with a frame around it reads as broken, so before the first
+        # run the list is not shown at all and the words on the right explain what to do.
+        self.runs.setVisible(self.runs.count() > 0)
         if self.runs.currentItem() is None and self.runs.count():
             self.runs.setCurrentRow(0)
 

@@ -221,7 +221,9 @@ def test_the_overview_shows_an_open_thread_and_the_last_action():
             "commitment", "finish the installer check tonight", subject="nova")
         window.audit.record("open_app", "notepad.exe", "allow", "policy")
         window._refresh_overview()
-        assert "Still open from before:" in window.overview_day.text()
+        # Labelled as his own words, so a line on the front screen can be traced to
+        # something he said rather than reading as leftover text.
+        assert "From your own notes:" in window.overview_day.text()
         assert "installer check tonight" in window.overview_day.text()
         assert "Open app" in window.overview_last.text()
         assert "notepad.exe" in window.overview_last.text()
