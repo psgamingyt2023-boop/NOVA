@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Ultron",
+  "productName": "NOVA",
   "version": "1.0.1",
-  "identifier": "com.ultron.desktop",
+  "identifier": "com.nova.desktop",
   "build": {
     "frontendDist": "../dist",
     "devUrl": "http://localhost:5173",
@@ -29,7 +29,9 @@
   },
   "bundle": {
     "active": true,
-    "targets": "all",
+    "targets": [
+      "nsis"
+    ],
     "createUpdaterArtifacts": false,
     "icon": [
       "icons/32x32.png",
@@ -40,8 +42,8 @@
       "icons/icon.png"
     ],
     "category": "Utility",
-    "shortDescription": "On-device AI assistant with energy monitoring and trace debugging",
-    "longDescription": "Ultron Desktop wraps the Ultron research framework in a native desktop application with real-time energy monitoring, trace debugging, learning curve visualization, and memory browsing.",
+    "shortDescription": "NOVA \u2014 a personal AI assistant that talks, remembers and drives your PC",
+    "longDescription": "NOVA is a personal AI assistant for Windows: it listens for its name, answers out loud, remembers what you tell it, and works the PC by naming what it clicks instead of guessing at pixels. Forked from Ultron (Open Ultron) under the Apache License 2.0.",
     "macOS": {
       "entitlements": "Entitlements.plist",
       "minimumSystemVersion": "10.15",
@@ -65,7 +67,9 @@
     },
     "deep-link": {
       "desktop": {
-        "schemes": ["ultron"]
+        "schemes": [
+          "ultron"
+        ]
       }
     }
   }

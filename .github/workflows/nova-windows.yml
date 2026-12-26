@@ -1,0 +1,114 @@
+# NOVA: changed from Open Ultron by Poorav Solanki, 26 December 2026.
+#
+# One job that builds the Windows installer NOVA ships as: NOVA-Setup-x64.exe.
+#
+# It is deliberately narrower than upstream's desktop workflow, which builds four
+# platforms, signs and notarizes on macOS, and publishes rolling edge releases. NOVA
+# has one platform and one product name, and his downloads keep the shape they have
+# always had: the same file name on the releases page.
+name: NOVA Windows build
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: 'Publish the installer on a release named by the tag (yes/no)'
+        required: false
+        default: 'no'
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: nova-windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Use the reviewed npm toolchain
+        run: npm install --global npm@11.19.0
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: 'frontend/src-tauri -> target'
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v3
+
+      - name: Install the Python side
+        run: uv sync --extra desktop --extra ultron-desktop --extra browser
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci
+
+      - name: Download the Ollama sidecar
+        shell: bash
+        run: |
+          cd frontend/src-tauri/scripts && chmod +x download-ollama.sh
+          ./download-ollama.sh x86_64-pc-windows-msvc
+
+      - name: Build the installer
+        working-directory: frontend
+        run: npx tauri build --target x86_64-pc-windows-msvc --bundles nsis
+
+      - name: Give it the name his downloads use
+        shell: pwsh
+        run: |
+          $found = Get-ChildItem -Recurse -Filter *-setup.exe frontend/src-tauri/target | Select-Object -First 1
+          if (-not $found) { throw 'No NSIS installer was produced' }
+          Write-Output "built: $($found.FullName) ($($found.Length) bytes)"
+          New-Item -ItemType Directory -Force -Path out | Out-Null
+          Copy-Item $found.FullName out/NOVA-Setup-x64.exe
+          Get-Item out/NOVA-Setup-x64.exe | Select-Object Name, Length
+
+      - name: Upload the installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: NOVA-Setup-x64
+          path: out/NOVA-Setup-x64.exe
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish it on the release
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.publish == 'yes'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: NOVA ${{ github.ref_name }}
+          body: |
+            NOVA for Windows, built by GitHub Actions on `windows-latest`.
+
+            NOVA is a fork of [Ultron (Open Ultron)](https://github.com/codeWithNitish01/OpenUltron),
+            used under the Apache License 2.0. The upstream credits and this fork's
+            copyright are in `NOTICE`; the licence is in `LICENSE`.
+
+            **Install:** download `NOVA-Setup-x64.exe` and run it. It installs for the
+            current user, no administrator password needed.
+
+            **SmartScreen:** this build is not code-signed, so Windows will warn once.
+            Choose **More info**, then **Run anyway**.
+          files: out/NOVA-Setup-x64.exe
+          fail_on_unmatched_files: true
+          draft: false
+          prerelease: false
+          make_latest: true
