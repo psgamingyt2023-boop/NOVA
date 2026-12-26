@@ -43,8 +43,8 @@ OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
 # in the top right of build.nvidia.com. It is here as a second free brain, so a Groq
 # rate limit has somewhere to fall through to.
 NVIDIA_BASE_URL = "https://integrate.api.nvidia.com/v1"
-DEFAULT_NVIDIA_MODEL = "nvidia/llama-3.3-nemotron-super-49b-v1"
-DEFAULT_NVIDIA_FALLBACKS = ("meta/llama-3.3-70b-instruct", "deepseek-ai/deepseek-r1")
+DEFAULT_NVIDIA_MODEL = "nvidia/nemotron-3.5-lightning-30b-a3b"
+DEFAULT_NVIDIA_FALLBACKS = ("qwen/qwen4-35b-a3b", "nvidia/nemotron-3.5-bolt-e4b")
 DEFAULT_GEMINI_FALLBACKS = (
     "gemini-3.6-flash",
     "gemini-3.5-flash-lite",
@@ -87,8 +87,12 @@ def groq_model_candidates():
     return list(dict.fromkeys([primary, *fallbacks]))
 
 
-NVIDIA_FAST_MODEL = "meta/llama-3.1-8b-instruct"
-NVIDIA_BIG_MODEL = "nvidia/llama-3.3-nemotron-super-49b-v1"
+# Measured against the live catalog on 26 Dec: the llama-3.x ids that the public docs
+# still show are retired for this account and answer HTTP 410, so these are the ids the
+# key actually lists. lightning answers; bolt and glm-5.3-flash did not answer inside
+# 45 s on a cold start, so they are not the fast path.
+NVIDIA_FAST_MODEL = "nvidia/nemotron-3.5-lightning-30b-a3b"
+NVIDIA_BIG_MODEL = "nvidia/nemotron-3.5-super-vl-120b-a12b"
 HARD_PROMPT_MARKERS = (
     "code", "debug", "refactor", "function", "class ", "traceback", "error", "why",
     "explain", "prove", "derive", "analyse", "analyze", "plan", "design", "architecture",

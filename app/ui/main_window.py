@@ -285,6 +285,9 @@ class MainWindow(QWidget):
         self._cloud_delivery_prompt_active = False
         self.cloud_projects_dir = Path(app_data) / "Projects"
         self._build_ui()
+        self._refresh_greeting()
+        if not os.getenv("NOVA_SKIP_DEFERRED_STARTUP"):
+            QTimer.singleShot(0, self.ask_honorific_if_first_run)
         # A screenshot can be dropped anywhere on the window, not only on the chat box.
         self.setAcceptDrops(True)
         self._set_orb_state("idle")
@@ -1107,6 +1110,42 @@ class MainWindow(QWidget):
 
     SESSION_TURNS = 60          # kept so the start of a session can still be recalled
     DIGEST_LINES = 6
+
+    HONORIFIC_KEY = "identity/honorific"
+
+    def honorific(self):
+        """What to call him. "sir" unless he told the first-run question otherwise."""
+        value = str(self.settings.value(self.HONORIFIC_KEY, "", str) or "").strip()
+        return value if value in ("sir", "ma'am") else "sir"
+
+    def ask_honorific_if_first_run(self):
+        """One question, once, at the very first launch. Never again after that."""
+        if str(self.settings.value(self.HONORIFIC_KEY, "", str) or "").strip():
+            return self.honorific()
+        box = QMessageBox(self)
+        box.setWindowTitle("How should I address you?")
+        box.setText("Sir, or Ma'am?\n\nI will use it every time I speak to you, and you "
+                    "can change it later in Settings.")
+        sir = box.addButton("Sir", QMessageBox.ButtonRole.AcceptRole)
+        maam = box.addButton("Ma'am", QMessageBox.ButtonRole.AcceptRole)
+        box.setDefaultButton(sir)
+        box.exec()
+        chosen = "ma'am" if box.clickedButton() is maam else "sir"
+        self.settings.setValue(self.HONORIFIC_KEY, chosen)
+        self._refresh_greeting()
+        return chosen
+
+    def change_honorific(self):
+        """Change it later, from Settings: the same question, asked again on purpose."""
+        self.settings.remove(self.HONORIFIC_KEY)
+        self.ask_honorific_if_first_run()
+        self.status.setText("NOVA will call you " + self.honorific() + ".")
+
+    def _refresh_greeting(self):
+        try:
+            self.home_state.setText("Ready, " + self.honorific() + ".")
+        except AttributeError:
+            pass
 
     def _session_digest(self):
         """The earlier part of this conversation, in one line per thing he asked.
@@ -2112,6 +2151,7 @@ class MainWindow(QWidget):
         """
         return (
             language_instruction(self.language_mode)
+            + "\n\nAddress the user as \"" + self.honorific() + "\"."
             + "\n\n" + persona_block()
             + ("\n\n" + memory_context if memory_context else "")
             + "\n\n" + str(prompt)
@@ -6330,6 +6370,9 @@ class MainWindow(QWidget):
             "back to the Groq or Gemini key if one is saved.")
         cloud_heading = QLabel("Or use a cloud key (optional)")
         cloud_heading.setObjectName("muted")
+        self.honorific_button = QPushButton("Address me as: " + self.honorific())
+        self.honorific_button.clicked.connect(self.change_honorific)
+        cloud_layout.addWidget(self.honorific_button)
         cloud_layout.addWidget(self.legacy_fallback)
         cloud_layout.addWidget(cloud_heading)
         key_row = QHBoxLayout()
