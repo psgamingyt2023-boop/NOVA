@@ -1,3 +1,6 @@
+# NOVA: changed from Open Ultron by Poorav Solanki, 26 December 2026
+# (an NVIDIA key on its own now names its provider, so a missing line in a
+# file he never opens cannot leave him on the local brain).
 """Ultron brain: chat via OmniRoute with Gmail tools, shared by voice + Telegram.
 
 The model may *read* mail and *draft* mail. It can never send: a draft is
@@ -79,6 +82,33 @@ PROVIDERS = {  # name: (OpenAI-compatible base URL, key name, default model)
 }
 
 
+def _named_provider() -> str:
+    """The provider to use: the one ULTRON_PROVIDER names, else the one a key implies.
+
+    NOVA: upstream only ever used ULTRON_PROVIDER. If that line was missing - an update
+    that rewrote the file, a key added by hand, a setup step skipped - a machine with a
+    working NVIDIA key still fell back to OmniRoute and then the local model. A key that
+    is present is a provider that is configured, so it names itself.
+    """
+    name = os.environ.get("ULTRON_PROVIDER", "").strip().lower()
+    if name:
+        return name
+    for candidate in _KEY_IMPLIES_PROVIDER:
+        key_name = PROVIDERS[candidate][1]
+        try:
+            from ultron.server.cloud_router import _load_keys
+
+            if (os.environ.get(key_name) or _load_keys().get(key_name, "")).strip():
+                return candidate
+        except Exception:  # a keys file that cannot be read must not break the brain
+            continue
+    return ""
+
+
+# The order a present key names its provider in. NVIDIA first: it is what setup offers
+# first, and the fork's default. NOVA: added with _named_provider.
+_KEY_IMPLIES_PROVIDER = ("nvidia", "openrouter", "gemini", "openai", "claude", "glm", "deepseek")
+
 def _accepts_reasoning_effort(url: str, headers: dict[str, str]) -> bool:
     """Whether the endpoint understands ``reasoning_effort: "none"``.
 
@@ -92,7 +122,7 @@ def _accepts_reasoning_effort(url: str, headers: dict[str, str]) -> bool:
 
 def _endpoint(model: str) -> tuple[str, dict[str, str], str]:
     """(chat URL, headers, model): OmniRoute, or the provider ULTRON_PROVIDER names."""
-    name = os.environ.get("ULTRON_PROVIDER", "").strip().lower()
+    name = _named_provider()
     if name not in PROVIDERS:
         key = os.environ.get("OMNIROUTE_API_KEY", "").strip()
         headers = {"Authorization": f"Bearer {key}"} if key else {}
@@ -989,7 +1019,7 @@ def _provider_label() -> str:
     The name only. `ULTRON_API_BASE` used to be added in brackets, and that sentence
     is spoken and then copied into a public issue: a base with a login or a `?key=`
     in it would be read out, and the name is what tells the user which key to check."""
-    name = os.environ.get("ULTRON_PROVIDER", "").strip().lower()
+    name = _named_provider()
     if not name or name not in PROVIDERS:
         return "OmniRoute"
     if name == "custom":
@@ -2956,7 +2986,7 @@ def brain_mode(state: dict[str, Any] | None = None) -> dict[str, Any]:
 
 def _provider_name() -> str:
     """The provider ULTRON_PROVIDER names, spelled the way the user sees it."""
-    name = os.environ.get("ULTRON_PROVIDER", "").strip().lower()
+    name = _named_provider()
     return name.capitalize() if name in PROVIDERS else "custom provider"
 
 
@@ -2969,7 +2999,7 @@ def _uses_direct_cloud_router_for_brain() -> bool:
     answers come from the PC. The provider's own key is what the route needs, because
     that is the key _endpoint sends.
     """
-    name = os.environ.get("ULTRON_PROVIDER", "").strip().lower()
+    name = _named_provider()
     if name not in PROVIDERS:
         return False
     key_name = PROVIDERS[name][1]

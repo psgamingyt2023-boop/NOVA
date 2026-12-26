@@ -188,6 +188,30 @@ fn home_dir() -> String {
         .unwrap_or_default()
 }
 
+/// The backend that the installer carries, beside the desktop executable.
+///
+/// NOVA: a packaged install ships a frozen backend, so the machine needs no Python,
+/// no uv, no git and no network clone - and the code that runs is exactly the tree
+/// this release was built from. Development checkouts have no such folder and keep
+/// using `uv run ultron`, which is what the rest of this file assumes.
+fn bundled_backend() -> Option<std::path::PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let dir = exe.parent()?;
+    let names = ["nova-server.exe", "nova-server"];
+    for sub in [Some("backend"), None] {
+        for name in names {
+            let candidate = match sub {
+                Some(sub) => dir.join(sub).join(name),
+                None => dir.join(name),
+            };
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+    None
+}
+
 /// Resolve full path to a binary by checking common locations.
 /// macOS .app bundles don't inherit the shell PATH, so we probe manually.
 fn resolve_bin(name: &str) -> String {
@@ -1251,13 +1275,16 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
         s.detail = "Starting API server...".into();
     }
 
+    // NOVA: the installer's own backend, when this is a packaged install.
+    let bundled = bundled_backend();
+
     let uv_bin = resolve_bin("uv");
 
     // Verify uv is actually installed. Concrete per-OS instructions —
     // the generic "install it from astral.sh" was the #1 source of
     // confusion on the Discord support thread; users couldn't tell whether
     // to use winget, scoop, pip, or the official installer.
-    if !std::path::Path::new(&uv_bin).exists() && uv_bin == "uv" {
+    if bundled.is_none() && !std::path::Path::new(&uv_bin).exists() && uv_bin == "uv" {
         let mut s = status.lock().await;
         #[cfg(target_os = "windows")]
         let msg = "Could not find 'uv' (Python package manager). \
@@ -1283,9 +1310,9 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
         return;
     }
 
-    let mut project_root = find_project_root();
+    let mut project_root = if bundled.is_some() { None } else { find_project_root() };
 
-    if project_root.is_none() {
+    if bundled.is_none() && project_root.is_none() {
         // Auto-clone on first launch
         let git_bin = resolve_bin("git");
 
@@ -1300,14 +1327,14 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
             return;
         }
 
-        let target_path = std::path::PathBuf::from(home_dir()).join("OpenUltron");
+        let target_path = std::path::PathBuf::from(home_dir()).join("NOVA");
         let clone_target = target_path.display().to_string();
 
         // If the directory exists but is not a valid project, don't overwrite
         if target_path.exists() && !target_path.join("pyproject.toml").exists() {
             let mut s = status.lock().await;
             s.error = Some(format!(
-                "{} exists but is not a valid OpenUltron project. \
+                "{} exists but is not a valid NOVA project. \
                  Remove it and relaunch, or set OPENJARVIS_ROOT to the correct path.",
                 clone_target,
             ));
@@ -1316,7 +1343,7 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
 
         {
             let mut s = status.lock().await;
-            s.detail = "Downloading OpenUltron (first launch)...".into();
+            s.detail = "Downloading NOVA (first launch)...".into();
         }
 
         let mut clone_cmd = tokio::process::Command::new(&git_bin);
@@ -1325,7 +1352,7 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
                 "clone",
                 "--depth",
                 "1",
-                "https://github.com/codeWithNitish01/OpenUltron.git",
+                "https://github.com/psgamingyt2023-boop/NOVA.git",
                 &clone_target,
             ])
             .stdout(std::process::Stdio::null())
@@ -1342,8 +1369,8 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
                     let stderr = String::from_utf8_lossy(&output.stderr);
                     let mut s = status.lock().await;
                     s.error = Some(format!(
-                        "Failed to download OpenUltron: {}. \
-                         Clone manually: git clone https://github.com/codeWithNitish01/OpenUltron.git {}",
+                        "Failed to download NOVA: {}. \
+                         Clone manually: git clone https://github.com/psgamingyt2023-boop/NOVA.git {}",
                         stderr.trim(),
                         clone_target,
                     ));
@@ -1352,8 +1379,8 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
                 Err(e) => {
                     let mut s = status.lock().await;
                     s.error = Some(format!(
-                        "Failed to download OpenUltron: {}. \
-                         Clone manually: git clone https://github.com/codeWithNitish01/OpenUltron.git {}",
+                        "Failed to download NOVA: {}. \
+                         Clone manually: git clone https://github.com/psgamingyt2023-boop/NOVA.git {}",
                         e, clone_target,
                     ));
                     return;
@@ -1502,8 +1529,17 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
         return;
     }
 
-    let root = project_root.as_ref().unwrap();
+    // NOVA: with a bundled backend there is no checkout; "." is never used for it.
+    let root_fallback;
+    let root: &std::path::PathBuf = match project_root.as_ref() {
+        Some(r) => r,
+        None => {
+            root_fallback = std::path::PathBuf::from(".");
+            &root_fallback
+        }
+    };
 
+    if bundled.is_none() {
     let cargo_bin = resolve_bin("cargo");
     if !std::path::Path::new(&cargo_bin).exists() && cargo_bin == "cargo" {
         let mut s = status.lock().await;
@@ -1577,20 +1613,28 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
         s.error = Some(err);
         return;
     }
+    }  // end: developer machinery, skipped when the backend is bundled
 
     {
         let mut s = status.lock().await;
         s.detail = format!("Starting API server from {}...", root.display());
     }
 
-    let mut cmd = tokio::process::Command::new(&uv_bin);
-    let mut serve_argv: Vec<String> = vec![
-        "run".into(),
-        "ultron".into(),
-        "serve".into(),
-        "--port".into(),
-        ULTRON_PORT.to_string(),
-    ];
+    let mut cmd = match bundled.as_ref() {
+        Some(exe) => tokio::process::Command::new(exe),
+        None => tokio::process::Command::new(&uv_bin),
+    };
+    let mut serve_argv: Vec<String> = match bundled.as_ref() {
+        // The frozen backend is the CLI itself: no `uv run`, no project to name.
+        Some(_) => vec!["serve".into(), "--port".into(), ULTRON_PORT.to_string()],
+        None => vec![
+            "run".into(),
+            "ultron".into(),
+            "serve".into(),
+            "--port".into(),
+            ULTRON_PORT.to_string(),
+        ],
+    };
     serve_argv.extend(plan.serve_args.iter().cloned());
     // If the Ollama pull fell back to a different tag than planned, serve the
     // tag that is actually present. boot_plan always emits `--model` followed
@@ -1975,11 +2019,21 @@ async fn fetch_models(api_url: String) -> Result<serde_json::Value, String> {
 #[tauri::command]
 async fn run_ultron_command(args: Vec<String>) -> Result<String, String> {
     let uv_bin = resolve_bin("uv");
+    let bundled = bundled_backend();
 
-    let mut cmd_args = vec!["run".to_string(), "ultron".to_string()];
-    cmd_args.extend(args.iter().cloned());
+    let mut cmd_args: Vec<String> = match bundled.as_ref() {
+        Some(_) => args.iter().cloned().collect(),
+        None => {
+            let mut a = vec!["run".to_string(), "ultron".to_string()];
+            a.extend(args.iter().cloned());
+            a
+        }
+    };
 
-    let mut cmd = tokio::process::Command::new(&uv_bin);
+    let mut cmd = match bundled.as_ref() {
+        Some(exe) => tokio::process::Command::new(exe),
+        None => tokio::process::Command::new(&uv_bin),
+    };
     cmd.args(&cmd_args);
     // Run from the project root so `uv run ultron` resolves the OpenUltron
     // project regardless of the app's launch cwd. In a packaged install the

@@ -100,17 +100,58 @@ jobs:
           fi
           ls -l frontend/src-tauri/binaries/
 
+      # NOVA: the backend the installer carries. Frozen from this very commit, so the
+      # installed app needs no Python, no uv and no git, and never clones anything.
+      - name: Freeze the backend
+        shell: bash
+        run: |
+          set -euo pipefail
+          uv pip install --python .venv pyinstaller
+          uv run --no-sync pyinstaller \
+            --distpath backend-dist \
+            --workpath backend-build \
+            --noconfirm \
+            backend/NOVA-backend.spec
+          # The pin: what was frozen, and from which commit. The app reports it, and
+          # the check below refuses to package a tree that is not the tagged commit.
+          {
+            echo "tag=$GITHUB_REF_NAME"
+            echo "commit=$(git rev-parse HEAD)"
+            echo "built=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          } > backend-dist/nova-backend/BUILD.txt
+          cat backend-dist/nova-backend/BUILD.txt
+          du -sh backend-dist/nova-backend
+
+      - name: Refuse to package a tree that is not this tag
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -n "$(git status --porcelain)" ]; then
+            echo "::error::the working tree changed during the build; the packaged backend would not be this tag"
+            git status --porcelain
+            exit 1
+          fi
+          test "$(git rev-parse HEAD)" = "$(git rev-parse "${GITHUB_REF_NAME}^{commit}")" \
+            || { echo "::error::HEAD is not ${GITHUB_REF_NAME}"; exit 1; }
+          echo "packaging commit $(git rev-parse --short HEAD), tag ${GITHUB_REF_NAME}"
+
       # Upstream's own config carries no externalBin; its release workflow writes
       # this file at build time. Without it the sidecar above is downloaded and
       # then not bundled, which is what the third run showed.
-      - name: Tell Tauri to bundle the sidecar
+      - name: Tell Tauri what to carry
         shell: bash
         run: |
           node <<'NODE'
           const { writeFileSync } = require('node:fs');
           writeFileSync(
             'frontend/src-tauri/tauri.nova.conf.json',
-            JSON.stringify({ bundle: { externalBin: ['binaries/ollama'] } }, null, 2) + '\n',
+            JSON.stringify({
+              bundle: {
+                externalBin: ['binaries/ollama'],
+                // the frozen backend lands beside the app as <install>/backend/
+                resources: { '../backend-dist/nova-backend/': 'backend/' },
+              },
+            }, null, 2) + '\n',
           );
           NODE
           cat frontend/src-tauri/tauri.nova.conf.json

@@ -43,7 +43,7 @@ import type { ErrorReportInput } from '../lib/errorReport';
  * neural orb (WebGL, lib/neuralOrb.ts), with the classic canvas web as fallback.
  */
 
-const REPO = 'github.com/codeWithNitish01/OpenUltron';
+const REPO = 'github.com/psgamingyt2023-boop/NOVA';
 // Tips: UPI in India, USDT (ERC-20) everywhere else. No link that opens a UPI app: PhonePe declines payments to a person that start from one.
 const UPI = 'openultron@ybl';
 const USDT = '0x0FCC9898c5b9a3AC2961a05bAcd983405F3Bc584';

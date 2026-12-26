@@ -212,7 +212,8 @@ export function buildIssueBody(
   return lines.join('\n');
 }
 
-export const ISSUE_NEW_URL = 'https://github.com/codeWithNitish01/OpenUltron/issues/new';
+// NOVA: our issues, so a report is not filed against upstream for our bug.
+export const ISSUE_NEW_URL = 'https://github.com/psgamingyt2023-boop/NOVA/issues/new';
 
 /** GitHub stops accepting a prefilled body well before this (a long URL 414s). */
 export const ISSUE_URL_BUDGET = 6000;
