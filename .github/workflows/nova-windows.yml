@@ -73,11 +73,32 @@ jobs:
         working-directory: frontend
         run: npm ci
 
+      # The runner's Git Bash has no unzip, and the script unpacks Ollama's
+      # Windows archive with it. Without this the step dies before the build.
+      - name: Give the runner unzip
+        shell: bash
+        run: |
+          if ! command -v unzip >/dev/null 2>&1; then
+            choco install unzip -y --no-progress
+          fi
+          command -v unzip
+
       - name: Download the Ollama sidecar
         shell: bash
         run: |
-          cd frontend/src-tauri/scripts && chmod +x download-ollama.sh
-          ./download-ollama.sh x86_64-pc-windows-msvc
+          set -uo pipefail
+          echo "disk free before: $(df -h . | tail -1)"
+          chmod +x frontend/src-tauri/scripts/download-ollama.sh
+          if frontend/src-tauri/scripts/download-ollama.sh x86_64-pc-windows-msvc 2>&1 | tee /tmp/ollama.log; then
+            echo "sidecar ready"
+          else
+            rc=${PIPESTATUS[0]}
+            echo "::error::download-ollama.sh exited $rc; last lines follow"
+            tail -25 /tmp/ollama.log
+            echo "::error::$(tail -6 /tmp/ollama.log | tr '\n' ' ' | tr -d '\r' | cut -c1-900)"
+            exit "$rc"
+          fi
+          ls -l frontend/src-tauri/binaries/
 
       - name: Build the installer
         working-directory: frontend
