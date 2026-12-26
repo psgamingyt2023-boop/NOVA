@@ -127,7 +127,7 @@ jobs:
                 // brain in an installer that is already near NSIS's limit is a bad
                 // trade. The launcher offers it as a download he asks for.
                 // The frozen backend lands beside the app as <install>/backend/
-                resources: { '../backend-dist/nova-backend/': 'backend/' },
+                resources: { '../../backend-dist/nova-backend/': 'backend/' },
               },
             }, null, 2) + '\n',
           );
@@ -162,6 +162,32 @@ jobs:
           Copy-Item $found.FullName out/NOVA-Setup-x64.exe
           Get-Item out/NOVA-Setup-x64.exe | Select-Object Name, Length
 
+      # NOVA: a portable copy beside the installer. It is the same app and the same
+      # backend, zipped: unzip, double-click NOVA.exe. No installer framework, no
+      # registry, nothing to uninstall - and it works when NSIS is the thing failing.
+      - name: Pack a portable copy
+        if: always()
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem -Recurse -Filter openjarvis-desktop.exe frontend/src-tauri/target |
+            Where-Object { $_.FullName -match 'release' } | Select-Object -First 1
+          if (-not $exe) { Write-Output '::warning::no app binary to pack'; exit 0 }
+          $portable = 'out/NOVA-portable'
+          New-Item -ItemType Directory -Force -Path $portable | Out-Null
+          Copy-Item $exe.FullName "$portable/NOVA.exe"
+          Copy-Item -Recurse backend-dist/nova-backend "$portable/backend"
+          Compress-Archive -Path "$portable/*" -DestinationPath out/NOVA-portable-x64.zip -Force
+          Get-Item out/NOVA-portable-x64.zip | Select-Object Name, Length
+
+      - name: Upload the portable copy
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: NOVA-portable-x64
+          path: out/NOVA-portable-x64.zip
+          if-no-files-found: warn
+          retention-days: 30
+
       - name: Upload the installer
         uses: actions/upload-artifact@v4
         with:
@@ -176,6 +202,9 @@ jobs:
         with:
           tag_name: ${{ github.ref_name }}
           name: NOVA ${{ github.ref_name }}
+          files: |
+            out/NOVA-Setup-x64.exe
+            out/NOVA-portable-x64.zip
           body: |
             NOVA for Windows, built by GitHub Actions on `windows-latest`.
 
