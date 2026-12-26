@@ -46,6 +46,7 @@ Every file listed here carries a notice at the top saying it was changed for NOV
 | `src/ultron/server/desktop_control.py` | Added `visible_windows()` so that launch check has something to look at |
 | `tests/test_nova_open_app_verifies.py` | New: four tests - the window's title is reported, a missing window is said plainly, a differently named window still counts, and a machine that cannot be checked keeps the old answer |
 | `frontend/src-tauri/src/lib.rs` | The bundled Ollama is now preferred beside the executable on x64 as well as ARM64; upstream only did it on ARM64, so an x64 install ignored its own sidecar |
+| `frontend/src-tauri/tauri.conf.json` | Also: the Windows bundle says explicitly that it fetches the WebView2 runtime when a machine lacks it, and that it installs for the current user only - the two things that decide whether it starts for him at all |
 | `frontend/src-tauri/tauri.conf.json` | Product name NOVA, identifier com.nova.desktop, NSIS-only bundles, description names the fork |
 | `.github/workflows/nova-windows.yml` | New: builds the Windows app and publishes `NOVA-Setup-x64.exe` |
 | `.github/workflows/{desktop,pypi-publish,autotag,docker-validation,track-clones,claude-issues,claude-review,take-assign}.yml` | Removed: upstream release, PyPI, Docker and bot automation for a product NOVA does not publish |
