@@ -1,3 +1,5 @@
+# NOVA: changed from Open Ultron by Poorav Solanki, 26 December 2026
+# (case (d) now records NOVA's rule: a provider key on its own names its provider).
 """ULTRON_PROVIDER sends the voice brain straight to a provider instead of OmniRoute."""
 
 from ultron.server import ultron_brain as b
@@ -43,8 +45,12 @@ def test_nvidia_endpoint_maps_omniroute_alias_and_prefix(monkeypatch):
         b._endpoint("nvidia/nemotron-3.5-lightning-30b-a3b")[2]
         == "nvidia/nemotron-3.5-lightning-30b-a3b"
     )
-    # (d) With ULTRON_PROVIDER unset (OmniRoute), pass model through untouched.
+    # (d) NOVA: with ULTRON_PROVIDER unset, a key that is present still names its
+    # provider, so the model maps exactly as it does when the line is there.
     monkeypatch.delenv("ULTRON_PROVIDER", raising=False)
+    assert b._endpoint("ultron-free")[2] == b.PROVIDERS["nvidia"][2]
+    # ...and with no provider key at all, OmniRoute passes the model through untouched.
+    monkeypatch.setattr(b, "_named_provider", lambda: "")
     assert b._endpoint("ultron-free")[2] == "ultron-free"
     assert b._endpoint("nvidia/qwen/qwen4-35b-a3b")[2] == "nvidia/qwen/qwen4-35b-a3b"
     # (e) Another provider (openrouter) does NOT strip leading "nvidia/".
@@ -168,3 +174,22 @@ def test_chat_stream_omits_temperature_for_openai(monkeypatch):
     list(b._chat_stream([{"role": "user", "content": "hi"}], own_browser=False))
     assert "temperature" not in seen["body"]
     assert "reasoning_effort" not in seen["body"]
+
+
+def test_a_key_on_its_own_names_its_provider(monkeypatch):
+    """NOVA: a missing ULTRON_PROVIDER line must not drop him onto OmniRoute or local."""
+    monkeypatch.delenv("ULTRON_PROVIDER", raising=False)
+    monkeypatch.setenv("NVIDIA_API_KEY", "nvapi-test")
+    url, headers, model = b._endpoint(b.CLOUD_MODEL)
+    base, _, default = b.PROVIDERS["nvidia"]
+    assert url == f"{base}/chat/completions"
+    assert headers == {"Authorization": "Bearer nvapi-test"}
+    assert model == default
+
+
+def test_nothing_named_and_no_key_stays_on_omniroute(monkeypatch):
+    monkeypatch.delenv("ULTRON_PROVIDER", raising=False)
+    monkeypatch.setattr(b, "_named_provider", lambda: "")
+    url, _headers, model = b._endpoint(b.CLOUD_MODEL)
+    assert url == f"{b.OMNIROUTE}/v1/chat/completions"
+    assert model == b.CLOUD_MODEL
