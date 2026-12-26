@@ -217,6 +217,16 @@ jobs:
             Windows installer for NOVA, built by GitHub Actions on `windows-latest`
             with Python 3.12, after the full test suite passed.
 
+            **What changed in this build (0.28.1)**
+
+            - **The window says which brain it actually has.** The Assistant page and
+              Settings both ignored a connected NVIDIA key and announced "no brain yet"
+              on a build whose whole point is NVIDIA. NVIDIA is named first now, the
+              "set up your brain" button only appears when nothing can answer, and the
+              offline brains are described as optional rather than as the only way.
+            - **An empty task list is hidden, not framed.** Before the first run the
+              page shows the words that say what to do instead of an empty rectangle.
+
             **What changed in this build (0.28.0)**
 
             - **The window is five pages.** Overview, Assistant, Tasks, Memory, Settings.
