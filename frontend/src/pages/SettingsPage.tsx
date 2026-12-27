@@ -882,16 +882,21 @@ export function SettingsPage() {
             )}
           </Section>
 
-          {/* Inference source */}
-          <Section title="Inference source">
-            <SettingRow label="Source" description="Where the app runs models. Applies after restart.">
+          {/* NOVA: this is the advanced escape hatch, not a second source of truth.
+              The AI provider section above is what answers; this points NOVA at a
+              model server of your own instead. */}
+          <Section title="Your own model server (advanced)">
+            <SettingRow
+              label="Source"
+              description="Only for a server you run yourself, such as LM Studio. The AI provider above is the normal choice."
+            >
               <select
                 value={srcKind}
                 onChange={(e) => { setSrcKind(e.target.value as InferenceSource['kind']); setSrcMsg(''); }}
                 className="text-sm px-3 py-1.5 rounded-lg outline-none w-56"
                 style={{ background: 'var(--color-bg-secondary)', color: 'var(--color-text)', border: '1px solid var(--color-border)' }}
               >
-                <option value="ollama">Local models on this PC</option>
+                <option value="ollama">A model engine on this PC</option>
                 <option value="custom">Custom OpenAI-compatible server</option>
               </select>
             </SettingRow>
