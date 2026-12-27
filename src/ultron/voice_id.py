@@ -138,8 +138,27 @@ def _owner() -> np.ndarray | None:
     return np.load(PRINT) if PRINT.exists() else None
 
 
+# NOVA: an off switch that is not "forget". He asked for both: a way to stop NOVA
+# answering only him without throwing the voiceprint away, and a way to delete it.
+OFF = DIR / "off"
+
+
+def enabled() -> bool:
+    """Whether "answer only my voice" is switched on (it is, once he has taught it)."""
+    return not OFF.exists()
+
+
+def set_enabled(on: bool) -> None:
+    """Switch the feature off or on, keeping the voiceprint either way."""
+    DIR.mkdir(parents=True, exist_ok=True)
+    if on:
+        OFF.unlink(missing_ok=True)
+    else:
+        OFF.write_text("off", encoding="utf-8")
+
+
 def active() -> bool:
-    return MODEL.exists() and _owner() is not None
+    return enabled() and MODEL.exists() and _owner() is not None
 
 
 def _speech_seconds(audio: np.ndarray) -> float:

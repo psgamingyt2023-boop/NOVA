@@ -279,6 +279,91 @@ def ensure_ollama(url: str, enabled: bool, out) -> str | None:  # noqa: ANN001
     return None
 
 
+def _spawn_self(flag: str) -> None:
+    """Run this app again with one flag, in its own process: Tk windows must be
+    created on the main thread, and the tray's callbacks are not it."""
+    cmd = (
+        [sys.executable, flag]
+        if FROZEN
+        else [sys.executable, "-m", "ultron.ultron_desktop", flag]
+    )
+    try:
+        subprocess.Popen(cmd, creationflags=NOWIN)  # nosemgrep
+    except OSError:
+        log.exception("Could not start NOVA with %s", flag)
+
+
+def learn_voice() -> None:
+    """Read three lines out loud; keep a voiceprint on this PC.
+
+    NOVA: the voiceprint machinery already existed (voice_id) but there was no way
+    for him to teach it. This is that way: three prompts, three short recordings,
+    averaged into one voiceprint that never leaves the machine.
+    """
+    import tkinter as tk
+    from tkinter import ttk
+
+    import sounddevice as sd
+
+    from ultron import voice_id
+
+    root = tk.Tk()
+    root.title("Teach NOVA your voice")
+    root.geometry("560x300")
+    root.resizable(False, False)
+    try:
+        root.attributes("-topmost", True)
+    except Exception:
+        pass
+    status = ttk.Label(
+        root,
+        text="Read each line out loud when you press Record. Three short clips are "
+        "enough, and they stay on this PC - NOVA keeps a fingerprint of your voice, "
+        "not a recording.",
+        wraplength=520,
+        justify="left",
+        padding=14,
+    )
+    status.pack(anchor="w")
+    line = ttk.Label(root, text=voice_id.LINES[0], wraplength=520, padding=(14, 6))
+    line.pack(anchor="w")
+    clips: list = []
+    index = [0]
+
+    def record() -> None:
+        try:
+            status.configure(text="Listening… read the line now.")
+            root.update_idletasks()
+            audio = sd.rec(int(4.0 * voice_id.SR), samplerate=voice_id.SR, channels=1, dtype="float32")
+            sd.wait()
+        except Exception as exc:  # noqa: BLE001 - say it in the window
+            status.configure(text=f"The microphone did not work: {exc}")
+            return
+        clips.append(audio[:, 0].copy())
+        index[0] += 1
+        if index[0] < len(voice_id.LINES):
+            line.configure(text=voice_id.LINES[index[0]])
+            status.configure(text=f"Got {index[0]} of {len(voice_id.LINES)}. Press Record again.")
+            return
+        status.configure(text="Building your voiceprint…")
+        root.update_idletasks()
+        try:
+            if not voice_id.ensure_model():
+                status.configure(text="The voice model could not be downloaded. Check the connection and try again.")
+                return
+            voice_id.enroll(clips)
+            voice_id.set_enabled(True)
+        except Exception as exc:  # noqa: BLE001
+            status.configure(text=f"Could not save the voiceprint: {exc}")
+            return
+        status.configure(text="Learned. NOVA will answer you and ignore other voices.")
+        line.configure(text="You can switch this off or forget it any time from the tray.")
+
+    ttk.Button(root, text="Record", command=record).pack(pady=6)
+    ttk.Button(root, text="Close", command=root.destroy).pack()
+    root.mainloop()
+
+
 def _ask_key_elsewhere() -> None:
     """Open the key window in its own process: Tk must run on the main thread, and
     the tray's thread is not it."""
@@ -908,6 +993,7 @@ class Ears:
                     wake_word=False,
                     until=lambda: self.app.ptt_down,
                     max_seconds=120,  # a stuck key must not record forever
+                    skip_owner=True,  # he pressed the key himself: always answer him
                 )
                 pre.clear()
                 continue
@@ -980,6 +1066,7 @@ class Ears:
         wake_word: bool,
         until=None,
         max_seconds: float = 20,
+        skip_owner: bool = False,
     ) -> None:
         s = self.app.s
         start = last_voice = time.time()
@@ -1023,7 +1110,7 @@ class Ears:
                 self.app.mouth.say("Yes, sir?")
                 self.app.conversing = True
             return
-        if not owner_voice(audio):
+        if not skip_owner and not owner_voice(audio):
             log.info("Ignored: not the owner's voice")
             return
         if _LEARN.search(text):
@@ -1542,20 +1629,35 @@ def _update_now(app: "UltronApp") -> None:
     def work() -> None:
         from ultron import self_update
 
+        # NOVA: every step goes to desktop.log, so an update that stops halfway can
+        # be read afterwards instead of guessed at.
+        log.warning("Update: this build is %s", self_update.current_version())
         app.notify("Checking for a NOVA update…")
         found = self_update.find_update()
         if not found:
+            log.warning("Update: nothing newer than %s", self_update.current_version())
             app.notify("NOVA is up to date.")
             return
+        log.warning(
+            "Update: %s is available (%s bytes, sha256 %s)",
+            found["version"],
+            found["size"],
+            (found.get("sha256") or "")[:12],
+        )
         app.notify(f"Downloading NOVA {found['version']} ({found['size'] // 2**20} MB)…")
         try:
             setup = self_update.download(found)
         except Exception as exc:  # noqa: BLE001 - say it, do not update badly
-            log.exception("Update download failed")
+            log.exception("Update: download failed")
             app.notify(f"The update could not be downloaded: {exc}")
             return
+        log.warning("Update: downloaded and verified %s", setup)
         app.notify(f"NOVA {found['version']} is verified. Installing and restarting.")
-        self_update.install_and_restart(setup)
+        try:
+            self_update.install_and_restart(setup)
+        except Exception as exc:  # noqa: BLE001
+            log.exception("Update: could not start the installer")
+            app.notify(f"The installer could not start: {exc}")
 
     threading.Thread(target=work, daemon=True, name="nova-update").start()
 
@@ -1650,6 +1752,18 @@ def ask_for_key() -> str:
     root.bind("<Return>", lambda _e: save())
     root.mainloop()
     return saved[0] if saved else ""
+
+
+def _voice_only() -> bool:
+    from ultron import voice_id
+
+    return voice_id.enabled()
+
+
+def _toggle_voice_only() -> None:
+    from ultron import voice_id
+
+    voice_id.set_enabled(not voice_id.enabled())
 
 
 # -- push to talk -------------------------------------------------------------------------------
@@ -1832,7 +1946,11 @@ class UltronApp:
         if not found:
             return
         UPDATE.update(found)
-        log.info("Update available: %s (this is %s)", found["version"], self_update.current_version())
+        log.warning(
+            "Update available: %s (this build is %s)",
+            found["version"],
+            self_update.current_version(),
+        )
         self.notify(
             f"NOVA {found['version']} is available. Right-click the tray and choose "
             f"Update to {found['version']} - it installs itself and restarts."
@@ -1904,6 +2022,14 @@ class UltronApp:
         except Exception:
             log.warning("Couldn't switch Pilot mode", exc_info=True)
 
+    def _forget_voice(self) -> None:
+        from ultron import voice_id
+
+        had = voice_id.forget()
+        self.notify(
+            "Forgotten: NOVA answers anyone again." if had else "There was no voiceprint to forget."
+        )
+
     def _set_ptt(self, label: str):
         """Choose the push-to-talk key. The hook reads settings on every event, so
         this takes effect immediately - no restart, no re-hook."""
@@ -1962,13 +2088,36 @@ class UltronApp:
                 checked=lambda _i: self.s["listening"],
             ),
             Item(
-                lambda _i: f"NOVA {self.version}",
-                lambda *_: None,
-                enabled=False,
+                # NOVA: not a dead grey row - he read that as broken. It says which
+                # build this is and answers when clicked.
+                lambda _i: f"NOVA {self.version} (this build)",
+                lambda *_: self.notify(f"You are on NOVA {self.version}."),
             ),
             Item(
-                lambda _i: f"Update to {UPDATE['version']}" if UPDATE else "Check for updates",
+                lambda _i: (
+                    f"Update to {UPDATE['version']} available - click to install"
+                    if UPDATE
+                    else "Check for updates"
+                ),
                 lambda *_: _update_now(self),
+            ),
+            Item(
+                "My voice",
+                pystray.Menu(
+                    Item("Learn my voice…", lambda *_: _spawn_self("--learn-voice")),
+                    Item(
+                        "Only answer my voice",
+                        lambda *_: _toggle_voice_only(),
+                        checked=lambda _i: _voice_only(),
+                    ),
+                    Item("Forget my voice", lambda *_: self._forget_voice()),
+                    pystray.Menu.SEPARATOR,
+                    Item(
+                        "Kept on this PC only, in NOVA's own folder",
+                        lambda *_: None,
+                        enabled=False,
+                    ),
+                ),
             ),
             Item(
                 "Set the AI key…" if not have_ai_key() else "AI key is set",
@@ -2195,6 +2344,9 @@ def main() -> None:
     except Exception:
         pass
     load_env()
+    if "--learn-voice" in sys.argv:
+        learn_voice()
+        return
     if "--ask-key" in sys.argv:
         # Opened from the tray while NOVA runs: ask, save, and let him restart.
         ask_for_key()
