@@ -2618,7 +2618,10 @@ def ultron_reply_stream(req: _ReplyRequest, request: Request) -> StreamingRespon
                 if full.strip():
                     from ultron.core.events import EventType, get_event_bus
 
-                    get_event_bus().publish(
+                    # The server builds its own EventBus and hands it to the memory
+                    # service; publishing on the module singleton would reach nobody.
+                    bus = getattr(request.app.state, "bus", None) or get_event_bus()
+                    bus.publish(
                         EventType.CHAT_EXCHANGE_COMPLETED,
                         {"user_text": str(last), "assistant_text": full},
                     )
