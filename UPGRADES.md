@@ -144,3 +144,6 @@ looks. Numbered in the order they landed; nothing is added to make a number.
     starting a second one.
 60. The refusal, when it is a real second server, now says so in words he can act on
     instead of an exit code 1 he cannot.
+61. The three lines the enrollment window asks him to read say "Nova", not "Ultron".
+62. The registration guard has tests: a recycled PID, a dead PID, a live NOVA server, a
+    stale record and a real second server are all held to the behaviour fixed in 58-60.
