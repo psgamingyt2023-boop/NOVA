@@ -1,11 +1,12 @@
-# NOVA: changed from Open Ultron by Poorav Solanki, 26 December 2026.
+# NOVA: changed from Open Ultron by Poorav Solanki, 27 December 2026.
 #
 # One job that builds the Windows installer NOVA ships as: NOVA-Setup-x64.exe.
 #
-# It is deliberately narrower than upstream's desktop workflow, which builds four
-# platforms, signs and notarizes on macOS, and publishes rolling edge releases. NOVA
-# has one platform and one product name, and his downloads keep the shape they have
-# always had: the same file name on the releases page.
+# What it builds is the app he already likes, packaged: the tray-and-orb desktop
+# app (windowed - no console window exists for it) and the frozen server it starts
+# hidden. It is deliberately not the Tauri build any more: the console window he
+# kept seeing was the Tauri shell's spawned backend, and a windowed entry point
+# removes the whole class of problem instead of hiding one instance of it.
 name: NOVA Windows build
 
 on:
@@ -40,24 +41,10 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Use the reviewed npm toolchain
-        run: npm install --global npm@11.19.0
-
-      - name: Install Rust stable
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Rust cache
-        uses: swatinem/rust-cache@v2
-        with:
-          workspaces: 'frontend/src-tauri -> target'
-
       - name: Install uv
         uses: astral-sh/setup-uv@v3
 
       # hatch-vcs derives the version from the git tag and only parses vX.Y.Z.
-      # A suffixed tag (v1.0.1-nova.1) made the install fail with "Can't parse
-      # version from tag", so the version is taken from the tag's numeric head
-      # and handed to the build explicitly. The first run failed on exactly this.
       - name: Work out the version
         shell: bash
         run: |
@@ -65,6 +52,7 @@ jobs:
           base="$(printf '%s' "$tag" | grep -oE '^[0-9]+\.[0-9]+\.[0-9]+' || true)"
           if [ -z "$base" ]; then base="0.0.0"; fi
           echo "SETUPTOOLS_SCM_PRETEND_VERSION=$base" >> "$GITHUB_ENV"
+          echo "NOVA_VERSION=$base" >> "$GITHUB_ENV"
 
       - name: Install the Python side
         run: uv sync --extra desktop --extra ultron-desktop --extra browser
@@ -73,8 +61,24 @@ jobs:
         working-directory: frontend
         run: npm ci
 
-      # NOVA: the backend the installer carries. Frozen from this very commit, so the
-      # installed app needs no Python, no uv and no git, and never clones anything.
+      # NOVA: the page the app shows is built here, into the folder the server
+      # serves it from (vite's outDir is ../src/ultron/server/static). Packaged,
+      # there is no vite and no node: the server is the web server.
+      - name: Build the page the app shows
+        working-directory: frontend
+        run: npm run build
+
+      - name: Check the page was built
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f src/ultron/server/static/index.html \
+            || { echo "::error::the frontend did not build into src/ultron/server/static"; exit 1; }
+          ls -l src/ultron/server/static/index.html
+          du -sh src/ultron/server/static
+
+      # The backend the app starts. Frozen from this very commit, so the installed
+      # app needs no Python, no uv and no git, and never clones anything.
       - name: Freeze the backend
         shell: bash
         run: |
@@ -85,8 +89,6 @@ jobs:
             --workpath backend-build \
             --noconfirm \
             backend/NOVA-backend.spec
-          # The pin: what was frozen, and from which commit. The app reports it, and
-          # the check below refuses to package a tree that is not the tagged commit.
           {
             echo "tag=$GITHUB_REF_NAME"
             echo "commit=$(git rev-parse HEAD)"
@@ -94,22 +96,53 @@ jobs:
           } > backend-dist/nova-backend/BUILD.txt
           cat backend-dist/nova-backend/BUILD.txt
           du -sh backend-dist/nova-backend
+          test -f backend-dist/nova-backend/_internal/ultron/server/static/index.html \
+            || { echo "::error::the frozen backend cannot serve the page: static/ is not inside it"; exit 1; }
 
       # NOVA: the frozen binary has to say, itself, that the pieces NOVA needs are
-      # inside it - Windows automation, screen capture, the voice, the server. A
-      # package that would fail on his machine fails here instead.
+      # inside it - Windows automation, the voice, the server, the speech backends.
+      # It imports each one, because a module can be present and still fail to load.
       - name: Ask the frozen backend what it carries
         shell: bash
         run: backend-dist/nova-backend/nova-server.exe --self-check
+
+      # The app he double-clicks: windowed, so Windows gives it no console at all.
+      - name: Freeze the desktop app
+        shell: bash
+        run: |
+          set -euo pipefail
+          uv run --no-sync pyinstaller \
+            --distpath desktop-dist \
+            --workpath desktop-build \
+            --noconfirm \
+            backend/NOVA-desktop.spec
+          du -sh desktop-dist/NOVA
+
+      # Evidence, not hope: the PE header says which Windows subsystem the binary
+      # asks for. 2 is GUI (no console window is ever created); 3 is console.
+      - name: Prove the app asks Windows for no console
+        shell: bash
+        run: |
+          set -euo pipefail
+          python scripts/check_pe_subsystem.py desktop-dist/NOVA/NOVA.exe
+
+      # The frozen desktop app must also survive being started: it is the thing
+      # that has to come up on his machine. It is asked for its checks, not run.
+      - name: Ask the frozen app whether it can start
+        shell: bash
+        run: |
+          set -euo pipefail
+          desktop-dist/NOVA/NOVA.exe --check || {
+            echo "::error::the packaged app failed its own start-up checks"
+            exit 1
+          }
 
       - name: Refuse to package a tree that is not this tag
         shell: bash
         run: |
           set -euo pipefail
-          # Tracked files only: the frozen backend and PyInstaller's scratch are
-          # untracked by design, and a change to a tracked file is the real signal.
           if [ -n "$(git status --porcelain -uno)" ]; then
-            echo "::error::a tracked file changed during the build; the packaged backend would not be this tag"
+            echo "::error::a tracked file changed during the build; the packaged app would not be this tag"
             git status --porcelain -uno
             git diff --stat
             exit 1
@@ -118,76 +151,41 @@ jobs:
             || { echo "::error::HEAD is not ${GITHUB_REF_NAME}"; exit 1; }
           echo "packaging commit $(git rev-parse --short HEAD), tag ${GITHUB_REF_NAME}"
 
-      # Upstream's own config carries no externalBin; its release workflow writes
-      # this file at build time. Without it the sidecar above is downloaded and
-      # then not bundled, which is what the third run showed.
-      - name: Tell Tauri what to carry
-        shell: bash
-        run: |
-          node <<'NODE'
-          const { writeFileSync } = require('node:fs');
-          writeFileSync(
-            'frontend/src-tauri/tauri.nova.conf.json',
-            JSON.stringify({
-              bundle: {
-                // NOVA: no Ollama sidecar. He runs on NVIDIA, and 1.8 GB of local
-                // brain in an installer that is already near NSIS's limit is a bad
-                // trade. The launcher offers it as a download he asks for.
-                // The frozen backend lands beside the app as <install>/backend/
-                resources: { '../../backend-dist/nova-backend/': 'backend/' },
-              },
-            }, null, 2) + '\n',
-          );
-          NODE
-          cat frontend/src-tauri/tauri.nova.conf.json
-
-      # The job log needs Actions:read, which the build token does not have, so a
-      # failure here has to say why in an annotation the public API can read.
-      - name: Build the installer
-        shell: bash
-        working-directory: frontend
-        run: |
-          set -uo pipefail
-          if npx tauri build --target x86_64-pc-windows-msvc --bundles nsis \
-               --config src-tauri/tauri.nova.conf.json 2>&1 | tee /tmp/tauri.log; then
-            echo "built"
-          else
-            rc=${PIPESTATUS[0]}
-            echo "::error::tauri build exited $rc"
-            echo "::error::$(grep -iE 'error(\[|:)|cannot find|failed to|panicked' /tmp/tauri.log | head -6 | tr '\n' ' ' | tr -d '\r' | cut -c1-900)"
-            echo "::error::$(tail -8 /tmp/tauri.log | tr '\n' ' ' | tr -d '\r' | cut -c1-900)"
-            exit "$rc"
-          fi
-
-      - name: Give it the name his downloads use
+      - name: Lay out what gets installed
         shell: pwsh
         run: |
-          $found = Get-ChildItem -Recurse -Filter *-setup.exe frontend/src-tauri/target | Select-Object -First 1
-          if (-not $found) { throw 'No NSIS installer was produced' }
-          Write-Output "built: $($found.FullName) ($($found.Length) bytes)"
-          New-Item -ItemType Directory -Force -Path out | Out-Null
-          Copy-Item $found.FullName out/NOVA-Setup-x64.exe
+          New-Item -ItemType Directory -Force -Path stage/app, stage/backend, out | Out-Null
+          Copy-Item -Recurse desktop-dist/NOVA/* stage/app/
+          Copy-Item -Recurse backend-dist/nova-backend/* stage/backend/
+          Get-ChildItem stage/app | Select-Object -First 5 Name
+          Write-Output "app: $((Get-ChildItem -Recurse stage/app | Measure-Object Length -Sum).Sum) bytes"
+          Write-Output "backend: $((Get-ChildItem -Recurse stage/backend | Measure-Object Length -Sum).Sum) bytes"
+
+      - name: Build the installer
+        shell: pwsh
+        run: |
+          $env:PATH = "$env:PATH;C:\Program Files (x86)\NSIS"
+          if (-not (Get-Command makensis.exe -ErrorAction SilentlyContinue)) {
+            choco install nsis -y --no-progress | Out-Null
+            $env:PATH = "$env:PATH;C:\Program Files (x86)\NSIS"
+          }
+          makensis.exe /DVERSION=$env:NOVA_VERSION installer\nova.nsi
+          if (-not (Test-Path out/NOVA-Setup-x64.exe)) { throw 'No installer was produced' }
           Get-Item out/NOVA-Setup-x64.exe | Select-Object Name, Length
 
-      # NOVA: a portable copy beside the installer. It is the same app and the same
-      # backend, zipped: unzip, double-click NOVA.exe. No installer framework, no
-      # registry, nothing to uninstall - and it works when NSIS is the thing failing.
+      # A portable copy beside the installer: same two folders, zipped. Unzip,
+      # double-click NOVA.exe. No installer framework, nothing in the registry.
       - name: Pack a portable copy
-        if: always()
         shell: pwsh
         run: |
-          $exe = Get-ChildItem -Recurse -Filter openjarvis-desktop.exe frontend/src-tauri/target |
-            Where-Object { $_.FullName -match 'release' } | Select-Object -First 1
-          if (-not $exe) { Write-Output '::warning::no app binary to pack'; exit 0 }
           $portable = 'out/NOVA-portable'
           New-Item -ItemType Directory -Force -Path $portable | Out-Null
-          Copy-Item $exe.FullName "$portable/NOVA.exe"
-          Copy-Item -Recurse backend-dist/nova-backend "$portable/backend"
+          Copy-Item -Recurse stage/app/* $portable/
+          Copy-Item -Recurse stage/backend $portable/backend
           Compress-Archive -Path "$portable/*" -DestinationPath out/NOVA-portable-x64.zip -Force
           Get-Item out/NOVA-portable-x64.zip | Select-Object Name, Length
 
       - name: Upload the portable copy
-        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: NOVA-portable-x64
@@ -217,10 +215,11 @@ jobs:
             copyright are in `NOTICE`; the licence is in `LICENSE`.
 
             **Install:** download `NOVA-Setup-x64.exe` and run it. It installs for the
-            current user, no administrator password needed.
+            current user, no administrator password needed. It puts NOVA in the tray,
+            with the orb on your screen, and no console window.
 
             **Or run it without installing:** download `NOVA-portable-x64.zip`, unzip it
-            anywhere, and double-click `NOVA.exe`. Same app, same backend, nothing in the
+            anywhere, and double-click `NOVA.exe`. Same app, same server, nothing in the
             registry.
 
             **SmartScreen:** this build is not code-signed, so Windows will warn once.
@@ -228,8 +227,6 @@ jobs:
           files: |
             out/NOVA-Setup-x64.exe
             out/NOVA-portable-x64.zip
-          # One of the two may be missing (the portable copy is packed with
-          # if: always()), and whichever exists should still reach him.
           fail_on_unmatched_files: false
           draft: false
           prerelease: false

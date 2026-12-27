@@ -1,5 +1,7 @@
-# NOVA: changed from Open Ultron by Poorav Solanki, 26 December 2026.
-# The upstream notice and licence are in NOTICE and LICENSE.
+# NOVA: changed from Open Ultron by Poorav Solanki, 26 December 2026, and
+# changed again on 27 December 2026: it now runs packaged, without Python and
+# without a console window (FROZEN below), and it says NOVA everywhere he can
+# see it. The upstream notice and licence are in NOTICE and LICENSE.
 """NOVA desktop app: a tray icon that keeps NOVA running in the background
 and always listening for "Nova".
 
@@ -46,6 +48,9 @@ from ultron.core.paths import get_config_dir
 
 ROOT = Path(__file__).resolve().parents[2]
 HOME_DIR = get_config_dir()
+# NOVA: a packaged app has no checkout to run commands from; its working
+# directory is its own data folder, which always exists.
+WORK_DIR = HOME_DIR
 KEYS = HOME_DIR / "cloud-keys.env"
 SETTINGS = HOME_DIR / "desktop.json"
 API = "http://127.0.0.1:8000"
@@ -56,6 +61,9 @@ CHUNK = 1280  # 80 ms, openWakeWord's frame size
 NOWIN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 IS_WIN = sys.platform == "win32"
+# NOVA: True in the packaged app (PyInstaller). Nothing may assume a checkout:
+# there is no .venv, no node, and sys.executable is this app, not Python.
+FROZEN = bool(getattr(sys, "frozen", False))
 AUTOSTART = (
     Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
     / "autostart"
@@ -80,7 +88,7 @@ _HALLUCINATION = re.compile(
 _STOP = re.compile(
     r"^\W*(stop|wait|enough|quiet|shut up|cancel|ruko|bas|chup)\b\W*$", re.I
 )
-# NOVA: the wake word is NOVA's, and "Ultron" still answers because he is used to
+# NOVA: the wake word is NOVA's, and "NOVA" still answers because he is used to
 # saying it. Speech-to-text spellings of both, because a misheard wake word is a
 # silent assistant.
 _ULTRON = (r"(nova|novas|no va|know va|noba|nover|nava|novah|novaa"
@@ -89,7 +97,7 @@ _ULTRON = (r"(nova|novas|no va|know va|noba|nover|nava|novah|novaa"
 _WAKE_PREFIX = re.compile(r"^\W*(hey|hi|he|okay|ok)?\W*" + _ULTRON + r"\b\W*", re.I)
 _WAKE_ANY = re.compile(
     r"\b" + _ULTRON + r"\b", re.I
-)  # detection: "Ultron" anywhere in the burst
+)  # detection: "NOVA" anywhere in the burst
 _STT_HINTS = "Nova, Ultron, bug bounty, recon, scope, findings, Telegram, Gmail, calendar, reminder, YouTube, Chrome."
 _VIRTUAL = re.compile(
     r"virtual|oculus|vad|stereo mix|sound mapper|hands-free|cable|voicemeeter", re.I
@@ -257,10 +265,33 @@ def ensure_ollama(url: str, enabled: bool, out) -> str | None:  # noqa: ANN001
 
 
 def _ultron_cmd() -> list[str]:
-    """Runs NOVA's CLI: never ultron.exe, which Smart App Control blocks (#46).
-    Windows keeps its fixed venv path; elsewhere the running interpreter is the venv's."""
+    """Runs NOVA's server: never ultron.exe, which Smart App Control blocks (#46).
+    Windows keeps its fixed venv path; elsewhere the running interpreter is the venv's.
+
+    NOVA: packaged, the server is the frozen copy installed beside this app
+    (nova-server.exe). There is no .venv and no Python on his machine to run it
+    with, so this is the branch that decides whether the installed app works."""
+    if FROZEN:
+        name = "nova-server.exe" if IS_WIN else "nova-server"
+        here = Path(sys.executable).resolve().parent
+        for candidate in (
+            here / name,  # installed beside the app
+            here.parent / "backend" / name,  # NOVA's own layout: desktop/ and backend/
+            here / "backend" / name,
+        ):
+            if candidate.is_file():
+                return [str(candidate)]
+        log.error("The server that belongs with this app is missing (looked for %s)", name)
     exe = str(ROOT / ".venv" / "Scripts" / "python.exe") if IS_WIN else sys.executable
     return [exe, "-m", "ultron.cli"]
+
+
+def _self_start_cmd() -> str:
+    """The command that starts this app, for the start-at-login entry."""
+    if FROZEN:
+        return f'"{sys.executable}"'
+    exe = ROOT / ".venv" / "Scripts" / "pythonw.exe" if IS_WIN else Path(sys.executable)
+    return f'"{exe}" -m ultron.ultron_desktop'
 
 
 def _spawn(what: str, cmd: list[str], out, cwd: Path) -> subprocess.Popen | None:  # noqa: ANN001
@@ -295,8 +326,8 @@ def ensure_services() -> list[str]:
         omni = _omniroute_cmd()
         if omni is None:
             log.warning(
-                "OmniRoute isn't installed and no ULTRON_PROVIDER is set, so Ultron "
-                "answers from the local model only. Run 'Start Ultron.cmd --setup' "
+                "OmniRoute isn't installed and no ULTRON_PROVIDER is set, so NOVA "
+                "answers from the local model only. Run 'Start NOVA.cmd --setup' "
                 "to pick a cloud provider, or install OmniRoute "
                 "(npm install -g omniroute)."
             )
@@ -325,28 +356,30 @@ def ensure_services() -> list[str]:
             port,
             HUD_PORT,
         )
-    # The server runs straight from Ultron's own Python: `ultron gui` would start it
+    # The server runs straight from NOVA's own Python: `ultron gui` would start it
     # through `uv`, which isn't installed everywhere ("uv is required"), so the HUD
     # alone goes through `ultron gui --no-server`.
     server = None
     if not _port_open(port):
-        log.info("Starting Ultron server")
+        log.info("Starting the NOVA server")
         server = _spawn(
-            "the Ultron server",
+            "the NOVA server",
             [*_ultron_cmd(), "serve", "--port", str(port)],
             out,
-            ROOT,
+            WORK_DIR if FROZEN else ROOT,
         )
         if server is None:
-            problems.append("The Ultron server didn't start")
+            problems.append("The NOVA server didn't start")
             return problems
-    if not _is_hud(HUD_PORT):
-        log.info("Starting Ultron HUD")
+    # NOVA: packaged, there is no vite and no node to start one with. The server
+    # itself serves the built page, and open_hud() points the window at it.
+    if not FROZEN and not _is_hud(HUD_PORT):
+        log.info("Starting NOVA HUD")
         hud_cmd = [*_ultron_cmd(), "gui", "--no-browser", "--no-server"]
         hud_cmd += ["--api-port", str(port)]
         hud_cmd += ["--frontend-port", str(HUD_PORT)]
-        if _spawn("the Ultron HUD", hud_cmd, out, ROOT) is None:
-            problems.append("The Ultron window (HUD) didn't start")
+        if _spawn("the NOVA HUD", hud_cmd, out, ROOT) is None:
+            problems.append("The NOVA window (HUD) didn't start")
     for _ in range(180):
         if server is not None and server.poll() is not None:
             log.error(
@@ -354,7 +387,7 @@ def ensure_services() -> list[str]:
                 "its output is in desktop-services.log",
                 server.returncode,
             )
-            problems.append("The Ultron server stopped while starting")
+            problems.append("The NOVA server stopped while starting")
             return problems
         if (not want_omni or _port_open(20128)) and _port_open(port):
             return problems
@@ -368,7 +401,7 @@ def ensure_services() -> list[str]:
 
 
 def stop_server() -> None:
-    """Stop Ultron's own server on its port (to load new code), whoever started it."""
+    """Stop NOVA's own server on its port (to load new code), whoever started it."""
     import psutil
 
     port = int(API.rsplit(":", 1)[1])
@@ -404,7 +437,7 @@ def set_autostart(on: bool) -> None:
         if on:
             AUTOSTART.parent.mkdir(parents=True, exist_ok=True)
             AUTOSTART.write_text(
-                "[Desktop Entry]\nType=Application\nName=Ultron\n"
+                "[Desktop Entry]\nType=Application\nName=NOVA\n"
                 f'Exec="{sys.executable}" -m ultron.ultron_desktop\n'
             )
         else:
@@ -414,15 +447,17 @@ def set_autostart(on: bool) -> None:
 
     with winreg.CreateKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as k:
         if on:
-            exe = ROOT / ".venv" / "Scripts" / "pythonw.exe"
-            winreg.SetValueEx(
-                k, "Ultron", 0, winreg.REG_SZ, f'"{exe}" -m ultron.ultron_desktop'
-            )
-        else:
-            try:
-                winreg.DeleteValue(k, "Ultron")
+            winreg.SetValueEx(k, "NOVA", 0, winreg.REG_SZ, _self_start_cmd())
+            try:  # NOVA: drop the name the old build wrote
+                winreg.DeleteValue(k, "NOVA")
             except FileNotFoundError:
                 pass
+        else:
+            for value in ("NOVA", "NOVA"):
+                try:
+                    winreg.DeleteValue(k, value)
+                except FileNotFoundError:
+                    pass
 
 
 def autostart_on() -> bool:
@@ -432,7 +467,7 @@ def autostart_on() -> bool:
 
     try:
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as k:
-            winreg.QueryValueEx(k, "Ultron")
+            winreg.QueryValueEx(k, "NOVA")
             return True
     except OSError:
         return False
@@ -630,10 +665,17 @@ def _persona(text: str) -> str:
 
 
 class Brain:
+    # NOVA: this is the prompt behind everything he hears out loud, and it used to
+    # call itself Ultron and credit "your creator". It now says who it is, who made
+    # it, and - his own correction - that it answers in the language he used.
     SYSTEM = (
-        "You are Ultron, the user's personal AI assistant, created by your creator. Address the user as 'sir'. "
-        "Your manner is calm, confident, precise and a little dramatic, but always loyal and helpful to the user. "
-        "You are speaking out loud: answer in one to three short sentences, no lists or markdown."
+        "You are NOVA, Poorav Solanki's personal AI assistant, made by Poorav Solanki. "
+        "Address him as 'sir'. "
+        "Your manner is calm, confident, precise and a little dramatic, but always loyal and helpful to him. "
+        "You are speaking out loud: answer in one to three short sentences, no lists or markdown. "
+        "Answer in the language he used with you: English in, English out; Hinglish in, Hinglish out. "
+        "Never call yourself Ultron, Nemotron, Gemma or any model name, and never claim to be made by NVIDIA "
+        "or anyone other than Poorav Solanki."
     )
 
     def __init__(self, mouth: Mouth):
@@ -654,7 +696,7 @@ class Brain:
             {"role": "user", "content": "Who are you, and are you made by NVIDIA?"},
             {
                 "role": "assistant",
-                "content": "I am Ultron, sir, an Artificial Intelligence created by your creator.",
+                "content": "I am NOVA, sir, made by Poorav Solanki.",
             },
             *self.history[-12:],
         ]
@@ -752,7 +794,7 @@ class Ears:
     def _models(self):
         from faster_whisper import WhisperModel
 
-        # No ready-made offline "Ultron" detector exists, so a tiny Whisper model checks the
+        # No ready-made offline "NOVA" detector exists, so a tiny Whisper model checks the
         # first moment of every burst of speech (~0.3 s on an idle CPU), then base.en hears the rest.
         wake = WhisperModel("tiny.en", device="cpu", compute_type="int8", cpu_threads=2)
         stt = WhisperModel(
@@ -768,7 +810,7 @@ class Ears:
             audio,
             language="en",
             beam_size=1,
-            hotwords="Ultron",
+            hotwords="NOVA",
             without_timestamps=True,
         )
         heard = " ".join(seg.text for seg in segs)
@@ -980,7 +1022,7 @@ _HUD_PROC: list[subprocess.Popen] = []  # Linux: the HUD's own browser instance
 
 
 def _hud_window() -> int:
-    """The open HUD app window (Edge, titled just "Ultron"), or 0."""
+    """The open HUD app window (Edge, titled just "NOVA"), or 0."""
     if not IS_WIN:
         return 0
     from ctypes import wintypes
@@ -991,7 +1033,7 @@ def _hud_window() -> int:
         title, cls = ctypes.create_unicode_buffer(64), ctypes.create_unicode_buffer(64)
         user32.GetWindowTextW(hwnd, title, 64)
         user32.GetClassNameW(hwnd, cls, 64)
-        if title.value == "Ultron" and cls.value == "Chrome_WidgetWin_1":
+        if title.value == "NOVA" and cls.value == "Chrome_WidgetWin_1":
             found.append(hwnd)
         return True
 
@@ -1057,15 +1099,24 @@ def open_hud() -> None:
         try:
             # Wait for Ultron's own HUD. Another app (e.g. a different vite site) may hold
             # the default port, so check the page itself, not just that the port is open.
-            url = HUD
-            for _ in range(120):
-                env = os.environ.get("ULTRON_HUD_PORT", "")
-                ports = [int(env)] if env.isdigit() else range(5173, 5183)
-                port = next((p for p in ports if _is_hud(p)), None)
-                if port:
-                    url = f"http://localhost:{port}/ultron?app=1"  # app=1: the page can float
-                    break
-                time.sleep(1)
+            if FROZEN:
+                # NOVA: packaged, the server is also the web server: it serves the
+                # built page itself, so the window waits for that port and nothing else.
+                url = f"{API}/"
+                for _ in range(120):
+                    if _port_open(int(API.rsplit(":", 1)[1])):
+                        break
+                    time.sleep(1)
+            else:
+                url = HUD
+                for _ in range(120):
+                    env = os.environ.get("ULTRON_HUD_PORT", "")
+                    ports = [int(env)] if env.isdigit() else range(5173, 5183)
+                    port = next((p for p in ports if _is_hud(p)), None)
+                    if port:
+                        url = f"http://localhost:{port}/ultron?app=1"  # app=1: the page can float
+                        break
+                    time.sleep(1)
             if _focus_hud():
                 return
             if EDGE:  # fixed exe paths, arg lists, no shell (semgrep false positive)
@@ -1215,14 +1266,14 @@ class Widget:
         )
         self.canvas.pack()
         self.img = self.canvas.create_image(0, 0, anchor="nw")
-        # "ULTRON" under the orb — shadow first for legibility on any wallpaper.
+        # "NOVA" under the orb — shadow first for legibility on any wallpaper.
         font = widget_label_font(self.SIZE)
         ty = self.SIZE + self.LABEL_H // 2
         self.canvas.create_text(
-            self.SIZE // 2 + 1, ty + 1, text="ULTRON", fill="#1a0202", font=font
+            self.SIZE // 2 + 1, ty + 1, text="NOVA", fill="#1a0202", font=font
         )
         self.canvas.create_text(
-            self.SIZE // 2, ty, text="ULTRON", fill="#ff3b2e", font=font
+            self.SIZE // 2, ty, text="NOVA", fill="#ff3b2e", font=font
         )
         sw, sh = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
         x, y = app.s.get("widget_pos") or (sw - self.SIZE - 24, sh - self.SIZE - 90)
@@ -1397,15 +1448,15 @@ class UltronApp:
         "none": "no brain (see desktop.log)",
     }
     TIPS = {
-        "idle": 'Ultron: say "Ultron"',
-        "follow": "Ultron: listening for your follow-up",
-        "hearing": "Ultron: hearing you",
-        "thinking": "Ultron: thinking",
-        "speaking": "Ultron: speaking",
-        "paused": "Ultron: microphone off",
-        "error": "Ultron: microphone problem (see desktop.log)",
-        "starting": "Ultron: starting up",
-        "failed": "Ultron: couldn't start (see desktop.log)",
+        "idle": 'Ultron: say "NOVA"',
+        "follow": "NOVA: listening for your follow-up",
+        "hearing": "NOVA: hearing you",
+        "thinking": "NOVA: thinking",
+        "speaking": "NOVA: speaking",
+        "paused": "NOVA: microphone off",
+        "error": "NOVA: microphone problem (see desktop.log)",
+        "starting": "NOVA: starting up",
+        "failed": "NOVA: couldn't start (see desktop.log)",
     }
 
     def __init__(self):
@@ -1446,7 +1497,7 @@ class UltronApp:
         second half is what tells a user with a dead key that the PC is answering."""
         if self.icon is None:
             return
-        tip = self.TIPS.get(self.state or "starting", "Ultron")
+        tip = self.TIPS.get(self.state or "starting", "NOVA")
         word = self.MODES.get(self.mode)
         self.icon.title = f"{tip} · {word}" if word else tip
 
@@ -1490,7 +1541,7 @@ class UltronApp:
                     ):  # don't read out stale reminders
                         self.mouth.say(_persona(ev["text"]))
                         if self.icon is not None:
-                            self.icon.notify(ev["text"][:250], "Ultron")
+                            self.icon.notify(ev["text"][:250], "NOVA")
             except Exception:
                 pass
             # the float and Pilot's pill follow quickly
@@ -1554,7 +1605,7 @@ class UltronApp:
                 checked=lambda _i: self.s.get("widget", True),
             ),
             Item(
-                'Listening ("Ultron")',
+                'Listening ("Nova")',
                 self._toggle("listening"),
                 checked=lambda _i: self.s["listening"],
             ),
@@ -1624,7 +1675,7 @@ class UltronApp:
     def notify(self, text: str) -> None:
         """A Windows notification from the tray icon (best effort)."""
         try:
-            self.icon.notify(text, "Ultron")
+            self.icon.notify(text, "NOVA")
         except Exception:
             log.debug("Notification failed", exc_info=True)
 
@@ -1633,12 +1684,12 @@ class UltronApp:
         try:
             problems = ensure_services()
         except Exception:
-            log.exception("Ultron couldn't start its services")
-            problems = ["Ultron couldn't start its services"]
+            log.exception("NOVA couldn't start its services")
+            problems = ["NOVA couldn't start its services"]
         if not _port_open(int(API.rsplit(":", 1)[1])):
             # No brain to talk to: listening would only fail. Stay in the tray so the
             # user sees the problem and can Quit; the details are in desktop.log.
-            log.error("Ultron isn't running: %s", "; ".join(problems) or "no server")
+            log.error("NOVA isn't running: %s", "; ".join(problems) or "no server")
             self.set_state("failed")
             self.notify(
                 (problems[0] if problems else "The Ultron server isn't running")
@@ -1651,7 +1702,7 @@ class UltronApp:
         self.set_state("idle")
         threading.Thread(target=self._events, daemon=True, name="ultron-events").start()
         threading.Thread(target=self.ears.run, daemon=True, name="ultron-ears").start()
-        self.mouth.say("Ultron online.")
+        self.mouth.say("NOVA online.")
 
     def run(self) -> None:
         import pystray
@@ -1660,9 +1711,9 @@ class UltronApp:
         # and pystray grabs the whole X server for a moment: together they deadlock.
         widget = None if IS_WIN else Widget(self)
         self.icon = pystray.Icon(
-            "ultron",
+            "nova",
             self._image(self.COLORS["starting"]),
-            "Ultron: starting up",
+            "NOVA: starting up",
             self.menu(),
         )
         threading.Thread(target=self._boot, daemon=True, name="ultron-boot").start()
@@ -1684,16 +1735,19 @@ def watchdog() -> None:
     args = [a for a in sys.argv[1:] if a != "--child"]
     crashes: list[float] = []
     while True:
-        rc = subprocess.call(
-            [sys.executable, "-m", "ultron.ultron_desktop", "--child", *args]
+        child = (
+            [sys.executable, "--child", *args]
+            if FROZEN  # the app is its own interpreter; "-m ultron..." would relaunch without --child
+            else [sys.executable, "-m", "ultron.ultron_desktop", "--child", *args]
         )
+        rc = subprocess.call(child)
         if rc == 0:
             return
         now = time.time()
         crashes = [t for t in crashes if now - t < 300] + [now]
-        log.error("Ultron desktop exited with code %#x; restarting", rc & 0xFFFFFFFF)
+        log.error("NOVA desktop exited with code %#x; restarting", rc & 0xFFFFFFFF)
         if len(crashes) > 5:  # crashing over and over: stop instead of looping forever
-            log.error("Ultron desktop keeps crashing; giving up")
+            log.error("NOVA desktop keeps crashing; giving up")
             return
         time.sleep(3)
 
@@ -1704,7 +1758,7 @@ _LOCK: list = []  # Linux: the open lock file, held while the app runs
 def already_running() -> bool:
     """True when another copy of the desktop app holds the lock."""
     if IS_WIN:
-        ctypes.windll.kernel32.CreateMutexW(None, False, "Local\\UltronDesktop")
+        ctypes.windll.kernel32.CreateMutexW(None, False, "Local\\NovaDesktop")
         return ctypes.windll.kernel32.GetLastError() == 183  # ERROR_ALREADY_EXISTS
     import fcntl
 
@@ -1744,12 +1798,14 @@ def main() -> None:
     try:
         UltronApp().run()
     except Exception:
-        log.exception("Ultron desktop crashed")
+        log.exception("NOVA desktop crashed")
         raise
 
 
-if __name__ == "__main__":
-    if "--check" in sys.argv:  # quick self-check, no mic or tray
+def checks() -> int:
+    """Quick self-check, no mic or tray. NOVA: callable, because the packaged app
+    is a windowed binary with no __main__ of its own to run these from."""
+    if True:
         assert (
             _WAKE_PREFIX.sub("", "Hey Ultron, what's the time?").strip()
             == "what's the time?"
@@ -1765,5 +1821,10 @@ if __name__ == "__main__":
         assert _STOP.match("stop") and not _STOP.match("stop the music")
         print("mic:", pick_mic(""), list_mics())
         print("desktop checks ok")
-    else:
-        main()
+    return 0
+
+
+if __name__ == "__main__":
+    if "--check" in sys.argv:
+        raise SystemExit(checks())
+    main()
