@@ -41,6 +41,11 @@ jobs:
         with:
           node-version: '22'
 
+      # The lockfile was written by this npm; `npm ci` refuses or misbehaves under a
+      # different one. Dropping this step is what broke the first run of this pipeline.
+      - name: Use the reviewed npm toolchain
+        run: npm install --global npm@11.19.0
+
       - name: Install uv
         uses: astral-sh/setup-uv@v3
 
