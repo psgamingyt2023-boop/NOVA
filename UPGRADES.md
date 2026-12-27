@@ -117,3 +117,15 @@ looks. Numbered in the order they landed; nothing is added to make a number.
     hear me" is now a number instead of a guess.
 50. When no AI key is set, the chat window says so in a banner with an Add a key
     button, instead of only a line of small text at the top.
+51. Push-to-talk works: the hook failed with error 126 (ERROR_MOD_NOT_FOUND) because
+    ctypes assumed a 32-bit return for GetModuleHandleW, so on 64-bit Windows the module
+    handle was truncated and SetWindowsHookExW was given a handle naming no module.
+    Every signature the hook needs is now declared.
+52. A server that dies at startup is retried on another port before it is called a
+    failure, and the last lines of desktop-services.log go into the message instead of
+    only into a file.
+53. The frozen server writes every death to .openjarvis/server-crash.log with a
+    traceback (faulthandler included), so a startup crash names itself.
+54. If the port answers but is not NOVA (his old Ultron install), NOVA takes another
+    port instead of talking to the old brain and serving the old page.
+55. The app says "NOVA server" everywhere it used to say "Ultron server".

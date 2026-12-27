@@ -75,14 +75,64 @@ def self_check() -> int:
     return 0
 
 
+def _crash_log() -> "object | None":
+    """Open ~/.openjarvis/server-crash.log and make every death land in it.
+
+    NOVA: this server exited 1 on his machine and the only trace was a line in
+    desktop-services.log that did not survive a windowed start. A frozen app that
+    dies must leave the traceback somewhere durable, so the next failure names
+    itself instead of needing another round trip.
+    """
+    import faulthandler
+    import time
+    import traceback
+
+    try:
+        from ultron.core.paths import get_config_dir
+
+        path = get_config_dir() / "server-crash.log"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fh = open(path, "a", buffering=1, encoding="utf-8")  # noqa: SIM115 - lives for the process
+    except Exception:  # noqa: BLE001
+        return None
+    fh.write(f"\n=== NOVA server starting {time.strftime('%Y-%m-%dT%H:%M:%S')} "
+             f"argv={sys.argv[1:]}\n")
+    try:
+        faulthandler.enable(file=fh, all_threads=True)
+    except Exception:  # noqa: BLE001
+        pass
+
+    def hook(exc_type, exc, tb):  # noqa: ANN001
+        fh.write(f"\n--- uncaught {time.strftime('%Y-%m-%dT%H:%M:%S')}\n")
+        traceback.print_exception(exc_type, exc, tb, file=fh)
+        try:
+            sys.__excepthook__(exc_type, exc, tb)
+        except Exception:  # noqa: BLE001
+            pass
+
+    sys.excepthook = hook
+    return fh
+
+
 def main() -> int:
     if "--self-check" in sys.argv[1:]:
         return self_check()
+    fh = _crash_log()
     from ultron.cli import main as cli
 
     # ultron.cli.main() is the console-script entry point: it reads sys.argv itself,
     # so the arguments the app passes ("serve --port 8000") arrive unchanged.
-    cli()
+    try:
+        cli()
+    except SystemExit:
+        raise
+    except BaseException:  # noqa: BLE001 - log it, then exit the way it would have
+        import traceback
+
+        if fh is not None:
+            traceback.print_exc(file=fh)
+        traceback.print_exc()
+        return 1
     return 0
 
 

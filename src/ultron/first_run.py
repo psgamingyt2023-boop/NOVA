@@ -67,14 +67,24 @@ def _provider_key_names() -> tuple[str, ...]:
 
 
 def import_legacy_keys() -> Path | None:
+    """Never raises: a keys import must not be able to stop the app from starting."""
     """Copy provider keys from an older install's keys file when ours has none.
 
     NOVA: he had Ultron set up with a working NVIDIA key. After the rename the keys
     lived in the old folder, so NOVA saw no provider and fell back to a local brain
     that is not installed. Returns the file the keys came from, or None.
     """
+    try:
+        return _import_legacy_keys()
+    except Exception:  # noqa: BLE001 - startup safety beats a copied key
+        return None
+
+
+def _import_legacy_keys() -> Path | None:
     mine = read_keys()
     if any((mine.get(k) or "").strip() for k in _provider_key_names()):
+        return None
+    if os.environ.get("NOVA_NO_LEGACY_KEYS", "").strip() in ("1", "true", "yes"):
         return None
     for path in legacy_keys_files():
         theirs = read_keys(path)
@@ -156,8 +166,13 @@ def read_keys(path: Path | None = None) -> dict[str, str]:
     values: dict[str, str] = {}
     try:
         text = path.read_text(encoding="utf-8-sig")
-    except OSError:
-        return values
+    except (OSError, UnicodeDecodeError):
+        # NOVA: an older install's file may be UTF-16 (written by PowerShell), and a
+        # decode error is not an OSError, so it used to escape and take startup with it.
+        try:
+            text = path.read_text(encoding="utf-16")
+        except (OSError, UnicodeDecodeError):
+            return values
     for raw in text.splitlines():
         line = raw.strip()
         if line and not line.startswith("#") and "=" in line:

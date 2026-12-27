@@ -181,6 +181,15 @@ def _is_ultron(port: int) -> bool:
         return False
 
 
+def _is_nova(port: int) -> bool:
+    """Whether the server on this port is NOVA (not his old Ultron install)."""
+    try:
+        d = httpx.get(f"http://127.0.0.1:{port}/v1/version", timeout=2).json()
+        return isinstance(d, dict) and str(d.get("product", "")) == "NOVA"
+    except (httpx.HTTPError, ValueError, TypeError):
+        return False
+
+
 def _is_hud(port: int) -> bool:
     try:
         return (
@@ -473,15 +482,46 @@ def ensure_services() -> list[str]:
     # The server runs straight from NOVA's own Python: `ultron gui` would start it
     # through `uv`, which isn't installed everywhere ("uv is required"), so the HUD
     # alone goes through `ultron gui --no-server`.
+    if _port_open(port) and not _is_nova(port):
+        # Something else answers there - his old Ultron install is the likely one. Using
+        # it would serve an old page and an old brain, which looks exactly like "the
+        # update changed nothing".
+        log.warning("Port %d answers, but not as NOVA; using another port", port)
+        port = _pick_port(port + 1, _is_ultron, "ULTRON_API_PORT")
+        API = f"http://127.0.0.1:{port}"
+
     server = None
     if not _port_open(port):
-        log.info("Starting the NOVA server")
-        server = _spawn(
-            "the NOVA server",
-            [*_ultron_cmd(), "serve", "--port", str(port)],
-            out,
-            WORK_DIR if FROZEN else ROOT,
-        )
+        # NOVA: a server that dies within a second or two is usually a port that was
+        # taken between the check and the bind (a leftover server from an earlier run,
+        # his old install still holding 8000). Try again on another port before
+        # calling it a failure, and keep every attempt in the log.
+        for attempt in range(3):
+            log.info("Starting the NOVA server on port %d (attempt %d)", port, attempt + 1)
+            server = _spawn(
+                "the NOVA server",
+                [*_ultron_cmd(), "serve", "--port", str(port)],
+                out,
+                WORK_DIR if FROZEN else ROOT,
+            )
+            if server is None:
+                break
+            for _ in range(8):  # up to eight seconds to either answer or die
+                if server.poll() is not None:
+                    break
+                if _port_open(port):
+                    break
+                time.sleep(1)
+            if server.poll() is None:
+                break
+            log.error(
+                "The NOVA server exited %s on port %d. Last lines:\n%s",
+                server.returncode,
+                port,
+                _services_tail(),
+            )
+            port = _pick_port(port + 1, _is_ultron, "ULTRON_API_PORT")
+            API = f"http://127.0.0.1:{port}"
         if server is None:
             problems.append("The NOVA server didn't start")
             return problems
@@ -496,22 +536,35 @@ def ensure_services() -> list[str]:
             problems.append("The NOVA window (HUD) didn't start")
     for _ in range(180):
         if server is not None and server.poll() is not None:
+            tail = _services_tail()
             log.error(
-                "The Ultron server stopped while starting (exit code %s); "
-                "its output is in desktop-services.log",
+                "The NOVA server stopped while starting (exit code %s). Last lines:\n%s",
                 server.returncode,
+                tail,
             )
-            problems.append("The NOVA server stopped while starting")
+            problems.append(
+                "The NOVA server stopped while starting (exit code "
+                f"{server.returncode}). {tail.splitlines()[-1] if tail else 'See desktop-services.log'}"
+            )
             return problems
         if (not want_omni or _port_open(20128)) and _port_open(port):
             return problems
         time.sleep(1)
     log.warning("Services did not come up in time")
     if not _port_open(port):
-        problems.append("The Ultron server didn't come up within 3 minutes")
+        problems.append("The NOVA server didn't come up within 3 minutes")
     else:
         problems.append("OmniRoute didn't come up within 3 minutes")
     return problems
+
+
+def _services_tail(lines: int = 12) -> str:
+    """The end of desktop-services.log: what the server said before it stopped."""
+    try:
+        text = (HOME_DIR / "desktop-services.log").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+    return "\n".join(text.strip().splitlines()[-lines:])
 
 
 def stop_server() -> None:
@@ -1645,6 +1698,7 @@ class Widget:
 
 # -- updates ------------------------------------------------------------------------------------
 
+SAFE_MODE = False  # --safe: the steps added after v1.1.36 are off
 UPDATE: dict = {}  # the release found by the last check, if any
 _UPDATE_RESULT = ""  # what the last update left behind, said once the tray exists
 
@@ -1843,6 +1897,26 @@ class PushToTalk(threading.Thread):
 
         user32 = ctypes.WinDLL("user32", use_last_error=True)
         kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        # NOVA: this is why push-to-talk never worked (error 126, ERROR_MOD_NOT_FOUND).
+        # ctypes assumes a C int for an undeclared return type, so on 64-bit Windows the
+        # module handle came back truncated, SetWindowsHookExW was handed a handle that
+        # names no module, and it refused. Every signature it needs is declared here.
+        kernel32.GetModuleHandleW.restype = wintypes.HMODULE
+        kernel32.GetModuleHandleW.argtypes = [wintypes.LPCWSTR]
+        user32.SetWindowsHookExW.restype = wintypes.HHOOK
+        user32.SetWindowsHookExW.argtypes = [
+            ctypes.c_int,
+            ctypes.c_void_p,
+            wintypes.HMODULE,
+            wintypes.DWORD,
+        ]
+        user32.CallNextHookEx.restype = ctypes.c_ssize_t
+        user32.CallNextHookEx.argtypes = [
+            wintypes.HHOOK,
+            ctypes.c_int,
+            wintypes.WPARAM,
+            wintypes.LPARAM,
+        ]
         WH_KEYBOARD_LL = 13
         DOWN, UP = (0x100, 0x104), (0x101, 0x105)  # key, system key (Alt arrives as one)
         HOOKPROC = ctypes.WINFUNCTYPE(
@@ -2082,6 +2156,8 @@ class UltronApp:
                 # NOVA: Settings > "Learn my voice" asks for the window through this file,
                 # because a Tk window cannot be made on this thread.
                 try:
+                    if SAFE_MODE:
+                        raise OSError("safe mode")
                     stamp = (HOME_DIR / "voice-learn.request").stat().st_mtime
                     if not hasattr(self, "voice_asked"):
                         self.voice_asked = stamp  # an old request must not pop up at launch
@@ -2092,6 +2168,8 @@ class UltronApp:
                     pass
                 # NOVA: Settings > Your voice asks for a microphone test the same way.
                 try:
+                    if SAFE_MODE:
+                        raise OSError("safe mode")
                     req = HOME_DIR / "mic-test.request"
                     if req.exists():
                         if not hasattr(self, "mic_asked"):
@@ -2108,6 +2186,8 @@ class UltronApp:
                 # NOVA: Settings > Updates asks for the update through this file, the
                 # same way Settings asks for the voice window.
                 try:
+                    if SAFE_MODE:
+                        raise OSError("safe mode")
                     req = HOME_DIR / "update.request"
                     if req.stat().st_mtime > getattr(self, "update_asked", 0):
                         if not hasattr(self, "update_asked"):
@@ -2446,7 +2526,57 @@ def already_running() -> bool:
     return False
 
 
+def fatal() -> None:
+    """Say why NOVA could not start, in a window and in the log.
+
+    NOVA: a startup that dies in a windowed app dies silently - no console, nothing to
+    read, and he is left with "it stops with an error". Whatever the cause, this puts
+    it on the screen and in desktop.log, and leaves the full traceback in
+    startup-error.txt beside the settings.
+    """
+    import traceback
+
+    text = traceback.format_exc()
+    try:
+        log.error("NOVA could not start:\n%s", text)
+    except Exception:  # noqa: BLE001
+        pass
+    tail = "\n".join(text.strip().splitlines()[-12:])
+    where = HOME_DIR / "startup-error.txt"
+    try:
+        where.write_text(text, encoding="utf-8")
+    except Exception:  # noqa: BLE001
+        pass
+    body = f"NOVA could not start.\n\n{tail[:900]}\n\nFull detail: {where}"
+    if IS_WIN:
+        try:
+            ctypes.windll.user32.MessageBoxW(None, body, "NOVA", 0x10)
+            return
+        except Exception:  # noqa: BLE001
+            pass
+    try:
+        import tkinter as tk
+        from tkinter import messagebox
+
+        root = tk.Tk()
+        root.withdraw()
+        messagebox.showerror("NOVA could not start", body)
+        root.destroy()
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def main() -> None:
+    try:
+        _main()
+    except SystemExit:
+        raise
+    except BaseException:  # noqa: BLE001 - never die without saying why
+        fatal()
+        raise
+
+
+def _main() -> None:
     HOME_DIR.mkdir(exist_ok=True)
     # NOVA: the log is what diagnoses his machine, so it must not grow until it is
     # useless: two files, 4 MB each, oldest discarded.
@@ -2497,6 +2627,13 @@ def main() -> None:
         ctypes.windll.shcore.SetProcessDpiAwareness(2)
     except Exception:
         pass
+    # NOVA: --safe exists so a startup problem can be survived instead of argued with.
+    # It turns off the steps added after v1.1.36 (the legacy key import and the
+    # request-file handshakes) and nothing else.
+    if "--safe" in sys.argv:
+        os.environ["NOVA_NO_LEGACY_KEYS"] = "1"
+        globals()["SAFE_MODE"] = True
+        log.warning("Starting in safe mode: legacy key import and request files are off")
     load_env()
     if "--learn-voice" in sys.argv:
         learn_voice()
