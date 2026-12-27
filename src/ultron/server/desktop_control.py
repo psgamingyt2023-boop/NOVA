@@ -1068,8 +1068,16 @@ def _scroll(win: Any, args: dict[str, Any]) -> Any:
             return f"Windows wouldn't let me focus {win.Name}."
         r = win.BoundingRectangle
         x, y = (r.left + r.right) // 2, (r.top + r.bottom) // 2
+    # NOVA: a scroll that moved nothing used to be reported as a scroll.
+    before = [] if GLIDE else [e.name for e in _snapshot(win)]
     scroll(x, y, direction, steps)
-    return f"Scrolled {direction} in {win.Name}."
+    moved: bool | None = None
+    if not GLIDE:
+        time.sleep(0.3)
+        moved = [e.name for e in _snapshot(win, fresh=True)] != before
+    from ultron.server.typing_check import scroll_message
+
+    return scroll_message(direction, win.Name, moved)
 
 
 def _dialogs(win: Any) -> set[str]:

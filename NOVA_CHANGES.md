@@ -41,7 +41,7 @@ Every file listed here carries a notice at the top saying it was changed for NOV
 | `tests/test_nova_open_site_verifies.py` | New: three tests for the site-open check |
 | `src/ultron/server/typing_check.py` | New: judges whether the text NOVA typed reached the field, whether a saved click point still holds the control it was chosen for, and what to say about each - anything it cannot read is not called a failure |
 | `src/ultron/server/desktop_control.py` | Also: typing reads the focused field afterwards and says plainly when the text is not there, instead of always reporting "Typed into X" |
-| `tests/test_nova_typed_check.py` | New: five tests for that judgement |
+| `tests/test_nova_typed_check.py` | New: ten tests - typing, stale click points and scrolling |
 | `src/ultron/server/pc_control.py` | Opening an app now waits up to 8 seconds for its window and answers with what it saw; if nothing comes up it says so instead of claiming it opened |
 | `src/ultron/server/desktop_control.py` | Added `visible_windows()` so that launch check has something to look at |
 | `tests/test_nova_open_app_verifies.py` | New: four tests - the window's title is reported, a missing window is said plainly, a differently named window still counts, and a machine that cannot be checked keeps the old answer |

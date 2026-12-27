@@ -55,3 +55,18 @@ def test_an_unreadable_point_is_not_treated_as_a_change():
     assert stale_target("Send", None) is None
     assert stale_target("Send", "") is None
     assert stale_target("", "Anything") is None
+
+
+def test_a_scroll_that_moved_nothing_says_so():
+    from ultron.server.typing_check import scroll_message
+
+    said = scroll_message("down", "Edge", False)
+    assert "nothing moved" in said
+    assert "Scrolled down in Edge" in said
+
+
+def test_a_scroll_that_moved_is_reported_plainly():
+    from ultron.server.typing_check import scroll_message
+
+    assert scroll_message("down", "Edge", True) == "Scrolled down in Edge."
+    assert scroll_message("up", "Notepad", None) == "Scrolled up in Notepad."

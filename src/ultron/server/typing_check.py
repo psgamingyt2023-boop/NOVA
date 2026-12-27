@@ -55,3 +55,17 @@ def stale_target(name: str, under: str | None) -> str | None:
         f"“{name}” is no longer where I saw it - “{under}” is there now. "
         "Ask me to look again rather than clicking the wrong thing."
     )
+
+
+def scroll_message(direction: str, where: str, moved: bool | None) -> str:
+    """What to say after scrolling. NOVA: it used to claim the scroll happened.
+
+    *moved* is True when the window's contents changed, False when they did not, and
+    None when the window could not be read (or the check was skipped).
+    """
+    if moved is False:
+        return (
+            f"Scrolled {direction} in {where}, but nothing moved - it may already be at "
+            "the end, or there is nothing to scroll there."
+        )
+    return f"Scrolled {direction} in {where}."
