@@ -279,6 +279,20 @@ def ensure_ollama(url: str, enabled: bool, out) -> str | None:  # noqa: ANN001
     return None
 
 
+def _ask_key_elsewhere() -> None:
+    """Open the key window in its own process: Tk must run on the main thread, and
+    the tray's thread is not it."""
+    cmd = (
+        [sys.executable, "--ask-key"]
+        if FROZEN
+        else [sys.executable, "-m", "ultron.ultron_desktop", "--ask-key"]
+    )
+    try:
+        subprocess.Popen(cmd, creationflags=NOWIN)  # nosemgrep
+    except OSError:
+        log.exception("Could not open the key window")
+
+
 def _ultron_cmd() -> list[str]:
     """Runs NOVA's server: never ultron.exe, which Smart App Control blocks (#46).
     Windows keeps its fixed venv path; elsewhere the running interpreter is the venv's.
@@ -1467,6 +1481,98 @@ class Widget:
         self.root.mainloop()
 
 
+# -- the AI key ---------------------------------------------------------------------------------
+
+
+def have_ai_key() -> bool:
+    """Whether any provider key is set in cloud-keys.env.
+
+    NOVA: this is the question that was never asked. The console setup asked it,
+    and a windowed app has no console, so on his machine NOVA answered on the
+    local model - slow - and never said why.
+    """
+    try:
+        keys = first_run.read_keys()
+    except Exception:
+        return False
+    return any((keys.get(name) or "").strip() for name in first_run.key_names())
+
+
+def ask_for_key() -> str:
+    """A small window that asks for the NVIDIA key and saves it. Returns the key
+    it saved, or "" if he chose to carry on without one."""
+    import tkinter as tk
+    from tkinter import ttk
+
+    from ultron.server.ultron_brain import PROVIDERS
+
+    _base, key_name, _model = PROVIDERS["nvidia"]
+    root = tk.Tk()
+    root.title("NOVA needs an AI key")
+    root.geometry("520x260")
+    root.resizable(False, False)
+    try:  # keep it in front of the browser window NOVA opens
+        root.attributes("-topmost", True)
+    except Exception:
+        pass
+    saved: list[str] = []
+
+    ttk.Label(
+        root,
+        text="NOVA answers with NVIDIA's Nemotron, which is free.\n"
+        "It needs a key from build.nvidia.com - sign in, then Create API Key.\n"
+        "The key starts with nvapi-. It stays on this PC, in .openjarvis.",
+        justify="left",
+        padding=14,
+    ).pack(anchor="w")
+    link = ttk.Label(
+        root,
+        text="Open build.nvidia.com",
+        foreground="#0a58ca",
+        cursor="hand2",
+        padding=(14, 0),
+    )
+    link.pack(anchor="w")
+    link.bind("<Button-1>", lambda _e: webbrowser.open("https://build.nvidia.com"))
+    entry = ttk.Entry(root, width=54, show="\u2022")
+    entry.pack(padx=14, pady=(10, 4), anchor="w")
+    entry.focus_set()
+    note = ttk.Label(root, text="", padding=(14, 0), foreground="#b00020")
+    note.pack(anchor="w")
+
+    def save() -> None:
+        key = entry.get().strip()
+        if not key:
+            note.configure(text="Paste the key first, or choose the local model below.")
+            return
+        if not key.startswith("nvapi-"):
+            note.configure(text="That does not look like an NVIDIA key (it starts with nvapi-).")
+            return
+        try:
+            values = first_run.read_keys()
+            values["ULTRON_PROVIDER"] = "nvidia"
+            values[key_name] = key
+            first_run.write_keys(values)
+        except Exception as exc:  # noqa: BLE001 - say it in the window
+            note.configure(text=f"Could not save it: {exc}")
+            return
+        saved.append(key)
+        root.destroy()
+
+    def later() -> None:
+        root.destroy()
+
+    buttons = ttk.Frame(root, padding=14)
+    buttons.pack(fill="x", side="bottom")
+    ttk.Button(buttons, text="Save and start", command=save).pack(side="right")
+    ttk.Button(buttons, text="Use the local model for now", command=later).pack(
+        side="right", padx=8
+    )
+    root.bind("<Return>", lambda _e: save())
+    root.mainloop()
+    return saved[0] if saved else ""
+
+
 # -- push to talk -------------------------------------------------------------------------------
 
 
@@ -1758,6 +1864,11 @@ class UltronApp:
                 checked=lambda _i: self.s["listening"],
             ),
             Item(
+                "Set the AI key…" if not have_ai_key() else "AI key is set",
+                lambda *_: _ask_key_elsewhere(),
+                enabled=not have_ai_key(),
+            ),
+            Item(
                 lambda _i: "Push to talk: hold "
                 + (self.s.get("ptt_key") or "off (choose a key)"),
                 pystray.Menu(
@@ -1966,6 +2077,11 @@ def main() -> None:
     except Exception:
         pass
     load_env()
+    # NOVA: the first thing he should see if NOVA has no brain to think with.
+    if "--ask-key" in sys.argv or not have_ai_key():
+        ask_for_key()
+        if "--ask-key" in sys.argv:
+            return  # the running NOVA picks the key up when he starts it again
     open_hud()  # always show the window with the orb, also after a restart
     try:
         UltronApp().run()
