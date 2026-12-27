@@ -1646,6 +1646,7 @@ class Widget:
 # -- updates ------------------------------------------------------------------------------------
 
 UPDATE: dict = {}  # the release found by the last check, if any
+_UPDATE_RESULT = ""  # what the last update left behind, said once the tray exists
 
 
 def _update_now(app: "UltronApp") -> None:
@@ -1670,8 +1671,17 @@ def _update_now(app: "UltronApp") -> None:
             (found.get("sha256") or "")[:12],
         )
         app.notify(f"Downloading NOVA {found['version']} ({found['size'] // 2**20} MB)…")
+        last = [-1]
+
+        def progress(done: int, total: int) -> None:
+            pct = int(done * 100 / total) if total else 0
+            if pct >= last[0] + 20:  # every fifth: a notification per percent is spam
+                last[0] = pct
+                log.warning("Update: downloaded %d%% of %s", pct, found["version"])
+                app.notify(f"Downloading NOVA {found['version']}: {pct}%")
+
         try:
-            setup = self_update.download(found)
+            setup = self_update.download(found, progress=progress)
         except Exception as exc:  # noqa: BLE001 - say it, do not update badly
             log.exception("Update: download failed")
             app.notify(f"The update could not be downloaded: {exc}")
@@ -1679,10 +1689,19 @@ def _update_now(app: "UltronApp") -> None:
         log.warning("Update: downloaded and verified %s", setup)
         app.notify(f"NOVA {found['version']} is verified. Installing and restarting.")
         try:
-            self_update.install_and_restart(setup)
+            self_update.install_and_restart(setup, found["version"])
         except Exception as exc:  # noqa: BLE001
             log.exception("Update: could not start the installer")
             app.notify(f"The installer could not start: {exc}")
+            return
+        # The process is about to end. If it is still here in 25 s, the handover
+        # never happened, and that has to be said instead of a spinner that sits.
+        time.sleep(25)
+        log.error("Update: still running 25 s after asking the installer to take over")
+        app.notify(
+            "The update did not take over. NOVA is still on the old version; "
+            "the log is in .openjarvis\\update.log"
+        )
 
     threading.Thread(target=work, daemon=True, name="nova-update").start()
 
@@ -2262,6 +2281,9 @@ class UltronApp:
 
     def _boot(self) -> None:
         self.set_state("starting")
+        if _UPDATE_RESULT:
+            word = "installed" if _UPDATE_RESULT.startswith("ok") else "did not install"
+            self.notify(f"The last NOVA update {word}: {_UPDATE_RESULT}")
         try:
             problems = ensure_services()
         except Exception:
@@ -2382,6 +2404,18 @@ def main() -> None:
         "present" if have_ai_key() else "MISSING",
         KEYS,
     )
+    # NOVA: the window shows the version it is rendering; this is the app's own, so a
+    # window serving an old page can be seen as a disagreement instead of guessed at.
+    try:
+        from ultron import self_update as _su
+
+        (HOME_DIR / "desktop-version").write_text(_su.current_version(), encoding="utf-8")
+        global _UPDATE_RESULT
+        _UPDATE_RESULT = _su.read_result()
+        if _UPDATE_RESULT:
+            log.warning("Update result from last run: %s", _UPDATE_RESULT)
+    except Exception:  # noqa: BLE001 - never stop the app for a version string
+        log.debug("Could not publish the desktop version", exc_info=True)
     if ("--ask-key" in sys.argv or not have_ai_key()) and "--child" in sys.argv:
         ask_for_key()
     # One copy only (a second one would answer every question twice).

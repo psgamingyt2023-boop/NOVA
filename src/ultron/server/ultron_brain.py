@@ -2866,9 +2866,21 @@ def nova_version() -> dict:
     """Which NOVA this is. NOVA: so "it still does not ask for the key" can be
     settled by looking at the build instead of guessing at it."""
     try:
+        from ultron.core.paths import get_config_dir
         from ultron.self_update import current_version
 
-        return {"version": current_version(), "product": "NOVA"}
+        desktop = ""
+        try:
+            desktop = (get_config_dir() / "desktop-version").read_text(encoding="utf-8").strip()
+        except OSError:
+            pass
+        # NOVA: "window" is what the page is served by, "desktop" is the app that is
+        # running. They disagree exactly when the window is showing an old build.
+        return {
+            "version": current_version(),
+            "desktop": desktop,
+            "product": "NOVA",
+        }
     except Exception:  # noqa: BLE001
         return {"version": "unknown", "product": "NOVA"}
 

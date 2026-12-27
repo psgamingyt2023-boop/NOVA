@@ -104,7 +104,7 @@ def find_update(timeout: float = 20.0) -> dict | None:
     return best
 
 
-def download(update: dict, folder: Path | None = None) -> Path:
+def download(update: dict, folder: Path | None = None, progress=None) -> Path:
     """Fetch the installer and prove it is the file GitHub described.
 
     Raises RuntimeError when the bytes do not match, so a corrupted or truncated
@@ -125,6 +125,11 @@ def download(update: dict, folder: Path | None = None) -> Path:
             digest.update(chunk)
             fh.write(chunk)
             got += len(chunk)
+            if progress is not None:
+                try:
+                    progress(got, int(update.get("size") or 0))
+                except Exception:  # noqa: BLE001 - a progress callback must never stop a download
+                    pass
     if update.get("size") and got != update["size"]:
         part.unlink(missing_ok=True)
         raise RuntimeError(f"download is {got} bytes, expected {update['size']}")
@@ -135,38 +140,157 @@ def download(update: dict, folder: Path | None = None) -> Path:
     return target
 
 
-def install_and_restart(setup: Path) -> None:
-    """Run the installer silently once NOVA has exited, then start NOVA again.
+def _install_dir() -> Path:
+    """Where NOVA is installed: the registry value the installer writes, else beside us."""
+    try:
+        import winreg
 
-    The installer cannot replace a program that is running, so this hands the work
-    to a small batch file that waits for this process to end, installs, and starts
-    NOVA. The batch deletes itself.
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\NOVA") as key:
+            value, _ = winreg.QueryValueEx(key, "InstallDir")
+            if value:
+                return Path(str(value))
+    except Exception:  # noqa: BLE001 - not Windows, or nothing installed yet
+        pass
+    return Path(sys.executable).resolve().parent
+
+
+def installed_version(folder: Path | None = None) -> str:
+    """The tag in the BUILD.txt of the installed copy, or "" when there is none."""
+    folder = folder or _install_dir()
+    for name in ("BUILD.txt", "backend/BUILD.txt"):
+        try:
+            for line in (folder / name).read_text(encoding="utf-8").splitlines():
+                if line.startswith("tag="):
+                    return line.split("=", 1)[1].strip().lstrip("v")
+        except OSError:
+            continue
+    return ""
+
+
+def update_log() -> Path:
+    from ultron.core.paths import get_config_dir
+
+    return get_config_dir() / "update.log"
+
+
+def install_and_restart(setup: Path, version: str = "") -> None:
+    """Run the installer once NOVA has exited, prove the version changed, start NOVA.
+
+    NOVA: the first version of this guessed. It killed the app, slept three seconds
+    with `timeout` (which fails outright when its input is redirected, as it is in a
+    detached process), ran the installer and started the app again without ever
+    checking what had been installed. When it stopped halfway he saw "updating" and
+    nothing else, with no way to tell where it stopped. Now every step is written to
+    ~/.openjarvis/update.log with a timestamp and an exit code, the installed
+    BUILD.txt is compared against the version that was downloaded, and the result is
+    left in update-result.txt for the next start to read out to him.
     """
     exe = Path(sys.executable).resolve()
-    script = Path(tempfile.gettempdir()) / "NOVA-update" / "apply-update.cmd"
-    script.parent.mkdir(parents=True, exist_ok=True)
-    script.write_text(
-        "@echo off\r\n"
-        # Wait for NOVA to really be gone: the installer cannot replace a file
-        # that is still open, and a half-replaced install is exactly what this
-        # must never produce.
-        "taskkill /IM NOVA.exe /F >nul 2>&1\r\n"
-        "taskkill /IM nova-server.exe /F >nul 2>&1\r\n"
-        "timeout /t 3 /nobreak >nul\r\n"
-        f'start "" /wait "{setup}" /S\r\n'
-        f'start "" "{exe}"\r\n'
-        'del "%~f0"\r\n',
-        encoding="utf-8",
-    )
+    folder = Path(tempfile.gettempdir()) / "NOVA-update"
+    folder.mkdir(parents=True, exist_ok=True)
+    script = folder / "apply-update.cmd"
+    from ultron.core.paths import get_config_dir
+
+    log_path = update_log()
+    result_path = get_config_dir() / "update-result.txt"
+    target = version or setup.name
+    # A .cmd written as UTF-8 with a BOM breaks the first line ("@echo off" becomes a
+    # bad command). ASCII-only, no BOM, CRLF.
+    lines = [
+        "@echo off",
+        "setlocal",
+        f'set "LOG={log_path}"',
+        f'set "RES={result_path}"',
+        f'set "SETUP={setup}"',
+        f'set "EXE={exe}"',
+        f'set "WANT={target}"',
+        'echo [%DATE% %TIME%] update to %WANT% started >> "%LOG%"',
+        "rem Wait for NOVA to really be gone. ping, not timeout: timeout refuses to run",
+        "rem when its input is redirected, which is how this script is started.",
+        "set /a n=0",
+        ":waitapp",
+        'tasklist /FI "IMAGENAME eq NOVA.exe" 2>nul | find /I "NOVA.exe" >nul',
+        "if errorlevel 1 goto waitserver",
+        "set /a n+=1",
+        "if %n% GEQ 30 goto kill",
+        "ping -n 2 127.0.0.1 >nul",
+        "goto waitapp",
+        ":kill",
+        'echo [%DATE% %TIME%] NOVA still running after 30s; ending it >> "%LOG%"',
+        "taskkill /IM NOVA.exe /F >nul 2>&1",
+        ":waitserver",
+        "set /a m=0",
+        ":waitsrv",
+        'tasklist /FI "IMAGENAME eq nova-server.exe" 2>nul | find /I "nova-server.exe" >nul',
+        "if errorlevel 1 goto install",
+        "set /a m+=1",
+        "if %m% GEQ 15 goto killsrv",
+        "ping -n 2 127.0.0.1 >nul",
+        "goto waitsrv",
+        ":killsrv",
+        "taskkill /IM nova-server.exe /F >nul 2>&1",
+        ":install",
+        'echo [%DATE% %TIME%] running the installer >> "%LOG%"',
+        'start "" /wait "%SETUP%" /S',
+        'echo [%DATE% %TIME%] installer exit code %ERRORLEVEL% >> "%LOG%"',
+        "rem Give the installer a moment to finish writing, then look at what is installed.",
+        "ping -n 4 127.0.0.1 >nul",
+        "rem Where it was installed: the registry value the installer wrote, else the default.",
+        'set "DIR=%LOCALAPPDATA%\\Programs\\NOVA"',
+        'for /f "tokens=2,*" %%%%a in (\'reg query "HKCU\\Software\\NOVA" /v InstallDir 2^>nul ^| find /I "InstallDir"\') do set "DIR=%%%%b"',
+        'findstr /B /C:"tag=v%WANT%" "%DIR%\\BUILD.txt" >nul 2>&1',
+        "if not errorlevel 1 goto ok",
+        'findstr /B /C:"tag=v%WANT%" "%DIR%\\backend\\BUILD.txt" >nul 2>&1',
+        "if not errorlevel 1 goto ok",
+        'echo [%DATE% %TIME%] FAILED: the installed build is not v%WANT% >> "%LOG%"',
+        '> "%RES%" echo failed %WANT%',
+        "goto startapp",
+        ":ok",
+        'echo [%DATE% %TIME%] OK: v%WANT% is installed >> "%LOG%"',
+        '> "%RES%" echo ok %WANT%',
+        ":startapp",
+        "rem Start NOVA again either way: never leave him without the app.",
+        'echo [%DATE% %TIME%] starting NOVA >> "%LOG%"',
+        'start "" "%EXE%"',
+        'del "%~f0"',
+    ]
+    script.write_text("\r\n".join(lines) + "\r\n", encoding="ascii", errors="replace")
+    # A pending marker the next start reads even if the script never finishes.
+    try:
+        result_path.unlink(missing_ok=True)
+    except OSError:
+        pass
     subprocess.Popen(  # noqa: S603 - our own script, no user input
         ["cmd", "/c", str(script)],
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)
         | getattr(subprocess, "DETACHED_PROCESS", 0),
         close_fds=True,
     )
-    logger.info("Installing NOVA %s and restarting", setup.name)
+    logger.warning("Update: installer started for %s (log: %s)", target, log_path)
     time.sleep(0.5)
     os._exit(0)  # no Python cleanup: the tray, mic and audio threads hold native state
 
 
-__all__ = ["current_version", "find_update", "download", "install_and_restart", "newer"]
+def read_result() -> str:
+    """What the last update left behind, one line, or "" when there is nothing."""
+    from ultron.core.paths import get_config_dir
+
+    path = get_config_dir() / "update-result.txt"
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace").strip()
+        path.unlink(missing_ok=True)
+        return text
+    except OSError:
+        return ""
+
+
+__all__ = [
+    "current_version",
+    "find_update",
+    "download",
+    "install_and_restart",
+    "installed_version",
+    "read_result",
+    "update_log",
+    "newer",
+]

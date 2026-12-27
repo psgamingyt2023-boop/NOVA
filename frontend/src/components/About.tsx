@@ -4,26 +4,27 @@ import { useEffect, useState } from 'react';
 import { AUTHOR, PRODUCT, UPSTREAM } from '../lib/authorship';
 
 /** NOVA: which build this page is describing, asked of the server it is talking to. */
-function useVersion(): string {
-  const [version, setVersion] = useState('');
+function useVersion(): { version: string; desktop: string } {
+  const [v, setV] = useState({ version: '', desktop: '' });
   useEffect(() => {
     let alive = true;
     fetch('/v1/version')
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
-        if (alive && d && d.version) setVersion(String(d.version));
+        if (alive && d && d.version) setV({ version: String(d.version), desktop: String(d.desktop ?? '') });
       })
       .catch(() => {});
     return () => {
       alive = false;
     };
   }, []);
-  return version;
+  return v;
 }
 
 /** What the About section says: NOVA, who made it, and the work it stands on. */
 export function AboutSection() {
-  const version = useVersion();
+  const { version, desktop } = useVersion();
+  const stale = !!version && !!desktop && version !== desktop;
   return (
     <div className="text-sm" style={{ color: 'var(--color-text-secondary)' }}>
       <p className="mb-2">
@@ -32,7 +33,9 @@ export function AboutSection() {
       </p>
       <p className="mb-2">
         Made by <span className="font-semibold" style={{ color: 'var(--color-text)' }}>{AUTHOR}</span>
-        {version ? ` · version ${version}` : ''}.
+        {version ? ` · window ${version}` : ''}
+        {desktop ? `, app ${desktop}` : ''}.
+        {stale && ' The window is showing an older build than the app: close and reopen NOVA.'}
       </p>
       <p className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
         {PRODUCT} is a fork of{' '}

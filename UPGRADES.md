@@ -96,3 +96,16 @@ looks. Numbered in the order they landed; nothing is added to make a number.
 43. The key window no longer asks again on every start, and the tray no longer says
     the key is missing, when the key is sitting in an Ultron-era folder: the desktop's
     own key check now imports it the same way the brain does.
+44. The updater now proves what it did instead of guessing: a rewritten apply-update.cmd
+    waits for NOVA.exe and nova-server.exe to actually disappear (tasklist, and ping
+    instead of timeout, which refuses to run with redirected input), runs the installer
+    silently, reads the installed BUILD.txt back, and writes every step with a time and
+    an exit code to .openjarvis\update.log. The result goes to update-result.txt, and
+    the next start tells him "installed" or "did not install" in the tray.
+45. The download reports progress in the tray every 20%, so a slow 200 MB download no
+    longer looks like a stuck update.
+46. If NOVA is still running 25 seconds after handing over to the installer, it says so
+    instead of sitting on "updating".
+47. The window shows the version it is rendering next to the app's own version, in the
+    chat header and in About, and says "reopen NOVA" when they disagree - a stale page
+    is now visible instead of invisible.

@@ -130,12 +130,18 @@ export function ChatArea() {
 
   // NOVA: which brain answers, in one line at the top of the window.
   const [brain, setBrain] = useState<{ active_label: string; has_key: boolean; label: string; local_available: boolean | null } | null>(null);
+  const [build, setBuild] = useState<{ version: string; desktop: string }>({ version: '', desktop: '' });
   useEffect(() => {
     fetch('/v1/ultron/keys')
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => d && setBrain(d))
       .catch(() => {});
+    fetch('/v1/version')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => d && setBuild({ version: String(d.version ?? ''), desktop: String(d.desktop ?? '') }))
+      .catch(() => {});
   }, []);
+  const buildStale = !!build.version && !!build.desktop && build.version !== build.desktop;
 
   const isEmpty = messages.length === 0 && !isCurrentChatStreaming;
 
@@ -151,6 +157,8 @@ export function ChatArea() {
           title="The AI answering you. Change it in Settings > AI provider."
         >
           {brain ? `Brain: ${brain.active_label}` : 'Brain: checking…'}
+          {build.desktop ? ` · NOVA ${build.desktop}` : ''}
+          {buildStale ? ` (window on ${build.version}, reopen NOVA)` : ''}
         </span>
         <button
           onClick={toggleSystemPanel}
