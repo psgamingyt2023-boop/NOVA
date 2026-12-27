@@ -1839,6 +1839,15 @@ _INSTANT: list[tuple[re.Pattern[str], Any]] = [
             },
         ),
     ),
+    # NOVA: "set the brightness to 40" - the one display control that exists.
+    (
+        re.compile(
+            r"(?:set|change|turn|make|put)?\s*(?:the\s+)?(?:screen\s+)?brightness\s*"
+            r"(?:to|at|up to|down to)?\s*(\d{1,3})\s*%?",
+            re.I,
+        ),
+        lambda m: ("set_brightness", {"percent": int(m.group(1))}),
+    ),
     (
         re.compile(r"(open|launch|start) ([a-z][a-z ]{1,30})", re.I),
         lambda m: ("open_app", {"name": m.group(2).strip()}),

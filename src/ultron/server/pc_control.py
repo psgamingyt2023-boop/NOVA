@@ -483,8 +483,82 @@ def _startup_entries() -> list[dict[str, Any]]:
 # -- tools (called by the brain) ------------------------------------------------
 
 
+def _powershell(script: str) -> str:
+    """Run one PowerShell line and return its output, or "" when it cannot run."""
+    try:
+        done = subprocess.run(  # noqa: S603 - fixed arguments, no shell
+            ["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
+            capture_output=True,
+            text=True,
+            timeout=20,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return done.stdout.strip() if done.returncode == 0 else ""
+
+
+def brightness() -> int | None:
+    """The screen's brightness in percent, or None when this PC cannot report it.
+
+    NOVA: laptops report it through WMI. A desktop with an external monitor usually
+    does not - the monitor's brightness is its own, and only DDC/CI can change it,
+    which Windows does not expose. That is a limit of the machine, not of NOVA.
+    """
+    if sys.platform != "win32":
+        return None
+    out = _powershell(
+        "(Get-CimInstance -Namespace root/wmi -ClassName WmiMonitorBrightness).CurrentBrightness"
+    )
+    try:
+        return max(0, min(100, int(out.splitlines()[0])))
+    except (ValueError, IndexError):
+        return None
+
+
+def set_brightness(percent: int) -> str:
+    """Set the screen's brightness. Says plainly when the PC will not allow it."""
+    if sys.platform != "win32":
+        return "Changing the brightness is only wired up on Windows."
+    percent = max(0, min(100, int(percent)))
+    _powershell(
+        "(Get-CimInstance -Namespace root/wmi -ClassName WmiMonitorBrightnessMethods)"
+        f".WmiSetBrightness(1,{percent})"
+    )
+    now = brightness()
+    if now is None:
+        return (
+            "This PC does not let software change the screen brightness - that is "
+            "normal for an external monitor. The monitor's own buttons still work."
+        )
+    if abs(now - percent) > 2:
+        return (
+            f"I asked for {percent}% but the screen reports {now}%. Some laptops only "
+            "accept brightness steps of their own."
+        )
+    return f"Brightness is now {now}%."
+
+
 def run(name: str, args: dict[str, Any], said: str) -> Any:
     """Run a tool. Returns a result, or {"confirm": text, "action": ..., "args": ...}."""
+    if name == "set_brightness":
+        try:  # the brain's own phrase table calls it "level", the model "percent"
+            want = max(0, min(100, int(args.get("percent", args.get("level")))))
+        except (TypeError, ValueError):
+            return "I need a number between 0 and 100 for the brightness."
+        now = brightness()
+        if now is None:
+            return (
+                "This PC does not report its screen brightness to software, so I "
+                "cannot change it. External monitors usually have to be set on the "
+                "monitor itself."
+            )
+        return {
+            "confirm": f"I'll set the screen brightness from {now}% to {want}%.",
+            "action": "set_brightness",
+            "args": {"percent": want},
+        }
+
     if name == "open_app":
         target = str(args.get("name", "")).strip()
         # "the Edge browser", "Calculator app" -> "edge", "calculator"
@@ -649,6 +723,9 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
 
 def execute(action: str, args: dict[str, Any]) -> str:
     """Run a user-approved action prepared by run()."""
+    if action == "set_brightness":
+        return set_brightness(int(args["percent"]))
+
     if action == "open_url":
         webbrowser.open(args["url"])
         return f"Opened {urlparse(args['url']).hostname}."
