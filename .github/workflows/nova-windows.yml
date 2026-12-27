@@ -124,7 +124,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python scripts/check_pe_subsystem.py desktop-dist/NOVA/NOVA.exe
+          uv run --no-sync python scripts/check_pe_subsystem.py desktop-dist/NOVA/NOVA.exe
 
       # The frozen desktop app must also survive being started: it is the thing
       # that has to come up on his machine. It is asked for its checks, not run.
