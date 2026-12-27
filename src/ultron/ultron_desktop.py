@@ -1334,7 +1334,13 @@ class Widget:
             self.SIZE // 2, ty, text="NOVA", fill="#ff3b2e", font=font
         )
         sw, sh = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
-        x, y = app.s.get("widget_pos") or (sw - self.SIZE - 24, sh - self.SIZE - 90)
+        # NOVA: he does not want the orb sitting on his screen. It lives just below
+        # the bottom edge and slides up from the middle of the taskbar when he talks
+        # or NOVA listens, thinks or speaks, then slides back down.
+        self.taskbar = self._taskbar_height()
+        self.SHOWN_Y = sh - self.SIZE - self.LABEL_H - self.taskbar - 8
+        self.HIDDEN_Y = sh + 2  # fully off the screen
+        x, y = (sw - self.SIZE) // 2, self.HIDDEN_Y
         # keep it on screen, counting every monitor (the virtual desktop)
         if IS_WIN:
             m = ctypes.windll.user32.GetSystemMetrics
@@ -1348,6 +1354,12 @@ class Widget:
         self.win.geometry(f"{self.SIZE}x{self.SIZE + self.LABEL_H}+{x}+{y}")
         self.frames: dict[str, list] = {}
         self.tick, self.press, self.shown = 0, None, None
+        # NOVA: slide state - where the orb is, where it should be, and when it was
+        # last doing something worth showing itself for.
+        self.pos_y = float(self.HIDDEN_Y)
+        self.up = False
+        self.last_active = 0.0
+        self.still_for = 2.5  # seconds of quiet before it slides away
         # Rendering all looks takes a few seconds, so do it off the UI thread.
         self.pil: dict[str, list] = {}
 
@@ -1459,6 +1471,14 @@ class Widget:
             (self.win.deiconify if visible else self.win.withdraw)()
             self.shown = visible
         if visible:
+            # NOVA: show itself only while something is happening. Active states
+            # (hearing, thinking, speaking, the follow-up window) bring it up; a
+            # couple of quiet seconds send it back below the taskbar.
+            active = state in self.ACTIVE
+            if active:
+                self.last_active = time.time()
+            self.up = active or (time.time() - self.last_active < self.still_for)
+            self._slide_to(self.SHOWN_Y if self.up else self.HIDDEN_Y)
             self.win.attributes("-topmost", True, "-alpha", self.ALPHA[state])
             from PIL import ImageTk
 
@@ -1476,6 +1496,35 @@ class Widget:
                 )  # calm states turn slowly
                 self.canvas.itemconfigure(self.img, image=frames[i % len(frames)])
         self.root.after(70, self._frame)
+
+    def _taskbar_height(self) -> int:
+        """How much of the bottom of the screen the taskbar covers, in pixels."""
+        if IS_WIN:
+            try:
+                # SPI_GETWORKAREA gives the desktop minus the taskbar, on any edge.
+                from ctypes import wintypes
+
+                rect = wintypes.RECT()
+                if ctypes.windll.user32.SystemParametersInfoW(
+                    0x0030, 0, ctypes.byref(rect), 0
+                ):
+                    return max(0, self.root.winfo_screenheight() - rect.bottom)
+            except Exception:
+                pass
+        return 48
+
+    def _slide_to(self, y: float) -> None:
+        """Move the orb one step towards *y*, easing out. Called every frame."""
+        gap = y - self.pos_y
+        if abs(gap) < 1.5:
+            self.pos_y = float(y)
+        else:
+            self.pos_y += gap * 0.28  # quick at first, settling at the end
+        sw = self.root.winfo_screenwidth()
+        self.win.geometry(
+            f"{self.SIZE}x{self.SIZE + self.LABEL_H}"
+            f"+{(sw - self.SIZE) // 2}+{int(self.pos_y)}"
+        )
 
     def run(self):
         self.root.mainloop()
