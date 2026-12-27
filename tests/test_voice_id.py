@@ -41,9 +41,13 @@ def test_voice_routes_and_forget_command(tmp_path, monkeypatch):
     app = FastAPI()
     app.include_router(ultron_brain.ultron_router)
     c = TestClient(app, base_url="http://127.0.0.1")
+    # NOVA: the route now also reports whether the print is switched on and in use.
     assert c.get("/v1/ultron/voice").json() == {
         "enrolled": False,
         "lines": voice_id.LINES,
+        "has_print": False,
+        "enabled": voice_id.enabled(),
+        "active": voice_id.active(),
     }
 
     def wav(secs):

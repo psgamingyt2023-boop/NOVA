@@ -95,19 +95,22 @@ def _probe(monkeypatch, *, omni, local):
 _JPEG = "data:image/jpeg;base64," + base64.b64encode(b"\xff\xd8" + b"\0" * 16).decode()
 
 
-def test_an_nvidia_key_alone_makes_no_cloud_brain(app, monkeypatch):
-    """OmniRoute down, NVIDIA_API_KEY set, no ULTRON_PROVIDER: the brain asks OmniRoute,
-    so the answer comes from this PC and the chip says local. But a vision question
-    still posts its picture to integrate.api.nvidia.com, so "local" may not promise
-    that nothing leaves the PC — only that this PC is what answers."""
+def test_an_nvidia_key_alone_makes_the_cloud_brain(app, monkeypatch):
+    """NOVA: a present key is a configured provider, and NVIDIA is checked first.
+
+    Upstream asked OmniRoute whenever ULTRON_PROVIDER was unset, so a machine with a
+    working NVIDIA key answered from a local model that the installer does not even
+    ship. The owner's instruction on 27 Dec was the opposite: NVIDIA whenever a key
+    exists anywhere, without him having to pick it.
+    """
     monkeypatch.delenv("ULTRON_PROVIDER", raising=False)
     monkeypatch.setenv("NVIDIA_API_KEY", "k")
     monkeypatch.setattr(vision_mode, "_DOWN", {})
     _probe(monkeypatch, omni=None, local=["qwen3.5:2b"])
 
     assert app.get("/v1/ultron/brain").json() == {
-        "mode": "local",
-        "provider": "Ollama",
+        "mode": "hybrid",
+        "provider": "Nvidia",
         "local_model": ultron_brain.LOCAL_MODEL,
     }
 

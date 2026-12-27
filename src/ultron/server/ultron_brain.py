@@ -107,15 +107,11 @@ def _named_provider() -> str:
         return name
     if name and name == "custom" and os.environ.get("ULTRON_API_BASE", "").strip():
         return name
+    # NOVA: the same key lookup the fallback message uses, so the two can never
+    # disagree about whether a key exists.
     for candidate in _KEY_IMPLIES_PROVIDER:
-        key_name = PROVIDERS[candidate][1]
-        try:
-            from ultron.server.cloud_router import _load_keys
-
-            if (os.environ.get(key_name) or _load_keys().get(key_name, "")).strip():
-                return candidate
-        except Exception:  # a keys file that cannot be read must not break the brain
-            continue
+        if _provider_key(candidate):
+            return candidate
     return ""
 
 
@@ -2808,22 +2804,6 @@ async def nova_set_key(request: Request) -> dict:
     return {"saved": True, "provider": provider, "model": PROVIDERS[provider][2]}
 
 
-@ultron_router.get("/v1/ultron/voice")
-def nova_voice_state(request: Request) -> dict:
-    """Whether a voiceprint exists and whether NOVA answers only its owner."""
-    _check(request)
-    from ultron import voice_id
-
-    try:
-        return {
-            "has_print": voice_id._owner() is not None,
-            "enabled": bool(voice_id.enabled()),
-            "active": bool(voice_id.active()),
-        }
-    except Exception as exc:  # noqa: BLE001
-        raise HTTPException(status_code=500, detail=str(exc))
-
-
 @ultron_router.post("/v1/ultron/voice/learn")
 def nova_voice_learn(request: Request) -> dict:
     """Open the voice-learning window from Settings, not only from the tray."""
@@ -3482,7 +3462,15 @@ def ultron_voice(request: Request) -> dict[str, Any]:
     _check(request)
     from ultron import voice_id
 
-    return {"enrolled": voice_id.PRINT.exists(), "lines": voice_id.LINES}
+    # NOVA: the Settings section needs to say "learned, but not switched on" and
+    # "only answering your voice", so the same route now carries both flags.
+    return {
+        "enrolled": voice_id.PRINT.exists(),
+        "lines": voice_id.LINES,
+        "has_print": voice_id.PRINT.exists(),
+        "enabled": bool(voice_id.enabled()),
+        "active": bool(voice_id.active()),
+    }
 
 
 @ultron_router.post("/v1/ultron/voice")
