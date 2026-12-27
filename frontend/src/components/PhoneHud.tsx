@@ -35,7 +35,7 @@ function greeting(name: string) {
 
 const TEACH = 'Let me teach you to ';
 
-/** What you taught Ultron, with every step it will do. Nothing to show: nothing on the screen. */
+/** What you taught NOVA, with every step it will do. Nothing to show: nothing on the screen. */
 function Lessons({ onRun }: { onRun: (name: string) => void }) {
   const [list, setList] = useState<Lesson[]>([]);
   const load = () => void lessons().then(setList);
@@ -168,8 +168,8 @@ export function PhoneHud(p: {
         <button type="button" className={`ph-ico ${p.pilot ? 'on' : ''}`} onClick={p.onPilot} aria-pressed={p.pilot} aria-label={p.pilot ? 'Switch Pilot off' : 'Switch Pilot on'}>
           <Crosshair size={22} />
         </button>
-        <label className="sr-only" htmlFor="ph-input">Message Ultron</label>
-        <input id="ph-input" value={p.draft} onChange={(e) => p.onDraft(e.target.value)} placeholder={p.pilot ? 'What should I do?' : p.vision ? 'Ask about this' : 'Ask Ultron'} autoComplete="off" enterKeyHint="send" />
+        <label className="sr-only" htmlFor="ph-input">Message NOVA</label>
+        <input id="ph-input" value={p.draft} onChange={(e) => p.onDraft(e.target.value)} placeholder={p.pilot ? 'What should I do?' : p.vision ? 'Ask about this' : 'Ask NOVA'} autoComplete="off" enterKeyHint="send" />
         {typed ? (
           <button type="submit" className="ph-go" aria-label="Send"><ArrowUp size={24} /></button>
         ) : (
@@ -197,7 +197,7 @@ export function PhoneHud(p: {
                 (log.length ? (
                   log.map((l, i) => <p key={i} className={`ph-msg ph-${l.role}`}>{l.text || '···'}</p>)
                 ) : (
-                  <p className="ph-empty">Your chats with Ultron show up here.</p>
+                  <p className="ph-empty">Your chats with NOVA show up here.</p>
                 ))}
               {p.sheet === 'activity' && p.activity}
               {p.sheet === 'pc' && p.pc}
@@ -222,8 +222,8 @@ export function PhoneHud(p: {
               <p>Pilot needs Android 11 or newer.</p>
             ) : p.pilotCard === 'off' ? (
               <>
-                <p>First, allow it once: in Android’s Accessibility settings, open <b>Ultron Pilot</b> and switch it on. Then tap Pilot here again.</p>
-                <p className="ph-fine">Is it greyed out? Open Ultron’s App info in Android settings, tap the three dots, then “Allow restricted settings”.</p>
+                <p>First, allow it once: in Android’s Accessibility settings, open <b>NOVA Pilot</b> and switch it on. Then tap Pilot here again.</p>
+                <p className="ph-fine">Is it greyed out? Open NOVA’s App info in Android settings, tap the three dots, then “Allow restricted settings”.</p>
                 <button className="ph-start" onClick={() => (p.onPilotCard('close'), void allowPilot())}>Open Android settings</button>
               </>
             ) : (

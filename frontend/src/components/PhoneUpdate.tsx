@@ -6,7 +6,7 @@ import { checkIsDue, download, findUpdate, install, lastFound, later, mayAsk, ph
 
 type Step = 'none' | 'checking' | 'newest' | 'found' | 'loading' | 'ready' | 'failed';
 
-/** Looks for a new version when Ultron opens or comes back to the front, and when you ask in Settings. */
+/** Looks for a new version when NOVA opens or comes back to the front, and when you ask in Settings. */
 export function useUpdate(free: boolean) {
   const [mine, setMine] = useState('');
   const [update, setUpdate] = useState<Update | null>(null);
@@ -27,7 +27,7 @@ export function useUpdate(free: boolean) {
       const u = byHand || checkIsDue() ? await findUpdate(phone) : lastFound(phone);
       setUpdate(u);
       const now = u ? (phone.ready.split('-')[0] === u.version ? 'ready' : 'found') : byHand ? 'newest' : 'none';
-      setStep((was) => (was === 'failed' && now === 'found' && !byHand ? was : now)); // back in Ultron: still say what went wrong
+      setStep((was) => (was === 'failed' && now === 'found' && !byHand ? was : now)); // back in NOVA: still say what went wrong
       if (u) byHand ? setOpen(true) : setAsking(mayAsk(u.version));
     } catch {
       // by itself: silent, it tries again next time
@@ -78,7 +78,7 @@ export function useUpdate(free: boolean) {
 }
 export type UpdateState = ReturnType<typeof useUpdate>;
 
-/** The pop-up: Ultron's own ring fills up as the new version comes in. */
+/** The pop-up: NOVA's own ring fills up as the new version comes in. */
 export function UpdateSheet({ s }: { s: UpdateState }) {
   if (!s.open || !s.update) return null;
   const { step, percent } = s;
@@ -95,13 +95,13 @@ export function UpdateSheet({ s }: { s: UpdateState }) {
           </svg>
           {loading ? <b>{percent}%</b> : step === 'ready' ? <Check size={34} aria-hidden /> : <ArrowDown size={34} aria-hidden />}
         </div>
-        <h2 id="up-title">Ultron {s.update.version} is here</h2>
+        <h2 id="up-title">NOVA {s.update.version} is here</h2>
         <p className="ph-fine">You have {s.mine.split('-')[0]}. The download is {s.update.mb} MB.</p>
         {s.update.news.length > 0 && <ul>{s.update.news.map((n) => <li key={n}>{n}</li>)}</ul>}
         {step === 'failed' ? (
           <p className="up-error" role="alert">{s.error}</p>
         ) : (
-          <p className="ph-fine">{step === 'ready' ? 'Downloaded. Android asks you to confirm.' : 'Your settings, keys and memory stay. The first time, Android asks you to allow installs from Ultron.'}</p>
+          <p className="ph-fine">{step === 'ready' ? 'Downloaded. Android asks you to confirm.' : 'Your settings, keys and memory stay. The first time, Android asks you to allow installs from NOVA.'}</p>
         )}
         <div className="up-do">
           <button className="ph-start" disabled={loading} onClick={() => void s.go()}>
@@ -122,12 +122,12 @@ export function UpdateRow({ s }: { s: UpdateState }) {
     : s.step === 'loading' ? `Downloading ${s.update?.version}, ${s.percent}%`
     : found ? `${s.update?.version} is ready for you`
     : s.step === 'newest' ? 'You have the newest version'
-    : 'Ultron looks for updates by itself';
+    : 'NOVA looks for updates by itself';
   return (
     <div className={`up-row ${found ? 'on' : ''}`}>
       <style>{CSS}</style>
       <span>
-        <b>Ultron {s.mine.split('-')[0]}</b>
+        <b>NOVA {s.mine.split('-')[0]}</b>
         <small role="status">{says}</small>
       </span>
       <button className="jv-reset" disabled={s.step === 'checking'} onClick={found ? s.show : s.check}>{found ? 'Update' : 'Check for updates'}</button>

@@ -43,7 +43,7 @@ export function lazyPage(load: () => Promise<ComponentType>): ComponentType {
     if (state !== 'failed') return null;
     return (
       <p role="alert" className="m-auto p-8 text-sm text-center" style={{ color: 'var(--color-text-secondary)' }}>
-        This page couldn’t be loaded. Check that Ultron is running, then open it again.
+        This page couldn’t be loaded. Check that NOVA is running, then open it again.
       </p>
     );
   };

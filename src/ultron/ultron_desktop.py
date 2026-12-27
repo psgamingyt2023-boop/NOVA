@@ -1729,6 +1729,11 @@ class UltronApp:
         # listening loop records until it goes false, so releasing ends it at once.
         self.ptt_down = False
         self.ptt_wanted = False
+        # NOVA: which build this is, in the tray, so "it still does not ask for the
+        # key" can be settled by looking instead of guessing.
+        from ultron import self_update
+
+        self.version = self_update.current_version()
 
     def _image(self, rgb):
         from PIL import Image, ImageDraw
@@ -1905,6 +1910,11 @@ class UltronApp:
                 'Listening ("Nova")',
                 self._toggle("listening"),
                 checked=lambda _i: self.s["listening"],
+            ),
+            Item(
+                lambda _i: f"NOVA {self.version}",
+                lambda *_: None,
+                enabled=False,
             ),
             Item(
                 lambda _i: f"Update to {UPDATE['version']}" if UPDATE else "Check for updates",

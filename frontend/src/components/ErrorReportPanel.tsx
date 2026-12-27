@@ -15,7 +15,7 @@ interface Props {
 }
 
 /**
- * Shows a clear cause for an Ultron error with one-click copy / GitHub issue.
+ * Shows a clear cause for an NOVA error with one-click copy / GitHub issue.
  * Browser console errors are only included after the user ticks the box.
  */
 export function ErrorReportPanel({ report, onDismiss }: Props) {
