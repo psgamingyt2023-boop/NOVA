@@ -1469,6 +1469,11 @@ class Widget:
                 log.exception("Orb rendering failed")
 
         threading.Thread(target=render, daemon=True, name="ultron-orb").start()
+        # NOVA: convert every state's frames to Tk images while the orb is still
+        # hidden. The conversion used to happen the first time each state appeared -
+        # on the main thread, at the exact moment it needed to be smooth - which is
+        # what he felt as a stutter when it slid up.
+        self.root.after(300, self._preconvert)
         if IS_WIN:  # Pilot (and its pill) is Windows-only for now
             self._pill_init(tk, sw)
         self.menu = tk.Menu(self.win, tearoff=0)
@@ -1584,6 +1589,20 @@ class Widget:
                 )  # calm states turn slowly
                 self.canvas.itemconfigure(self.img, image=frames[i % len(frames)])
         self.root.after(70, self._frame)
+
+    def _preconvert(self) -> None:
+        """Turn rendered frames into Tk images ahead of time, off the visible path."""
+        from PIL import ImageTk
+
+        for state in list(self.pil):
+            if state in self.frames:
+                continue
+            try:
+                self.frames[state] = [ImageTk.PhotoImage(f) for f in self.pil[state]]
+            except Exception:  # noqa: BLE001 - a bad frame must not stop the orb
+                log.debug("Orb frames for %s could not be prepared", state)
+        if len(self.frames) < 9:  # the renderer is still working
+            self.root.after(400, self._preconvert)
 
     def _taskbar_height(self) -> int:
         """How much of the bottom of the screen the taskbar covers, in pixels."""
