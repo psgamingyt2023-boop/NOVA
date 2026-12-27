@@ -168,6 +168,14 @@ TOOLS = [
         "read_clipboard",
         "Read the text the user copied (only when they ask about what they copied).",
     ),
+    _fn(
+        "background_task",
+        "Run something for the user in the background and tell them when it is done, "
+        "so they can close the window and walk away. Only when they ask for it in the "
+        "background or say they are leaving.",
+        {"task": _S},
+        ["task"],
+    ),
     _fn("lock_pc", "Lock the PC now."),
     _fn(
         "power",
@@ -844,6 +852,37 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
             }
         open_path(str(p))  # a non-executable file the user searched for
         return f"Opened {p.name}."
+
+    if name == "background_task":
+        # NOVA: a job he gives NOVA and walks away from. It runs in the server, which
+        # outlives the window, and reports through the tray when it finishes.
+        task = str(args.get("task", "")).strip()
+        if not task:
+            return "Tell me what to do and I'll run it in the background."
+        if not _asked(said, r"\b(background|in the background|while i|meanwhile|later|keep going)\b"):
+            # It is a big thing to start unasked: say what it would do instead.
+            return (
+                "I can run that in the background and tell you when it's done - say "
+                "'in the background' and I'll start it."
+            )
+
+        def work() -> None:
+            try:
+                from ultron.server.ultron_brain import reply_events
+
+                answer = "".join(
+                    part
+                    for part in reply_events(
+                        f"bg-{int(time.time())}", [{"role": "user", "content": task}]
+                    )
+                    if isinstance(part, str)
+                ).strip()
+                push_event("background", answer[:400] or "The background task finished.")
+            except Exception as exc:  # noqa: BLE001 - report, never die silently
+                push_event("background", f"The background task failed: {exc}")
+
+        threading.Thread(target=work, daemon=True, name="nova-background-task").start()
+        return f"Started in the background: {task[:120]}. I'll tell you when it's done."
 
     if name == "read_clipboard":
         # NOVA: "summarise what I copied" is a clipboard request even though it does

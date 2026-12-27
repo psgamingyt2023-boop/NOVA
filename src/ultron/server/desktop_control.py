@@ -20,6 +20,7 @@ import ctypes.wintypes as w
 import functools
 import math
 import re
+import sys
 import time
 from typing import Any, NamedTuple
 
@@ -410,6 +411,41 @@ def drag(start: tuple[int, int], end: tuple[int, int]) -> None:
         time.sleep(0.1)
     finally:
         _user32.mouse_event(0x0004, 0, 0, 0, 0)
+
+
+def set_clipboard(text: str) -> bool:
+    """Put *text* on the Windows clipboard. False if it could not be done.
+
+    NOVA: typing is one key event per character, which is fine for a sentence and
+    slow for a paragraph. Long text goes through the clipboard instead. If the
+    clipboard refuses, the caller types as before, so nothing is lost.
+    """
+    if sys.platform != "win32":
+        return False
+    try:
+        CF_UNICODETEXT = 13
+        GMEM_MOVEABLE = 0x0002
+        kernel32 = ctypes.windll.kernel32
+        if not _user32.OpenClipboard(None):
+            return False
+        try:
+            _user32.EmptyClipboard()
+            data = text.encode("utf-16-le") + b"\x00\x00"
+            handle = kernel32.GlobalAlloc(GMEM_MOVEABLE, len(data))
+            if not handle:
+                return False
+            pointer = kernel32.GlobalLock(handle)
+            if not pointer:
+                return False
+            ctypes.memmove(pointer, data, len(data))
+            kernel32.GlobalUnlock(handle)
+            if not _user32.SetClipboardData(CF_UNICODETEXT, handle):
+                return False
+        finally:
+            _user32.CloseClipboard()
+        return True
+    except Exception:  # noqa: BLE001 - the caller falls back to typing
+        return False
 
 
 def type_text(text: str, newline: str = "enter") -> None:
@@ -1286,7 +1322,15 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
             # A line break must not send a half-typed message: where Enter sends,
             # break lines with Shift+Enter (a new line in chats, X and comment boxes).
             newline = "shift+enter" if "\n" in text and _enter_sends(win) else "enter"
-            type_text(text, newline=newline)
+            # NOVA: a paragraph is pasted, a sentence is typed. Paste keeps the
+            # text exactly as written (no lost characters, no per-key delay) and the
+            # clipboard is the only thing touched; if it cannot be set, we type.
+            pasted = len(text) > 40 and set_clipboard(text)
+            if pasted:
+                time.sleep(0.05)
+                press("ctrl+v")
+            else:
+                type_text(text, newline=newline)
             from ultron.server.typing_check import typed_message
 
             return typed_message(field or win.Name, typed_landed(text, win))
