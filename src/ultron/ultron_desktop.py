@@ -2049,6 +2049,19 @@ class UltronApp:
                         _spawn_self("--learn-voice")
                 except OSError:
                     pass
+                # NOVA: Settings > Updates asks for the update through this file, the
+                # same way Settings asks for the voice window.
+                try:
+                    req = HOME_DIR / "update.request"
+                    if req.stat().st_mtime > getattr(self, "update_asked", 0):
+                        if not hasattr(self, "update_asked"):
+                            self.update_asked = req.stat().st_mtime  # an old request is stale
+                        else:
+                            self.update_asked = req.stat().st_mtime
+                            req.unlink(missing_ok=True)
+                            _update_now(self)
+                except OSError:
+                    pass
                 if self.mode_checked < time.time() - 30:
                     self.mode_checked = time.time()
                     self._read_mode()

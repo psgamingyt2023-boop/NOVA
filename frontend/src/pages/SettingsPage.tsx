@@ -366,6 +366,25 @@ export function SettingsPage() {
   const [aiMsg, setAiMsg] = useState('');
   const [voice, setVoice] = useState<{ has_print: boolean; enabled: boolean; active: boolean } | null>(null);
   const [voiceMsg, setVoiceMsg] = useState('');
+  const [update, setUpdate] = useState<{
+    current: string;
+    desktop: string;
+    latest: string;
+    available: boolean;
+    log_tail: string;
+  } | null>(null);
+  const [updateMsg, setUpdateMsg] = useState('');
+
+  const loadUpdate = useCallback(() => {
+    fetch('/v1/ultron/update')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => d && setUpdate(d))
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    loadUpdate();
+  }, [loadUpdate]);
 
   useEffect(() => {
     fetch('/v1/ultron/voice')
@@ -780,6 +799,55 @@ export function SettingsPage() {
             <p className="text-xs px-3 pb-2" style={{ color: 'var(--color-text-secondary)' }}>
               {voiceMsg || 'The voiceprint is stored on this PC only, in ~/.openjarvis/voiceid/ on this PC.'}
             </p>
+          </Section>
+
+          {/* NOVA: the updater, visible and checkable from Settings */}
+          <Section title="Updates">
+            <SettingRow
+              label="This build"
+              description={
+                update
+                  ? update.available
+                    ? `NOVA ${update.latest} is out. This is ${update.current}.`
+                    : update.latest
+                      ? `NOVA ${update.current} is the newest.${update.desktop && update.desktop !== update.current ? ' The window is on an older build: reopen NOVA.' : ''}`
+                      : `This is NOVA ${update.current}. GitHub could not be reached just now, so this is not a "no update" answer; press Check again in a minute.`
+                  : 'Checking…'
+              }
+            >
+              <div className="flex gap-2 items-center">
+                <button
+                  onClick={loadUpdate}
+                  className="text-sm px-3 py-1.5 rounded-lg"
+                  style={{ background: 'var(--color-bg-secondary)', color: 'var(--color-text)', border: '1px solid var(--color-border)' }}
+                >
+                  Check
+                </button>
+                {update?.available && (
+                  <button
+                    onClick={async () => {
+                      setUpdateMsg('Updating. NOVA will close, install and come back.');
+                      await fetch('/v1/ultron/update', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }).catch(() => {});
+                    }}
+                    className="text-sm px-3 py-1.5 rounded-lg"
+                    style={{ background: 'var(--color-accent)', color: '#fff' }}
+                  >
+                    Update to {update.latest}
+                  </button>
+                )}
+              </div>
+            </SettingRow>
+            <p className="text-xs px-3 pb-2" style={{ color: 'var(--color-text-secondary)' }}>
+              {updateMsg || 'The installer is unsigned, so Windows asks once. Every step of an update is written to .openjarvis\\update.log.'}
+            </p>
+            {update?.log_tail && (
+              <pre
+                className="text-[11px] mx-3 mb-3 p-2 rounded-lg overflow-x-auto whitespace-pre-wrap"
+                style={{ background: 'var(--color-bg-tertiary)', color: 'var(--color-text-tertiary)' }}
+              >
+                {update.log_tail}
+              </pre>
+            )}
           </Section>
 
           {/* Inference source */}

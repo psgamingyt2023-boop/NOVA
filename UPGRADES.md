@@ -109,3 +109,6 @@ looks. Numbered in the order they landed; nothing is added to make a number.
 47. The window shows the version it is rendering next to the app's own version, in the
     chat header and in About, and says "reopen NOVA" when they disagree - a stale page
     is now visible instead of invisible.
+48. Settings > Updates: this build, the newest release, a Check button, an Update now
+    button when there is one, and the last lines of update.log on screen. GitHub being
+    unreachable is said as that, not as "you are up to date".

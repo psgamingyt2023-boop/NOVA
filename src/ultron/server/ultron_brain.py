@@ -2861,6 +2861,69 @@ async def nova_voice_enabled(request: Request) -> dict:
     return {"enabled": bool(voice_id.enabled())}
 
 
+_UPDATE_CACHE: dict[str, Any] = {"at": 0.0, "found": None}
+
+
+@ultron_router.get("/v1/ultron/update")
+def nova_update_state(request: Request) -> dict:
+    """What version this is, what the newest release is, and what the last update did.
+
+    NOVA: the updater lived only in the tray, and its only sign of life was a spinner.
+    The state it now keeps (update.log, update-result.txt) is readable from Settings.
+    """
+    _check(request)
+    import time as _time
+
+    from ultron.core.paths import get_config_dir
+    from ultron import self_update
+
+    current = self_update.current_version()
+    desktop = ""
+    try:
+        desktop = (get_config_dir() / "desktop-version").read_text(encoding="utf-8").strip()
+    except OSError:
+        pass
+    latest = ""
+    try:
+        if _time.monotonic() - float(_UPDATE_CACHE.get("at") or 0.0) > 600:
+            found = self_update.find_update()
+            _UPDATE_CACHE.update(at=_time.monotonic(), found=found)
+        found = _UPDATE_CACHE.get("found")
+        latest = (found or {}).get("version", "") if isinstance(found, dict) else ""
+    except Exception:  # noqa: BLE001 - offline is not an error worth showing
+        latest = ""
+    tail = ""
+    try:
+        lines = self_update.update_log().read_text(encoding="utf-8", errors="replace").splitlines()
+        tail = "\n".join(lines[-8:])
+    except OSError:
+        pass
+    return {
+        "current": current,
+        "desktop": desktop,
+        "latest": latest,
+        "available": bool(latest) and self_update.newer(latest, current),
+        "log_tail": tail,
+    }
+
+
+@ultron_router.post("/v1/ultron/update")
+def nova_update_now(request: Request) -> dict:
+    """Ask the running desktop app to update itself, from Settings."""
+    _check(request, json_body=True)
+    import time as _time
+
+    from ultron.core.paths import get_config_dir
+
+    path = get_config_dir() / "update.request"
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(str(_time.time()), encoding="utf-8")
+    except OSError as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+    return {"requested": True}
+
+
 @ultron_router.get("/v1/version")
 def nova_version() -> dict:
     """Which NOVA this is. NOVA: so "it still does not ask for the key" can be
