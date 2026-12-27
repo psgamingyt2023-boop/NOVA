@@ -57,3 +57,10 @@ looks. Numbered in the order they landed; nothing is added to make a number.
 29. The tray says where the voiceprint lives and that it never leaves the machine.
 30. Every update step is written to desktop.log, and the version row in the tray is
     a real row that answers when clicked.
+
+## Round 3 - the updater test build
+
+31. When another voice speaks and the voiceprint is on, NOVA says "I only answer
+    sir." once, instead of ignoring it in silence every time.
+32. desktop.log rotates at 4 MB, keeping one previous file, so the file that
+    diagnoses his machine cannot grow until it is useless.

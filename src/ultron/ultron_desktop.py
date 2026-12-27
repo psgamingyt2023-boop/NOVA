@@ -1111,7 +1111,13 @@ class Ears:
                 self.app.conversing = True
             return
         if not skip_owner and not owner_voice(audio):
+            # NOVA: silence was the old answer. He asked for a short line instead,
+            # once in a while rather than after every sentence a guest says.
             log.info("Ignored: not the owner's voice")
+            now = time.time()
+            if now - getattr(self, "_said_stranger", 0.0) > 30:
+                self._said_stranger = now
+                self.app.mouth.say("I only answer sir.")
             return
         if _LEARN.search(text):
             open_hud()
@@ -2333,11 +2339,19 @@ def already_running() -> bool:
 
 def main() -> None:
     HOME_DIR.mkdir(exist_ok=True)
-    logging.basicConfig(
-        filename=HOME_DIR / "desktop.log",
-        level=logging.INFO,
-        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+    # NOVA: the log is what diagnoses his machine, so it must not grow until it is
+    # useless: two files, 4 MB each, oldest discarded.
+    from logging.handlers import RotatingFileHandler
+
+    handler = RotatingFileHandler(
+        HOME_DIR / "desktop.log", maxBytes=4 * 1024 * 1024, backupCount=1, encoding="utf-8"
     )
+    handler.setFormatter(
+        logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s")
+    )
+    root_log = logging.getLogger()
+    root_log.setLevel(logging.INFO)
+    root_log.addHandler(handler)
     logging.getLogger("httpx").setLevel(logging.WARNING)  # no line per 4-second poll
     if "--child" not in sys.argv:
         watchdog()
