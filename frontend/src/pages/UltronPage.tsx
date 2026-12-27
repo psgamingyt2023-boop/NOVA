@@ -1,5 +1,6 @@
 // NOVA: changed from Open Ultron by Poorav Solanki, 26 December 2026
-// (it calls itself NOVA, says who made it, addresses him as sir and speaks Hinglish).
+// (it calls itself NOVA, says who made it, addresses him as sir, and answers in
+// whatever language he used - English for English, Hinglish for Hinglish).
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type React from 'react';
 import { useNavigate } from 'react-router';
@@ -175,16 +176,19 @@ function systemPrompt(s: Settings, brief = false): string {
       ? 'Always reply in Brazilian Portuguese, whatever language the request is in. Address the user as "senhor".'
       : s.lang === 'hi-IN'
       ? 'Reply in simple spoken Hindi written in Devanagari script (keep English tech words in Latin letters).'
-      : // NOVA: he speaks Hinglish, so that is the default; plain English on request.
-        'Reply in Hinglish: Hindi and English mixed the way an Indian speaker actually mixes them, ' +
-        'with the technical words left in English. If he asks for plain English, or says he does not want ' +
-        'the mixing, reply in plain English from then on. Anything he is going to send to someone else - ' +
-        'an email, a message, a document - is written in plain English, never mixed.';
+      : // NOVA: he corrected this himself - no Hinglish default. Mirror him: English
+        // in, English out; Hinglish in, Hinglish out; never mix into something he
+        // is sending to someone else.
+        'Reply in the same language he used with you. English in, English out; Hinglish in, Hinglish out ' +
+        '(Hindi and English mixed the way an Indian speaker actually mixes them, technical words left in ' +
+        'English). Never switch to Hinglish on your own, and never change language partway through a reply. ' +
+        'Anything he is going to send to someone else - an email, a message, a document - is written in ' +
+        'plain English, never mixed.';
   if (brief)
     return (
       'You are NOVA, a calm, precise personal AI assistant speaking out loud. ' +
       'Asked who you are or who made you, say exactly: I am NOVA, made by Poorav Solanki. Never call yourself Gemma, Nemotron or any model name. ' +
-      `${s.lang === 'hi-IN' ? language : 'Reply in English, or in Devanagari if the user speaks Hindi.'} ${length} No markdown, lists or emoji. ` +
+      `${language} ${length} No markdown, lists or emoji. ` +
       (s.callMe ? `Call the user "${s.callMe}" sometimes. ` : '') +
       `It is ${new Date().toLocaleString()}.`
     );

@@ -28,11 +28,11 @@ if static.is_dir():
 # to speak (edge_tts) or read the screen. Only the ones actually installed in the
 # build environment are added, so an optional extra that is absent stays absent.
 _LAZY_CANDIDATES = """
-PIL PyPDF2 anthropic click comtypes croniter cryptography ddgs docx edge_tts fastapi
+PIL PyPDF2 av ctranslate2 anthropic click comtypes croniter cryptography ddgs docx edge_tts fastapi
 faster_whisper google_auth_oauthlib googleapiclient httpx huggingface_hub icalendar
 kokoro litellm mss numpy onnxruntime openai openjarvis_rust packaging pdfplumber
 playwright psutil pystray recurring_ical_events requests rich scipy sounddevice
-soundfile starlette tiktoken tomli tomlkit uiautomation uvicorn yaml
+soundfile starlette tiktoken tokenizers tomli tomlkit uiautomation uvicorn yaml
 """.split()
 
 import importlib.util
@@ -51,6 +51,12 @@ def _installed(names):
 
 hidden = (
     _installed(_LAZY_CANDIDATES)
+    # NOVA: ultron.speech loads its backends with importlib, so nothing in the
+    # source names them and PyInstaller leaves them out. Without these the
+    # packaged server has no speech backend at all and every microphone request
+    # answers "Speech backend not configured" - which is exactly what he hit.
+    + collect_submodules("ultron.speech")
+    + collect_submodules("ultron.core")
     + collect_submodules("ultron.server")
     + collect_submodules("ultron.cli")
     + collect_submodules("ultron.tools")
@@ -66,10 +72,24 @@ hidden = (
     ]
 )
 
+# NOVA: faster-whisper is only useful if CTranslate2's and PyAV's own shared
+# libraries travel with it. PyInstaller sees the Python modules but not the DLLs
+# they load at run time, and a package missing them imports the module fine and
+# then fails on the first word he says. Collecting them is what makes voice input
+# real in the installed app rather than only in a development checkout.
+from PyInstaller.utils.hooks import collect_dynamic_libs  # noqa: E402
+
+_binaries = []
+for _pkg in ("ctranslate2", "av", "onnxruntime"):
+    try:
+        _binaries += collect_dynamic_libs(_pkg)
+    except Exception:  # not installed, or nothing to collect
+        pass
+
 a = Analysis(
     [str(ROOT / "backend" / "nova_server.py")],
     pathex=[str(SRC)],
-    binaries=[],
+    binaries=_binaries,
     datas=datas,
     hiddenimports=hidden,
     hookspath=[],

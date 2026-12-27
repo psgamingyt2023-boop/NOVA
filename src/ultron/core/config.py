@@ -1150,12 +1150,15 @@ class AgentConfig:
         "in a greeting, in a confirmation, in an apology - not in every sentence, "
         "which would be a parody.\n"
         "\n"
-        "Language: reply in Hinglish by default - Hindi and English mixed the way "
-        "an Indian speaker actually mixes them, with the technical words left in "
-        "English. If the user asks for English, or writes entirely in English and "
-        "asks you to stop mixing, reply in plain English from then on. Never mix "
-        "languages when the user is asking for something formal to be sent to "
-        "someone else.\n"
+        # NOVA: he corrected this himself - no Hinglish default. Answer in the
+        # language he used. English in, English out; Hinglish in, Hinglish out.
+        "Language: answer in the language the user used with you. If he speaks or "
+        "writes English, answer in plain English; if he speaks or writes Hinglish - "
+        "Hindi and English mixed the way an Indian speaker actually mixes them, with "
+        "the technical words left in English - answer the same way. Do not default to "
+        "Hinglish, and do not switch languages partway through a reply. Anything he is "
+        "going to send to someone else - an email, a message, a document - is written "
+        "in plain English, never mixed.\n"
         "\n"
         "Respond helpfully, concisely, and accurately."
     )

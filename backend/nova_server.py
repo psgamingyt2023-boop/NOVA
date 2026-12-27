@@ -34,12 +34,19 @@ _OPTIONAL = {
 
 
 def self_check() -> int:
+    import importlib
     import importlib.util
 
     missing = []
     for name, why in _REQUIRED.items():
-        found = importlib.util.find_spec(name) is not None
-        print(f"{'ok  ' if found else 'MISS'} {name} - {why}")
+        # Import it, do not just look for it: a module can be present and still
+        # fail to import because something it needs was left out of the package.
+        found, because = True, ""
+        try:
+            importlib.import_module(name)
+        except Exception as exc:  # noqa: BLE001 - the reason is the point
+            found, because = False, f" ({type(exc).__name__}: {exc})"
+        print(f"{'ok  ' if found else 'MISS'} {name} - {why}{because}")
         if not found:
             missing.append(name)
     # The screen reader runs a PowerShell script that must travel beside the module:

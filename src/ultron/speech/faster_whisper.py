@@ -1,3 +1,6 @@
+# NOVA: changed from Open Ultron by Poorav Solanki, 26 December 2026
+# (a health check no longer downloads the model; that made voice input answer 501
+# on any machine where the download was slow or blocked).
 """Faster-Whisper speech-to-text backend (local, CTranslate2-based)."""
 
 from __future__ import annotations
@@ -219,14 +222,21 @@ class FasterWhisperBackend(SpeechBackend):
         )
 
     def health(self) -> bool:
-        """Check if model is loaded or loadable."""
-        try:
-            self._ensure_model()
-            return True
-        except Exception as exc:
-            self._last_error = str(exc)
-            logger.debug("Faster-Whisper health check failed: %s", exc)
+        """Whether speech-to-text can be used at all.
+
+        NOVA: this used to load the model, which downloads it on a fresh machine.
+        When that download was slow or blocked the backend was reported as missing,
+        the server had no speech backend, and every microphone request answered
+        "Speech backend not configured" - so voice input never worked. Whether the
+        model is already on disk is not the question here: the package being present
+        is, and the model loads (or explains itself) on the first transcription.
+        """
+        if WhisperModel is None:
+            self._last_error = (
+                "faster-whisper is not installed. Install with: uv sync --extra desktop"
+            )
             return False
+        return True
 
     def last_error(self) -> Optional[str]:
         """Return the last model load or transcription error, if any."""
