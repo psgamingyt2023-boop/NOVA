@@ -30,10 +30,13 @@ THRESHOLD = float(os.environ.get("ULTRON_VOICE_ID", "0.3"))
 MIN_SECONDS = 0.8  # shorter clips ("yes", "stop") can't be judged: let them through
 SR = 16000
 # Read-aloud lines for learning a voice, like phone assistants use.
+# NOVA: these are the lines he reads aloud during enrollment, so they say the name he
+# actually uses. They were still "Ultron, ..." from upstream, which reads as a bug in a
+# window that is meant to teach NOVA his voice.
 LINES = [
-    "Ultron, what's the weather like today?",
-    "Ultron, open my email and read the latest message.",
-    "Ultron, set a timer for ten minutes and remind me to stretch.",
+    "Nova, what's the weather like today?",
+    "Nova, open my email and read the latest message.",
+    "Nova, set a timer for ten minutes and remind me to stretch.",
 ]
 
 
