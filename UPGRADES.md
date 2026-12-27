@@ -87,3 +87,9 @@ looks. Numbered in the order they landed; nothing is added to make a number.
     only the tray, and say where the voiceprint is stored.
 40. A new build on disk no longer serves the old page from the webview cache: the
     window compares its build with the server's and reloads itself once.
+41. "Learn my voice" in Settings really opens the window on his PC: the frozen server
+    is nova-server.exe, so it asks the running desktop app through a request file the
+    app polls, and also tries the NOVA.exe beside it. An old request cannot pop the
+    window at launch.
+42. The brain and its own failure message read keys through one lookup, so a reply can
+    no longer say "no key set" while a key is sitting in the file.
