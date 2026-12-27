@@ -2012,6 +2012,17 @@ class UltronApp:
                 }
                 if d.get("restart_at", 0) > self.started:  # "Ultron, restart yourself"
                     self._restart()
+                # NOVA: Settings > "Learn my voice" asks for the window through this file,
+                # because a Tk window cannot be made on this thread.
+                try:
+                    stamp = (HOME_DIR / "voice-learn.request").stat().st_mtime
+                    if not hasattr(self, "voice_asked"):
+                        self.voice_asked = stamp  # an old request must not pop up at launch
+                    elif stamp > self.voice_asked:
+                        self.voice_asked = stamp
+                        _spawn_self("--learn-voice")
+                except OSError:
+                    pass
                 if self.mode_checked < time.time() - 30:
                     self.mode_checked = time.time()
                     self._read_mode()

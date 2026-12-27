@@ -2830,15 +2830,37 @@ def nova_voice_learn(request: Request) -> dict:
     _check(request, json_body=True)
     import subprocess
     import sys as _sys
+    import time as _time
 
-    creation = 0x00000008 if os.name == "nt" else 0
-    subprocess.Popen(  # noqa: S603
-        [_sys.executable, "-m", "ultron.ultron_desktop", "--learn-voice"],
-        creationflags=creation,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
-    return {"started": True}
+    from ultron.core.paths import get_config_dir
+
+    # NOVA: the frozen server is nova-server.exe, so "python -m ultron..." is not a
+    # thing it can run. Two routes that both work: ask the running desktop app to
+    # open the window (it polls this file), and try the desktop exe beside us.
+    request_file = get_config_dir() / "voice-learn.request"
+    try:
+        request_file.parent.mkdir(parents=True, exist_ok=True)
+        request_file.write_text(str(_time.time()), encoding="utf-8")
+    except OSError:
+        logger.warning("Could not write the voice-learn request file")
+
+    started = False
+    exe_dir = os.path.dirname(os.path.abspath(_sys.executable))
+    for name in ("NOVA.exe", "nova-desktop.exe", "NOVA"):
+        candidate = os.path.join(exe_dir, name)
+        if os.path.isfile(candidate):
+            try:
+                subprocess.Popen(  # noqa: S603
+                    [candidate, "--learn-voice"],
+                    creationflags=0x00000008 if os.name == "nt" else 0,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+                started = True
+            except OSError:
+                logger.warning("Could not start %s --learn-voice", candidate)
+            break
+    return {"started": True, "launched": started, "request_file": str(request_file)}
 
 
 @ultron_router.post("/v1/ultron/voice/forget")
