@@ -169,6 +169,11 @@ TOOLS = [
         "Read the text the user copied (only when they ask about what they copied).",
     ),
     _fn(
+        "read_active_window",
+        "Read the text of the window the user is looking at, locally, when they ask "
+        "what is on their screen or what something is.",
+    ),
+    _fn(
         "background_task",
         "Run something for the user in the background and tell them when it is done, "
         "so they can close the window and walk away. Only when they ask for it in the "
@@ -852,6 +857,17 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
             }
         open_path(str(p))  # a non-executable file the user searched for
         return f"Opened {p.name}."
+
+    if name == "read_active_window":
+        # NOVA: what's on the screen he is looking at, read from the window itself.
+        if not _asked(said, r"\b(this|window|screen|looking at|open|showing)\b"):
+            return "Only read the window when the user asks about it."
+        try:
+            from ultron.server.desktop_control import active_window_text
+
+            return _untrusted("the window he is looking at", active_window_text())
+        except Exception as exc:  # noqa: BLE001 - say it plainly
+            return f"I couldn't read the active window ({type(exc).__name__})."
 
     if name == "background_task":
         # NOVA: a job he gives NOVA and walks away from. It runs in the server, which

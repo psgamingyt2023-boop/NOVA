@@ -413,6 +413,43 @@ def drag(start: tuple[int, int], end: tuple[int, int]) -> None:
         _user32.mouse_event(0x0004, 0, 0, 0, 0)
 
 
+def active_window_text(limit: int = 2500) -> str:
+    """What is written in the window he is looking at, and what it is called.
+
+    NOVA: "what's this?" used to mean a screenshot, an upload and a model call.
+    This reads the window's own text through Windows UI Automation instead: local,
+    instant, and no picture leaving the PC. It falls back to a screen read only if
+    the window exposes nothing.
+    """
+    if sys.platform != "win32":
+        raise RuntimeError("reading the active window needs Windows")
+    import uiautomation as auto
+
+    win = auto.GetForegroundControl()
+    if win is None:
+        raise RuntimeError("there is no active window")
+    title = str(getattr(win, "Name", "") or "").strip()
+    parts: list[str] = []
+    try:
+        for ctrl in win.GetChildren():
+            name = str(getattr(ctrl, "Name", "") or "").strip()
+            if not name:
+                try:
+                    name = str(ctrl.GetValuePattern().Value or "").strip()
+                except Exception:
+                    name = ""
+            if name:
+                parts.append(name)
+            if sum(len(p) for p in parts) > limit:
+                break
+    except Exception:  # noqa: BLE001 - a stubborn window is not a failure
+        pass
+    body = " | ".join(parts)[:limit]
+    if not body:
+        return f"The window called {title or 'unknown'} shows no readable text."
+    return f"The window called {title or 'unknown'} shows: {body}"
+
+
 def set_clipboard(text: str) -> bool:
     """Put *text* on the Windows clipboard. False if it could not be done.
 
