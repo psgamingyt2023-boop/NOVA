@@ -139,10 +139,11 @@ class MemoryService:
     def _on_completed_exchange(self, event: Event) -> None:
         """Queue a completed chat exchange published on the event bus."""
         data = event.data or {}
-        self.submit(
+        queued = self.submit(
             str(data.get("user_text", "") or ""),
             str(data.get("assistant_text", "") or ""),
         )
+        logger.debug("Memory: exchange received (queued=%s)", queued)
 
     # -- worker -------------------------------------------------------------
 
@@ -160,7 +161,10 @@ class MemoryService:
             try:
                 self._process(job)
             except Exception:  # noqa: BLE001 — a bad job must not kill the worker
-                logger.debug("Memory extraction job failed", exc_info=True)
+                # NOVA: warning, not debug. An extraction that fails every time is
+                # indistinguishable from "nothing worth remembering" if it is silent,
+                # which is exactly how automatic memory looked broken for him.
+                logger.warning("Memory extraction job failed", exc_info=True)
             finally:
                 self._queue.task_done()
             if not self._running.is_set() and self._queue.empty():
@@ -219,6 +223,7 @@ class MemoryService:
             logger.info("Memory extraction skipped: injection detected in exchange")
             return
         facts = self._extractor.extract(user_text, assistant_text)
+        logger.info("Memory extraction found %d fact(s)", len(facts))
         if not facts:
             return
         # Provenance is per fact, not per exchange: a fact whose own text trips
@@ -254,6 +259,33 @@ class MemoryService:
         return self._store.count()
 
 
+def _provider_default_model() -> str:
+    """The configured provider's own default chat model, or "".
+
+    NOVA: extraction must not inherit whatever model the server happened to pick.
+    """
+    try:
+        import os as _os
+
+        from ultron.first_run import providers
+
+        table = providers()
+        provider = (_os.environ.get("ULTRON_PROVIDER") or "").strip().lower()
+        if not provider:
+            provider = next(
+                (
+                    name
+                    for name, (_base, key_name, _m) in table.items()
+                    if _os.environ.get(key_name)
+                ),
+                "",
+            )
+        return table.get(provider, ("", "", ""))[2]
+    except Exception:  # noqa: BLE001 - never block memory on this
+        logger.warning("Could not resolve a default extraction model", exc_info=True)
+        return ""
+
+
 def build_memory_service(
     config: Any,
     engine: Any,
@@ -278,7 +310,12 @@ def build_memory_service(
     if engine is None:
         return None
 
-    model = getattr(mem, "extraction_model", "") or default_model
+    model = getattr(mem, "extraction_model", "") or ""
+    if not model:
+        # NOVA: the server's active model is whatever it resolved at startup - on his
+        # machine that was the first model NVIDIA's API listed, a code model, which
+        # extracts nothing. Extraction gets the provider's own default chat model.
+        model = _provider_default_model() or default_model
     if not model:
         logger.debug("Memory service disabled: no extraction model available")
         return None

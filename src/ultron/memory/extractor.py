@@ -67,6 +67,7 @@ class FactExtractor:
             Message(role=Role.USER, content=exchange),
         ]
 
+        logger.debug("Memory extraction model is %r", self._model)
         try:
             result = self._engine.generate(
                 messages,
@@ -80,7 +81,9 @@ class FactExtractor:
             logger.debug("Memory extraction aborted: broken pipe", exc_info=True)
             return []
         except Exception:  # noqa: BLE001 — extraction must never crash the worker
-            logger.debug("Memory extraction failed", exc_info=True)
+            # NOVA: warning, not debug. A model call that fails every time looked
+            # exactly like "nothing worth remembering".
+            logger.warning("Memory extraction failed", exc_info=True)
             return []
 
         if isinstance(result, dict):
@@ -88,7 +91,14 @@ class FactExtractor:
         else:
             content = str(result)
 
-        return self._parse(content)
+        facts = self._parse(content)
+        if not facts:
+            # NOVA: say what the model actually answered, once, so an empty memory
+            # can be told apart from a model that answered in the wrong shape.
+            logger.warning(
+                "Memory extraction produced no facts; model said: %.200s", content
+            )
+        return facts
 
     # -- parsing ------------------------------------------------------------
 

@@ -87,6 +87,12 @@ class NIMEngine(InferenceEngine):
         max_tokens: int = 1024,
         **kwargs: Any,
     ) -> Dict[str, Any]:
+        # NOVA: NVIDIA's own API wants the id without its vendor prefix, and the
+        # brain has always stripped it - but this engine sent it verbatim, so any
+        # caller that did not go through the brain (automatic memory extraction) got
+        # a 404 on every model call. Same rule as the brain, in one place.
+        if model.startswith("nvidia/") and model.count("/") >= 2:
+            model = model.removeprefix("nvidia/")
         payload: Dict[str, Any] = {
             "model": model,
             "messages": messages_to_dicts(messages),

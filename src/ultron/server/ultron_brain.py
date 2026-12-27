@@ -2616,14 +2616,20 @@ def ultron_reply_stream(req: _ReplyRequest, request: Request) -> StreamingRespon
             # it here is what makes "it remembers what we talk about" true.
             try:
                 if full.strip():
-                    from ultron.core.events import EventType, get_event_bus
-
                     # The server builds its own EventBus and hands it to the memory
                     # service; publishing on the module singleton would reach nobody.
+                    from ultron.memory import publish_completed_exchange
+                    from ultron.core.events import get_event_bus
+
                     bus = getattr(request.app.state, "bus", None) or get_event_bus()
-                    bus.publish(
-                        EventType.CHAT_EXCHANGE_COMPLETED,
-                        {"user_text": str(last), "assistant_text": full},
+                    sent = publish_completed_exchange(
+                        bus, str(last), full, source="ultron-reply"
+                    )
+                    logger.info(
+                        "Memory handoff: %d chars of answer, published=%s, bus=%s",
+                        len(full),
+                        sent,
+                        type(bus).__name__,
                     )
             except Exception:  # memory must never break a reply
                 logger.debug("Could not hand the exchange to memory", exc_info=True)
