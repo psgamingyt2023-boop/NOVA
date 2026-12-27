@@ -2617,11 +2617,11 @@ export function UltronPage() {
               {pairing && (
                 <p className="jv-hint jv-pair">
                   {pairing.address && <><LinkQr address={pairing.address} pairKey={pairing.key} /><br />On the phone: NOVA, Settings, Your PC, Linked to my PC, Scan the QR code. The phone also gets your AI keys (nothing else), so keep this code to yourself.<br /></>}
-                  PC address: {pairing.address ?? 'install Tailscale, sign in, then press Pair again'}
+                  PC address: {pairing.address ?? 'NOVA needs Tailscale on this PC to reach your phone: install it from tailscale.com, sign in, then press Pair again.'}
                   <br />
                   Pairing key: <code>{pairing.key}</code>
                   <br />
-                  Once, in a terminal on this PC: <code>tailscale serve --bg 8001</code>
+                  If the phone cannot reach this PC, open Tailscale and switch on Serve for this PC. NOVA cannot do that part for you.
                 </p>
               )}
               <button
@@ -2702,14 +2702,14 @@ function micName(status: string): string {
 function healthTitle(h: { mode: string; omniroute: { status: string }; ollama: { status: string }; mic: { status: string } }): string {
   const parts = [
     h.mode === 'local'
-      ? 'Local only: answers come from this PC right now.'
+      ? 'Answers come from the model on this PC right now.'
       : h.mode === 'none'
-        ? 'No brain: start Ollama with a model pulled, or add a free AI key.'
+        ? 'No AI is answering: add a free NVIDIA key in Settings > AI provider.'
         : `Mode: ${modeName(h.mode)}.`,
   ];
-  if (h.ollama.status === 'down') parts.push('Ollama is not running: the offline model cannot answer.');
-  if (h.ollama.status === 'empty') parts.push('Ollama is running but has no models: run ollama pull.');
-  if (h.omniroute.status === 'down') parts.push('OmniRoute is not answering: the cloud cannot answer through it.');
+  if (h.ollama.status === 'down') parts.push('No local model is running on this PC.');
+  if (h.ollama.status === 'empty') parts.push('The local model is not installed.');
+  if (h.omniroute.status === 'down') parts.push('The cloud router is not answering.');
   if (h.mic.status === 'problem') parts.push('The microphone reported a problem: see desktop.log.');
   return parts.join(' ');
 }

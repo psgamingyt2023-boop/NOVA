@@ -135,7 +135,7 @@ export function InferenceSourceChooser({
               Local Ollama
             </span>
             <span className="block text-xs mt-1" style={{ color: 'var(--color-text-secondary)' }}>
-              Run models on this computer. Requires a separate confirmation before Ollama starts or a model downloads.
+              Run models on this computer. Needs Ollama set up on this PC first; NOVA does not ship it. Nothing starts or downloads until you confirm.
             </span>
           </span>
         </button>

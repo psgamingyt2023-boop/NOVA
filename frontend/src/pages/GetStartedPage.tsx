@@ -1,393 +1,173 @@
-import { useState, useMemo, useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router';
-import {
-  Sparkles,
-  Terminal,
-  Globe,
-  Monitor,
-  ChevronDown,
-  ChevronRight,
-  Copy,
-  Check,
-  Cpu,
-  CheckCircle2,
-  MessageSquare,
-  ArrowRight,
-} from 'lucide-react';
-import { isTauri, checkHealth } from '../lib/api';
+import { Sparkles, KeyRound, Mic, Fingerprint, Settings as SettingsIcon, ArrowRight, CheckCircle2 } from 'lucide-react';
 
-// No installers yet: the README's steps are the way in (#226).
-// NOVA: our repo, not upstream's.
-const INSTALL_URL = 'https://github.com/psgamingyt2023-boop/NOVA#readme';
+/**
+ * NOVA: "Get started" inside the installed app.
+ *
+ * It used to be the upstream developer page: clone the repo, uv sync, ultron serve,
+ * docker compose, "double-click Start NOVA.cmd". He is already inside the installed
+ * app, in a window with no terminal, so every word of that was wrong for him.
+ * What is left is what a finished app can actually ask for: a key, a microphone, a
+ * voice. Everything else lives in Settings.
+ */
 
-type DeployContext = 'hosted' | 'desktop' | 'selfhosted';
-
-function detectContext(): DeployContext {
-  if (isTauri()) return 'desktop';
-  const host = window.location.hostname;
-  if (host === 'localhost' || host === '127.0.0.1' || host === '0.0.0.0') {
-    return 'selfhosted';
-  }
-  return 'hosted';
-}
-
-function CodeBlock({ code }: { code: string }) {
-  const [copied, setCopied] = useState(false);
-
-  const handleCopy = () => {
-    navigator.clipboard.writeText(code);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
-  };
-
-  return (
-    <div
-      className="relative group rounded-lg px-4 py-3 text-sm font-mono overflow-x-auto"
-      style={{ background: 'var(--color-bg-tertiary)', color: 'var(--color-text)' }}
-    >
-      <pre className="whitespace-pre-wrap break-all">{code}</pre>
-      <button
-        onClick={handleCopy}
-        className="absolute top-2 right-2 p-1.5 rounded-md opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer"
-        style={{ background: 'var(--color-bg-secondary)', color: 'var(--color-text-tertiary)' }}
-        title="Copy"
-      >
-        {copied ? <Check size={14} /> : <Copy size={14} />}
-      </button>
-    </div>
-  );
-}
-
-function Section({
-  icon: Icon,
-  title,
-  children,
-  defaultOpen = false,
-}: {
-  icon: typeof Terminal;
-  title: string;
-  children: React.ReactNode;
-  defaultOpen?: boolean;
-}) {
-  const [open, setOpen] = useState(defaultOpen);
-  const Chevron = open ? ChevronDown : ChevronRight;
-
-  return (
-    <div
-      className="rounded-xl overflow-hidden"
-      style={{ border: '1px solid var(--color-border)' }}
-    >
-      <button
-        onClick={() => setOpen(!open)}
-        className="flex items-center gap-3 w-full px-5 py-4 text-left cursor-pointer transition-colors"
-        style={{ background: open ? 'var(--color-bg-secondary)' : 'var(--color-surface)' }}
-        onMouseEnter={(e) => {
-          if (!open) e.currentTarget.style.background = 'var(--color-bg-secondary)';
-        }}
-        onMouseLeave={(e) => {
-          if (!open) e.currentTarget.style.background = 'var(--color-surface)';
-        }}
-      >
-        <div
-          className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0"
-          style={{ background: 'var(--color-accent-subtle)', color: 'var(--color-accent)' }}
-        >
-          <Icon size={16} />
-        </div>
-        <span className="text-sm font-medium flex-1" style={{ color: 'var(--color-text)' }}>
-          {title}
-        </span>
-        <Chevron size={16} style={{ color: 'var(--color-text-tertiary)' }} />
-      </button>
-      {open && (
-        <div className="px-5 pb-5 pt-3 flex flex-col gap-3" style={{ background: 'var(--color-surface)' }}>
-          {children}
-        </div>
-      )}
-    </div>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// Hosted view: visitor on a deployed website
-// ---------------------------------------------------------------------------
-function HostedView() {
-  const navigate = useNavigate();
-  const [healthy, setHealthy] = useState<boolean | null>(null);
-
-  useEffect(() => {
-    checkHealth().then(setHealthy);
-  }, []);
-
-  return (
-    <div className="text-center mb-14">
-      <div
-        className="w-16 h-16 rounded-2xl flex items-center justify-center mx-auto mb-5"
-        style={{ background: 'var(--color-accent-subtle)', color: 'var(--color-accent)' }}
-      >
-        <Sparkles size={32} />
-      </div>
-      <h1 className="text-3xl font-bold mb-2" style={{ color: 'var(--color-text)' }}>
-        NOVA
-      </h1>
-      <p
-        className="text-sm mb-6 leading-relaxed max-w-md mx-auto"
-        style={{ color: 'var(--color-text-secondary)' }}
-      >
-        Private AI that runs on your hardware. Chat, tools, agents, and
-        energy profiling &mdash; no cloud required.
-      </p>
-
-      {healthy === true && (
-        <div className="flex flex-col items-center gap-4">
-          <div className="flex items-center gap-2 text-sm" style={{ color: 'var(--color-accent)' }}>
-            <CheckCircle2 size={16} />
-            <span>Server is running</span>
-          </div>
-          <button
-            onClick={() => navigate('/')}
-            className="inline-flex items-center gap-2.5 px-6 py-3 rounded-xl text-sm font-medium transition-opacity cursor-pointer"
-            style={{ background: 'var(--color-accent)', color: 'var(--color-on-accent)' }}
-            onMouseEnter={(e) => (e.currentTarget.style.opacity = '0.9')}
-            onMouseLeave={(e) => (e.currentTarget.style.opacity = '1')}
-          >
-            <MessageSquare size={18} />
-            Start Chatting
-            <ArrowRight size={16} />
-          </button>
-        </div>
-      )}
-
-      {healthy === false && (
-        <div
-          className="mt-4 inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm"
-          style={{ background: 'color-mix(in srgb, var(--color-error) 10%, transparent)', color: 'var(--color-error)' }}
-        >
-          Server is not responding. The backend may be starting up.
-        </div>
-      )}
-
-      {healthy === null && (
-        <div className="text-sm" style={{ color: 'var(--color-text-tertiary)' }}>
-          Checking server...
-        </div>
-      )}
-    </div>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// Desktop view: running in the Tauri app
-// ---------------------------------------------------------------------------
-function DesktopView() {
-  const navigate = useNavigate();
-
-  return (
-    <>
-      <div className="text-center mb-14">
-        <div
-          className="w-16 h-16 rounded-2xl flex items-center justify-center mx-auto mb-5"
-          style={{ background: 'var(--color-accent-subtle)', color: 'var(--color-accent)' }}
-        >
-          <Sparkles size={32} />
-        </div>
-        <h1 className="text-3xl font-bold mb-2" style={{ color: 'var(--color-text)' }}>
-          NOVA Desktop
-        </h1>
-        <p
-          className="text-sm mb-4 leading-relaxed max-w-md mx-auto"
-          style={{ color: 'var(--color-text-secondary)' }}
-        >
-          Your local AI is ready. Everything runs on your device &mdash; no
-          data leaves your machine.
-        </p>
-        <span
-          className="inline-block text-[11px] font-mono px-2.5 py-1 rounded-full"
-          style={{ background: 'var(--color-bg-tertiary)', color: 'var(--color-text-tertiary)' }}
-        >
-          v2.8
-        </span>
-      </div>
-
-      <div
-        className="rounded-xl p-6 mb-8 text-center"
-        style={{ background: 'var(--color-surface)', border: '1px solid var(--color-border)' }}
-      >
-        <div className="flex items-center justify-center gap-2 mb-2" style={{ color: 'var(--color-accent)' }}>
-          <CheckCircle2 size={18} />
-          <span className="text-sm font-medium">All systems running</span>
-        </div>
-        <p className="text-xs mb-5" style={{ color: 'var(--color-text-tertiary)' }}>
-          Ollama inference engine, API server, and AI model are active.
-        </p>
-        <button
-          onClick={() => navigate('/')}
-          className="inline-flex items-center gap-2.5 px-6 py-3 rounded-xl text-sm font-medium transition-opacity cursor-pointer"
-          style={{ background: 'var(--color-accent)', color: 'var(--color-on-accent)' }}
-          onMouseEnter={(e) => (e.currentTarget.style.opacity = '0.9')}
-          onMouseLeave={(e) => (e.currentTarget.style.opacity = '1')}
-        >
-          <MessageSquare size={18} />
-          Start Chatting
-          <ArrowRight size={16} />
-        </button>
-      </div>
-
-      <div className="flex flex-col gap-3 mb-8">
-        <Section icon={Cpu} title="Keyboard Shortcuts" defaultOpen>
-          <div className="grid grid-cols-2 gap-2 text-xs" style={{ color: 'var(--color-text-secondary)' }}>
-            <div><kbd className="font-mono px-1.5 py-0.5 rounded" style={{ background: 'var(--color-bg-tertiary)' }}>Cmd+K</kbd> Model picker</div>
-            <div><kbd className="font-mono px-1.5 py-0.5 rounded" style={{ background: 'var(--color-bg-tertiary)' }}>Cmd+I</kbd> System panel</div>
-            <div><kbd className="font-mono px-1.5 py-0.5 rounded" style={{ background: 'var(--color-bg-tertiary)' }}>Cmd+N</kbd> New chat</div>
-          </div>
-        </Section>
-      </div>
-    </>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// Self-hosted view: running on localhost (manual setup)
-// ---------------------------------------------------------------------------
-function SelfHostedView() {
-  return (
-    <>
-      {/* Hero */}
-      <div className="text-center mb-14">
-        <div
-          className="w-16 h-16 rounded-2xl flex items-center justify-center mx-auto mb-5"
-          style={{ background: 'var(--color-accent-subtle)', color: 'var(--color-accent)' }}
-        >
-          <Sparkles size={32} />
-        </div>
-        <h1 className="text-3xl font-bold mb-2" style={{ color: 'var(--color-text)' }}>
-          NOVA
-        </h1>
-        <p
-          className="text-sm mb-4 leading-relaxed max-w-md mx-auto"
-          style={{ color: 'var(--color-text-secondary)' }}
-        >
-          Private AI that runs on your hardware. Chat, tools, agents, and
-          energy profiling &mdash; no cloud required.
-        </p>
-        <span
-          className="inline-block text-[11px] font-mono px-2.5 py-1 rounded-full"
-          style={{ background: 'var(--color-bg-tertiary)', color: 'var(--color-text-tertiary)' }}
-        >
-          v2.8
-        </span>
-      </div>
-
-      {/* Desktop Download */}
-      <div className="mb-10">
-        <div
-          className="rounded-xl p-8 text-center"
-          style={{ background: 'var(--color-surface)', border: '1px solid var(--color-border)' }}
-        >
-          <div className="flex items-center justify-center gap-2 mb-1">
-            <Monitor size={18} style={{ color: 'var(--color-text-secondary)' }} />
-            <h2 className="text-base font-semibold" style={{ color: 'var(--color-text)' }}>
-              Desktop App
-            </h2>
-          </div>
-          <p className="text-xs mb-6" style={{ color: 'var(--color-text-tertiary)' }}>
-            No installer yet: clone the repo, install it, then double-click Start NOVA.cmd.
-          </p>
-
-          <a
-            href={INSTALL_URL}
-            target="_blank"
-            rel="noreferrer"
-            className="inline-flex items-center gap-2.5 px-6 py-3 rounded-xl text-sm font-medium transition-opacity cursor-pointer"
-            style={{ background: 'var(--color-accent)', color: 'var(--color-on-accent)' }}
-            onMouseEnter={(e) => (e.currentTarget.style.opacity = '0.9')}
-            onMouseLeave={(e) => (e.currentTarget.style.opacity = '1')}
-          >
-            How to install
-            <ArrowRight size={18} />
-          </a>
-        </div>
-      </div>
-
-      {/* CLI + Browser sections */}
-      <div className="flex flex-col gap-3 mb-10">
-        <Section icon={Terminal} title="Command Line (macOS / Linux)" defaultOpen>
-          <p className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
-            Clone and install (Python 3.10+ required):
-          </p>
-          <CodeBlock code={"git clone https://github.com/psgamingyt2023-boop/NOVA.git\ncd NOVA\nuv sync"} />
-          <p className="text-xs mt-1" style={{ color: 'var(--color-text-secondary)' }}>
-            Then get started:
-          </p>
-          <CodeBlock code={"ultron init\nultron doctor\nultron chat"} />
-        </Section>
-
-        <Section icon={Globe} title="Browser App (Self-Hosted)">
-          <p className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
-            Launch the API server to get the full UI in your browser:
-          </p>
-          <CodeBlock code={"git clone https://github.com/psgamingyt2023-boop/NOVA.git\ncd NOVA\nuv sync --extra desktop\nultron serve --port 8000"} />
-          <p className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
-            The chat, dashboard and energy profiling all run
-            locally on your machine.
-          </p>
-        </Section>
-
-        <Section icon={Globe} title="Docker (Cloud / VPS Deploy)">
-          <p className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
-            Deploy with Docker Compose for a zero-setup hosted instance:
-          </p>
-          <CodeBlock code={"git clone https://github.com/psgamingyt2023-boop/NOVA.git\ncd NOVA\ndocker compose -f deploy/docker/docker-compose.yml up -d"} />
-          <p className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
-            This starts both the API server and Ollama. The web UI is bundled and
-            served automatically at port 8000.
-          </p>
-        </Section>
-      </div>
-
-      {/* System Requirements */}
-      <div
-        className="rounded-xl px-6 py-5"
-        style={{ background: 'var(--color-bg-secondary)', border: '1px solid var(--color-border)' }}
-      >
-        <div className="flex items-center gap-2 mb-3">
-          <Cpu size={14} style={{ color: 'var(--color-text-tertiary)' }} />
-          <h3 className="text-xs font-semibold uppercase tracking-wide" style={{ color: 'var(--color-text-tertiary)' }}>
-            System Requirements
-          </h3>
-        </div>
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs" style={{ color: 'var(--color-text-secondary)' }}>
-          <div>
-            <div className="font-medium mb-0.5" style={{ color: 'var(--color-text)' }}>Desktop App</div>
-            No prerequisites &mdash; everything is bundled
-          </div>
-          <div>
-            <div className="font-medium mb-0.5" style={{ color: 'var(--color-text)' }}>CLI / Self-Hosted</div>
-            Python 3.10+ and an inference engine (Ollama recommended)
-          </div>
-          <div>
-            <div className="font-medium mb-0.5" style={{ color: 'var(--color-text)' }}>Memory</div>
-            8 GB+ RAM recommended
-          </div>
-        </div>
-      </div>
-    </>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// Main page — delegates to the context-appropriate view
-// ---------------------------------------------------------------------------
+type Brain = {
+  provider: string;
+  has_key: boolean;
+  label?: string;
+  active_label?: string;
+  local_available?: boolean | null;
+};
 
 export function GetStartedPage() {
-  const context = useMemo(detectContext, []);
+  const navigate = useNavigate();
+  const [brain, setBrain] = useState<Brain | null>(null);
+  const [voiceMsg, setVoiceMsg] = useState('');
+
+  useEffect(() => {
+    fetch('/v1/ultron/keys')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => d && setBrain(d))
+      .catch(() => {});
+  }, []);
+
+  const card = (props: {
+    icon: React.ReactNode;
+    title: string;
+    body: string;
+    action: string;
+    onClick: () => void;
+    done?: boolean;
+  }) => (
+    <button
+      onClick={props.onClick}
+      className="text-left rounded-xl px-5 py-4 transition-colors cursor-pointer flex items-start gap-3 w-full"
+      style={{ background: 'var(--color-surface)', border: '1px solid var(--color-border)' }}
+    >
+      <span style={{ color: props.done ? 'var(--color-accent)' : 'var(--color-text-tertiary)' }}>
+        {props.done ? <CheckCircle2 size={18} /> : props.icon}
+      </span>
+      <span className="flex-1">
+        <span className="block text-sm font-medium mb-0.5" style={{ color: 'var(--color-text)' }}>
+          {props.title}
+        </span>
+        <span className="block text-xs leading-relaxed" style={{ color: 'var(--color-text-secondary)' }}>
+          {props.body}
+        </span>
+      </span>
+      <ArrowRight size={16} style={{ color: 'var(--color-text-tertiary)', marginTop: 2 }} />
+    </button>
+  );
 
   return (
     <div className="flex-1 overflow-y-auto">
       <div className="max-w-2xl mx-auto px-6 py-16">
-        {context === 'hosted' && <HostedView />}
-        {context === 'desktop' && <DesktopView />}
-        {context === 'selfhosted' && <SelfHostedView />}
+        <div className="text-center mb-10">
+          <div
+            className="w-16 h-16 rounded-2xl flex items-center justify-center mx-auto mb-5"
+            style={{ background: 'var(--color-accent-subtle)', color: 'var(--color-accent)' }}
+          >
+            <Sparkles size={32} />
+          </div>
+          <h1 className="text-3xl font-bold mb-2" style={{ color: 'var(--color-text)' }}>
+            You're in
+          </h1>
+          <p
+            className="text-sm leading-relaxed max-w-md mx-auto"
+            style={{ color: 'var(--color-text-secondary)' }}
+          >
+            NOVA is installed and running on this PC. Two things make it yours: the AI
+            that answers, and your voice.
+          </p>
+        </div>
+
+        <div className="flex flex-col gap-3 mb-8">
+          {card({
+            icon: <KeyRound size={18} />,
+            title: brain?.has_key ? `AI: ${brain.label ?? brain.provider}` : 'Add your AI key',
+            body: brain?.has_key
+              ? `${brain.active_label ?? brain.label ?? brain.provider} answers. Change it in Settings > AI provider.`
+              : brain && brain.local_available === false
+                ? 'No key yet, and no local model on this PC, so NOVA has nothing to think with. A free NVIDIA key takes a minute.'
+                : 'No key yet. Add a free NVIDIA key so NOVA can think.',
+            action: 'Settings',
+            done: !!brain?.has_key,
+            onClick: () => navigate('/settings'),
+          })}
+          {card({
+            icon: <Mic size={18} />,
+            title: 'Check the microphone',
+            body: 'NOVA listens for the wake word and for push-to-talk. The microphone test is in Settings > Voice.',
+            action: 'Settings',
+            onClick: () => navigate('/settings'),
+          })}
+          {card({
+            icon: <Fingerprint size={18} />,
+            title: 'Learn my voice',
+            body: 'NOVA reads a few lines back to you and remembers your voice, so it answers only you.',
+            action: 'Learn',
+            onClick: () => {
+              void fetch('/v1/ultron/voice/learn', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: '{}',
+              }).catch(() => {});
+              setVoiceMsg('The window is opening. Read the lines it shows you.');
+            },
+          })}
+          {card({
+            icon: <SettingsIcon size={18} />,
+            title: 'Everything else',
+            body: 'Memory, the tray, push-to-talk keys, the phone app, updates: all in Settings.',
+            action: 'Settings',
+            onClick: () => navigate('/settings'),
+          })}
+        </div>
+
+        {voiceMsg && (
+          <p className="text-xs text-center mb-6" style={{ color: 'var(--color-text-secondary)' }}>
+            {voiceMsg}
+          </p>
+        )}
+
+        <div
+          className="rounded-xl px-6 py-5"
+          style={{ background: 'var(--color-bg-secondary)', border: '1px solid var(--color-border)' }}
+        >
+          <h3
+            className="text-xs font-semibold uppercase tracking-wide mb-3"
+            style={{ color: 'var(--color-text-tertiary)' }}
+          >
+            Keys
+          </h3>
+          <div className="grid grid-cols-2 gap-3 text-xs" style={{ color: 'var(--color-text-secondary)' }}>
+            <div>
+              <kbd className="font-mono px-1.5 py-0.5 rounded" style={{ background: 'var(--color-bg-tertiary)' }}>
+                Ctrl+N
+              </kbd>{' '}
+              New chat
+            </div>
+            <div>
+              <kbd className="font-mono px-1.5 py-0.5 rounded" style={{ background: 'var(--color-bg-tertiary)' }}>
+                Ctrl+I
+              </kbd>{' '}
+              System panel
+            </div>
+            <div>
+              <kbd className="font-mono px-1.5 py-0.5 rounded" style={{ background: 'var(--color-bg-tertiary)' }}>
+                Right Alt
+              </kbd>{' '}
+              Push to talk
+            </div>
+            <div>
+              <kbd className="font-mono px-1.5 py-0.5 rounded" style={{ background: 'var(--color-bg-tertiary)' }}>
+                Tray
+              </kbd>{' '}
+              Everything else
+            </div>
+          </div>
+        </div>
       </div>
     </div>
   );

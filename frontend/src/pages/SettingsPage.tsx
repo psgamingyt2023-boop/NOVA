@@ -725,18 +725,18 @@ export function SettingsPage() {
             )}
           </Section>
 
-          {/* NOVA: voice learning where he looks for it */}
-          <Section title="Voice">
+          {/* NOVA: voice learning, top level in Settings, where he looks for it */}
+          <Section title="Your voice">
             <SettingRow
               label="Learn my voice"
               description={
-                voice
-                  ? voice.has_print
+                voice === null
+                  ? 'Checking…'
+                  : voice.has_print
                     ? voice.enabled
-                      ? 'NOVA answers only you. It ignores other voices.'
-                      : 'A voiceprint is saved but switched off.'
-                    : 'NOVA reads a few lines back to you and remembers your voice, so it can ignore everyone else.'
-                  : 'Checking…'
+                      ? 'Learned. Only answering your voice.'
+                      : 'Learned. Not switched on, so it answers anyone.'
+                    : 'Not set up. NOVA reads a few lines back to you and remembers your voice, then it can ignore everyone else.'
               }
             >
               <button
@@ -744,13 +744,14 @@ export function SettingsPage() {
                   await fetch('/v1/ultron/voice/learn', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }).catch(() => {});
                   setVoiceMsg('The window is opening. Read the lines it shows you.');
                 }}
+                title="Reads three short lines and saves your voiceprint on this PC."
                 className="text-sm px-3 py-1.5 rounded-lg"
                 style={{ background: 'var(--color-accent)', color: '#fff' }}
               >
-                Learn my voice
+                {voice?.has_print ? 'Learn again' : 'Learn my voice'}
               </button>
             </SettingRow>
-            <SettingRow label="Answer only me" description="Uses the saved voiceprint. Push-to-talk still works either way.">
+            <SettingRow label="Only answer my voice" description="Off means it answers anyone. Push-to-talk and the wake word work either way.">
               <div className="flex gap-2 items-center">
                 <input
                   type="checkbox"
@@ -835,11 +836,11 @@ export function SettingsPage() {
 
           {/* Models */}
           <Section title="Models">
-            <SettingRow label="Local models (Ollama)" description="Models available for local inference">
+            <SettingRow label="Local models" description="Models on this PC, if you have a local engine set up">
               <OllamaModelList />
             </SettingRow>
             <div className="text-xs mt-2 px-1" style={{ color: 'var(--color-text-tertiary)' }}>
-              Run <code className="px-1 py-0.5 rounded text-[11px]" style={{ background: 'var(--color-bg-tertiary)' }}>ollama pull &lt;model-name&gt;</code> in your terminal to add more models
+              NOVA does not ship a local engine. Without one, the AI provider above is what answers.
             </div>
             <SettingRow label="Cloud providers" description="Green dot means API key is configured">
               <div className="flex flex-wrap gap-3">

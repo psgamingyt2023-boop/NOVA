@@ -12,7 +12,7 @@ import { isEmbedOnlyModel } from '../lib/model-capabilities';
 import { InferenceRecoveryButton, InferenceSourceSetup } from './InferenceSourceSetup';
 
 const STEPS = [
-  { key: 'ollama_ready', label: 'Inference Engine', icon: Cpu, detail: 'Starting Ollama...' },
+  { key: 'ollama_ready', label: 'Engine', icon: Cpu, detail: 'Starting NOVA…' },
   { key: 'model_ready', label: 'AI Model', icon: Database, detail: 'Loading model...' },
   { key: 'server_ready', label: 'API Server', icon: Server, detail: 'Starting server...' },
 ] as const;
@@ -189,7 +189,7 @@ export function SetupScreen({ onReady }: { onReady: () => void }) {
         <div className="flex flex-col gap-2 mb-8">
           {(status?.source === 'custom'
             ? [
-                { key: 'ollama_ready' as const, label: 'Inference Engine', icon: Cpu, detail: 'Connecting to your server...' },
+                { key: 'ollama_ready' as const, label: 'Engine', icon: Cpu, detail: 'Connecting…' },
                 { key: 'model_ready' as const, label: 'Endpoint', icon: Database, detail: 'Checking endpoint...' },
                 { key: 'server_ready' as const, label: 'API Server', icon: Server, detail: 'Starting server...' },
               ]
