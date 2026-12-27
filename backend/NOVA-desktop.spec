@@ -9,6 +9,7 @@ static analysis cannot see them.
 """
 
 import sys
+from pathlib import Path
 
 from PyInstaller.utils.hooks import (
     collect_data_files,
