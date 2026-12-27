@@ -1698,10 +1698,17 @@ def have_ai_key() -> bool:
     local model - slow - and never said why.
     """
     try:
+        # NOVA: a key left in an Ultron-era folder is still a key. Without this the
+        # key window asked again on every start, and the tray said the key was missing,
+        # on a machine that had one all along.
+        first_run.import_legacy_keys()
         keys = first_run.read_keys()
     except Exception:
         return False
-    return any((keys.get(name) or "").strip() for name in first_run.key_names())
+    return any(
+        (keys.get(name) or "").strip() or (os.environ.get(name) or "").strip()
+        for name in first_run.key_names()
+    )
 
 
 def ask_for_key() -> str:

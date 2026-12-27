@@ -93,3 +93,6 @@ looks. Numbered in the order they landed; nothing is added to make a number.
     window at launch.
 42. The brain and its own failure message read keys through one lookup, so a reply can
     no longer say "no key set" while a key is sitting in the file.
+43. The key window no longer asks again on every start, and the tray no longer says
+    the key is missing, when the key is sitting in an Ultron-era folder: the desktop's
+    own key check now imports it the same way the brain does.
