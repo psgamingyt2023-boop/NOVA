@@ -134,3 +134,6 @@ oj-debug.*.json
 # NOVA: PyInstaller output for the backend the installer carries
 backend-dist/
 backend-build/
+
+# NOVA: compiler caches, written by every frontend build - never source.
+*.tsbuildinfo
