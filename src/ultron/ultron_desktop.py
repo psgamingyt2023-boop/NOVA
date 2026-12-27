@@ -525,6 +525,16 @@ def ensure_services() -> list[str]:
         if server is None:
             problems.append("The NOVA server didn't start")
             return problems
+        if server.poll() is not None:
+            # Three attempts, three deaths: this is not a port problem. A half-replaced
+            # install (an update that ran while NOVA was still up) looks exactly like
+            # this, and the cure is the installer, so say that rather than "it didn't start".
+            problems.append(
+                "NOVA's server will not start (exit code "
+                f"{server.returncode}). The files may be half-replaced: run the NOVA "
+                "installer again, or read server-crash.log in .openjarvis"
+            )
+            return problems
     # NOVA: packaged, there is no vite and no node to start one with. The server
     # itself serves the built page, and open_hud() points the window at it.
     if not FROZEN and not _is_hud(HUD_PORT):

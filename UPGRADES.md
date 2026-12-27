@@ -129,3 +129,7 @@ looks. Numbered in the order they landed; nothing is added to make a number.
 54. If the port answers but is not NOVA (his old Ultron install), NOVA takes another
     port instead of talking to the old brain and serving the old page.
 55. The app says "NOVA server" everywhere it used to say "Ultron server".
+56. The build's own self-check now asks for the brain, the serve command and the keys
+    module by name, so a package that would exit 1 at startup fails in the build.
+57. Three failed server starts in a row say what it means: the files may be half
+    replaced, run the installer again or read server-crash.log.

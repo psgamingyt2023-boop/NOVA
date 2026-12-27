@@ -24,6 +24,12 @@ _REQUIRED = {
     "faster_whisper": "hearing him",
     "fastapi": "serving the app",
     "uvicorn": "serving the app",
+    # NOVA: the app does not only serve, it starts the brain. An import error in either
+    # of these is a server that exits 1 at startup on his machine and nowhere else, so
+    # the build asks for them by name.
+    "ultron.server.ultron_brain": "the brain the app talks to",
+    "ultron.cli.serve": "the serve command the app runs",
+    "ultron.first_run": "the keys file",
 }
 _OPTIONAL = {
     "playwright": "driving a browser directly",
