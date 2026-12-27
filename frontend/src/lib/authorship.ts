@@ -7,6 +7,6 @@ export const UPSTREAM = {
   product: 'Open Ultron',
   author: 'Nitish',
   base: 'OpenJarvis',
-  repo: 'https://github.com/codeWithNitish01/OpenUltron',
-  docs: 'https://codeWithNitish01.github.io/OpenUltron/',
+  repo: 'https://github.com/psgamingyt2023-boop/NOVA',
+  docs: 'https://github.com/psgamingyt2023-boop/NOVA#readme',
 } as const;

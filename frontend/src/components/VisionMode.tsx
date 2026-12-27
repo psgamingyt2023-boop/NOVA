@@ -130,7 +130,7 @@ export function VisionMode({
         const st = w.document.createElement('style');
         st.textContent = PIP_CSS;
         w.document.head.append(st);
-        w.document.title = 'Ultron vision';
+        w.document.title = 'NOVA vision';
         w.addEventListener('pagehide', () => {
           setPip(null);
           setFloat('none');

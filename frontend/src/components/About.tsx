@@ -37,7 +37,7 @@ export function AboutSection() {
           {PRODUCT} source
         </a>
         <a
-          href="https://openjarvis.stanford.edu/"
+          href="https://github.com/psgamingyt2023-boop/NOVA"
           target="_blank"
           rel="noopener noreferrer"
           style={{ color: 'var(--color-accent)' }}
