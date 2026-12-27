@@ -169,6 +169,13 @@ TOOLS = [
         "Read the text the user copied (only when they ask about what they copied).",
     ),
     _fn(
+        "set_api_key",
+        "Save the user's AI provider key (for example an nvapi- NVIDIA key) when they "
+        "give one in chat, so they never have to find a settings window.",
+        {"provider": _S, "key": _S},
+        ["key"],
+    ),
+    _fn(
         "read_active_window",
         "Read the text of the window the user is looking at, locally, when they ask "
         "what is on their screen or what something is.",
@@ -857,6 +864,39 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
             }
         open_path(str(p))  # a non-executable file the user searched for
         return f"Opened {p.name}."
+
+    if name == "set_api_key":
+        # NOVA: a third way in for the key, in the place he was already talking to
+        # NOVA. The window can fail to appear and the tray can be missed; a sentence
+        # cannot.
+        provider = str(args.get("provider", "") or "nvidia").strip().lower()
+        key = str(args.get("key", "")).strip()
+        if not _asked(said, r"\b(key|api|nvapi|token)\b"):
+            return "Only save a key when the user gives you one."
+        if not key:
+            return "Tell me the key itself and I'll save it."
+        if len(key) < 16 or not re.fullmatch(r"[A-Za-z0-9_\-.:]+", key):
+            return "That does not look like an API key. Paste the whole key and try again."
+        try:
+            from ultron import first_run
+            from ultron.server.ultron_brain import PROVIDERS
+
+            if provider not in PROVIDERS:
+                provider = "nvidia"
+            values = first_run.read_keys()
+            values["ULTRON_PROVIDER"] = provider
+            values[PROVIDERS[provider][1]] = key
+            first_run.write_keys(values)
+            import os as _os
+
+            _os.environ["ULTRON_PROVIDER"] = provider
+            _os.environ[PROVIDERS[provider][1]] = key
+        except Exception as exc:  # noqa: BLE001 - say it, do not swallow it
+            return f"I couldn't save the key ({type(exc).__name__})."
+        return (
+            f"Saved your {provider} key and it is in use now. If NOVA still answers "
+            "slowly, quit it from the tray and start it again."
+        )
 
     if name == "read_active_window":
         # NOVA: what's on the screen he is looking at, read from the window itself.

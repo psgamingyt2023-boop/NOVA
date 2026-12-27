@@ -1870,11 +1870,66 @@ _INSTANT: list[tuple[re.Pattern[str], Any]] = [
         ),
         lambda m: ("set_brightness", {"percent": int(m.group(1))}),
     ),
+    # NOVA: a search on its own, so a compound step can be "search for X".
+    (
+        re.compile(r"(?:search|google|look up|find)(?: for| up)? (.{2,120})", re.I),
+        lambda m: ("open_website", {"url_or_search": m.group(1).strip()}),
+    ),
+    # NOVA: "open WhatsApp in Chrome" - a site and the browser to open it in.
+    (
+        re.compile(
+            r"open ([a-z0-9][\w .:\-]{1,40}?) in (chrome|edge|firefox|brave|opera|vivaldi)",
+            re.I,
+        ),
+        lambda m: (
+            "open_website",
+            {"url_or_search": m.group(1).strip(), "browser": m.group(2).lower()},
+        ),
+    ),
     (
         re.compile(r"(open|launch|start) ([a-z][a-z ]{1,30})", re.I),
         lambda m: ("open_app", {"name": m.group(2).strip()}),
     ),
 ]
+
+# NOVA: sentences that ask for more than one thing. "open chrome and search for X" is
+# two actions, and the router only ever understood one - so the whole sentence fell to
+# the model, or did half of it and claimed the rest. These are the joins he uses.
+_STEP_JOIN = re.compile(r"\s*(?:,\s*then\s+|\s+then\s+|\s+and then\s+|\s+and\s+)\s*", re.I)
+
+
+def _steps(said: str) -> list[str]:
+    """The separate actions in a sentence, in the order he said them."""
+    parts = [p.strip(" .") for p in _STEP_JOIN.split(said.strip()) if p.strip(" .")]
+    return parts if len(parts) > 1 else []
+
+
+def _run_steps(conv: str, said: str) -> str | None:
+    """Run each step through the same fast path, stopping at the first failure.
+
+    NOVA: this is the honest version of a compound command - every step either
+    happened or is named as the one that did not, and nothing after a failure runs.
+    """
+    steps = _steps(said)
+    if not steps:
+        return None
+    done: list[str] = []
+    for number, step in enumerate(steps, 1):
+        answer = _instant(conv, step)
+        if answer is None:
+            return None  # a step needs the model: let it handle the whole sentence
+        failed = re.match(
+            r"(I couldn't|I could not|I can't|couldn't|Unknown|Nothing to|That isn't|"
+            r"I won't|I don't|No )",
+            answer,
+        )
+        if failed:
+            prefix = f"Step {number} ({step}) failed: {answer}"
+            if done:
+                prefix += " What did work: " + "; ".join(done) + "."
+            return prefix
+        done.append(f"{step}: {answer}")
+    return " ".join(done)
 
 
 def _instant(conv: str, said: str) -> str | None:
@@ -2194,7 +2249,8 @@ def reply_events(conv: str, messages: list[dict[str, Any]]):
             yield done
             return
 
-    quick = _instant(conv, last)
+    # NOVA: a sentence with more than one action first, then the single-action path.
+    quick = _run_steps(conv, last) or _instant(conv, last)
     if quick is not None:
         yield quick
         return

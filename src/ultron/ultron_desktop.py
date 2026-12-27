@@ -1293,7 +1293,8 @@ class Widget:
         "failed": 0.9,
     }
     ACTIVE = ("hearing", "thinking", "speaking", "follow")
-    SIZE = 96
+    # NOVA: he asked for about the size of a taskbar icon, not a 96 px badge.
+    SIZE = 34
 
     def __init__(self, app: UltronApp):
         import tkinter as tk
@@ -1306,7 +1307,7 @@ class Widget:
             if IS_WIN
             else self.root.winfo_fpixels("1i")
         )
-        self.SIZE = round(96 * dpi / 96)  # same look at any display scale
+        self.SIZE = round(self.SIZE * dpi / 96)  # same look at any display scale
         self.win = tk.Toplevel(self.root)
         self.win.overrideredirect(True)
         self.win.attributes("-topmost", True, "-alpha", 0.4)
@@ -2173,6 +2174,16 @@ def main() -> None:
     if "--child" not in sys.argv:
         watchdog()
         return
+    # NOVA: say what it found, so "it never asked for my key" can be answered from
+    # the log instead of guessed at. A missing key is the difference between the
+    # real brain and the slow local one.
+    log.warning(
+        "AI key at startup: %s (%s)",
+        "present" if have_ai_key() else "MISSING",
+        KEYS,
+    )
+    if ("--ask-key" in sys.argv or not have_ai_key()) and "--child" in sys.argv:
+        ask_for_key()
     # One copy only (a second one would answer every question twice).
     if already_running():
         if "--open" in sys.argv:  # already running: the shortcut just opens the window
@@ -2184,11 +2195,10 @@ def main() -> None:
     except Exception:
         pass
     load_env()
-    # NOVA: the first thing he should see if NOVA has no brain to think with.
-    if "--ask-key" in sys.argv or not have_ai_key():
+    if "--ask-key" in sys.argv:
+        # Opened from the tray while NOVA runs: ask, save, and let him restart.
         ask_for_key()
-        if "--ask-key" in sys.argv:
-            return  # the running NOVA picks the key up when he starts it again
+        return
     open_hud()  # always show the window with the orb, also after a restart
     try:
         UltronApp().run()

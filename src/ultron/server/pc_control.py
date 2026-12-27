@@ -539,6 +539,26 @@ def set_brightness(percent: int) -> str:
     return f"Brightness is now {now}%."
 
 
+def _open_in_browser(browser: str, url: str) -> bool:
+    """Open *url* in the browser he named. False if it could not be started."""
+    try:
+        if sys.platform == "win32":
+            # "start chrome <url>" resolves the app through App Paths, which is how
+            # Windows itself finds a browser that is not on PATH.
+            subprocess.Popen(  # noqa: S603 - fixed arguments, no shell string
+                ["cmd", "/c", "start", "", browser, url],
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            return True
+        exe = shutil.which(browser)
+        if not exe:
+            return False
+        subprocess.Popen([exe, url])  # noqa: S603
+        return True
+    except OSError:
+        return False
+
+
 def run(name: str, args: dict[str, Any], said: str) -> Any:
     """Run a tool. Returns a result, or {"confirm": text, "action": ..., "args": ...}."""
     if name == "set_brightness":
@@ -621,6 +641,14 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
             return f"Searching Google for {raw}."
         url = raw if raw.startswith(("http://", "https://")) else f"https://{raw}"
         host = (urlparse(url).hostname or "").lower()
+        # NOVA: "open WhatsApp in Chrome" names the browser, and it used to be read as
+        # a Google search for those words. If he names one, use it.
+        browser = str(args.get("browser", "") or "").strip().lower()
+        if browser in ("chrome", "edge", "firefox", "brave", "opera", "vivaldi"):
+            opened = _open_in_browser(browser, url)
+            if opened:
+                _OPENED[host.removeprefix("www.")] = time.monotonic()
+                return f"Opened {host} in {browser.capitalize()}."
         if urlparse(url).scheme not in ("http", "https") or not host:
             return "That isn't a web address I can open."
         base = host.removeprefix("www.")
