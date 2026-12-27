@@ -150,12 +150,40 @@ def _legacy_linux_daemon(pid: int) -> bool | None:
     return bool(command) and command[0] == "serve"
 
 
+def _looks_like_our_server(pid: int) -> bool:
+    """Whether this PID is a NOVA/Ultron server, not just some live process.
+
+    NOVA: this is the bug behind "Another server is already registered (PID 1648)"
+    on a machine where no NOVA was running. On Windows a PID is recycled the moment a
+    process ends, so the recorded number pointed at something else entirely - a
+    browser, an installer - and the registration guard refused to start the server.
+    A record only counts when the process it names is ours.
+    """
+    try:
+        import psutil
+
+        proc = psutil.Process(pid)
+        name = (proc.name() or "").lower()
+        try:
+            cmd = " ".join(proc.cmdline() or []).lower()
+        except (psutil.Error, OSError):
+            cmd = ""
+    except Exception:  # noqa: BLE001 - no psutil, or the process is gone
+        return False
+    if "nova-server" in name or "nova-server" in cmd:
+        return True
+    if "ultron" in name or "ultron" in cmd or "nova" in cmd:
+        return "serve" in cmd or "gui" in cmd
+    return False
+
+
 def _registered_pid_alive(pid: int) -> bool:
     """Reject reused Linux PIDs without comparing mutable wall-clock times."""
     if not _pid_alive(pid):
         return False
     if sys.platform != "linux":
-        return True
+        # NOVA: on Windows a recycled PID must never block startup.
+        return _looks_like_our_server(pid)
     current = _linux_process_identity(pid)
     if current is None:
         # Restricted or unmounted procfs must not orphan a live daemon.
@@ -355,9 +383,17 @@ def _write_pid_unlocked(
         # The server may have bound before its launcher recorded pending state.
         # Keep the actual PID and bound address in either ordering.
         return
-    if existing is not None and existing != pid and _registered_pid_alive(existing):
-        if not (ready and same_launch and current.get("ready") is False):
-            raise RuntimeError(f"Another server is already registered (PID {existing})")
+    if existing is not None and existing != pid:
+        if not _registered_pid_alive(existing):
+            # A stale record: the process is gone, or the number now belongs to
+            # something that is not ours. Clear it and register normally.
+            _clear_state_unlocked(existing)
+        elif not (ready and same_launch and current.get("ready") is False):
+            raise RuntimeError(
+                f"Another NOVA server is already running (PID {existing}). "
+                "NOVA uses the one that is already up; if it is not answering, quit "
+                "it from the tray and start NOVA again."
+            )
     identity = _linux_process_identity(pid)
     if identity is not None:
         secure_write_json(_PID_FILE.with_suffix(".identity.json"), identity)

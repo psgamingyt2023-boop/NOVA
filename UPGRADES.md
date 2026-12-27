@@ -133,3 +133,14 @@ looks. Numbered in the order they landed; nothing is added to make a number.
     module by name, so a package that would exit 1 at startup fails in the build.
 57. Three failed server starts in a row say what it means: the files may be half
     replaced, run the installer again or read server-crash.log.
+58. "Another server is already registered (PID 1648)" is fixed at the root: a recorded
+    PID only counts when the process it names is actually a NOVA server. On Windows a
+    PID is recycled the moment a process dies, so the record was naming a stranger and
+    the guard refused to start. A record that names anything else is cleared and the
+    server starts normally.
+59. A server killed with taskkill never ran its cleanup, which is how the stale record
+    survived. The desktop now recognises that message, clears the record and retries on
+    the same port; if a real NOVA server is answering there, it uses it instead of
+    starting a second one.
+60. The refusal, when it is a real second server, now says so in words he can act on
+    instead of an exit code 1 he cannot.

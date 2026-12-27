@@ -514,12 +514,26 @@ def ensure_services() -> list[str]:
                 time.sleep(1)
             if server.poll() is None:
                 break
+            tail = _services_tail()
             log.error(
                 "The NOVA server exited %s on port %d. Last lines:\n%s",
                 server.returncode,
                 port,
-                _services_tail(),
+                tail,
             )
+            if "already running" in tail or "already registered" in tail:
+                if _is_nova(port):
+                    # A real NOVA server is answering: use it rather than fight it.
+                    log.warning("Using the NOVA server already running on port %d", port)
+                    server = None
+                    return problems
+                log.warning(
+                    "A stale server registration (PID %s) blocked startup; clearing it "
+                    "and starting again",
+                    _recorded_pid() or "unknown",
+                )
+                _clear_registration()
+                continue  # same port, clean record
             port = _pick_port(port + 1, _is_ultron, "ULTRON_API_PORT")
             API = f"http://127.0.0.1:{port}"
         if server is None:
@@ -566,6 +580,29 @@ def ensure_services() -> list[str]:
     else:
         problems.append("OmniRoute didn't come up within 3 minutes")
     return problems
+
+
+def _recorded_pid() -> str:
+    """The PID in .openjarvis/server.pid, or "" when there is none."""
+    try:
+        return (HOME_DIR / "server.pid").read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+
+
+def _clear_registration() -> None:
+    """Delete a server registration that names no live NOVA.
+
+    NOVA: a server killed with taskkill never runs its cleanup, so the record keeps a
+    PID that Windows hands to the next process that starts. The guard then refuses to
+    start at all ("Another server is already registered (PID 1648)"), which is a dead
+    end for him and nothing to do with anything that is actually running.
+    """
+    for name in ("server.pid", "server.json", "server.pid.identity.json"):
+        try:
+            (HOME_DIR / name).unlink(missing_ok=True)
+        except OSError:
+            log.warning("Could not remove %s", HOME_DIR / name, exc_info=True)
 
 
 def _services_tail(lines: int = 12) -> str:
