@@ -765,7 +765,13 @@ def execute(action: str, args: dict[str, Any]) -> str:
             winreg.SetValueEx(k, args["name"], 0, winreg.REG_BINARY, flag)
         return f"{args['name']} will {'now' if args['enabled'] else 'no longer'} start with Windows."
 
-    return f"Unknown action {action}"
+    # NOVA: this used to be "Unknown action set_brightness" - a dead end that told
+    # him nothing. Say what happened and what can be done instead.
+    return (
+        f"I could not do that ({action}): this PC has no implementation for it. "
+        "Things I can do here: open an app or a website, close an app, set the "
+        "screen brightness, clean temp files, and change what starts with Windows."
+    )
 
 
 if __name__ == "__main__":  # read-only self-check

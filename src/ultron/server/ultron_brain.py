@@ -2551,6 +2551,18 @@ def ultron_reply(req: _ReplyRequest, request: Request) -> dict[str, Any]:
     return {"text": text, "draft_pending": pending}
 
 
+@ultron_router.get("/v1/version")
+def nova_version() -> dict:
+    """Which NOVA this is. NOVA: so "it still does not ask for the key" can be
+    settled by looking at the build instead of guessing at it."""
+    try:
+        from ultron.self_update import current_version
+
+        return {"version": current_version(), "product": "NOVA"}
+    except Exception:  # noqa: BLE001
+        return {"version": "unknown", "product": "NOVA"}
+
+
 @ultron_router.post("/v1/ultron/reply/stream")
 def ultron_reply_stream(req: _ReplyRequest, request: Request) -> StreamingResponse:
     """Plain-text stream of the answer, so speech can start on the first sentence.

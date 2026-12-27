@@ -1,9 +1,29 @@
 // NOVA: new in the fork from Open Ultron by Poorav Solanki, 26 December 2026
 // (says who made NOVA, and credits the work it is built on).
+import { useEffect, useState } from 'react';
 import { AUTHOR, PRODUCT, UPSTREAM } from '../lib/authorship';
+
+/** NOVA: which build this page is describing, asked of the server it is talking to. */
+function useVersion(): string {
+  const [version, setVersion] = useState('');
+  useEffect(() => {
+    let alive = true;
+    fetch('/v1/version')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (alive && d && d.version) setVersion(String(d.version));
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
+  return version;
+}
 
 /** What the About section says: NOVA, who made it, and the work it stands on. */
 export function AboutSection() {
+  const version = useVersion();
   return (
     <div className="text-sm" style={{ color: 'var(--color-text-secondary)' }}>
       <p className="mb-2">
@@ -11,7 +31,8 @@ export function AboutSection() {
         {' — your own assistant, running on your own machine.'}
       </p>
       <p className="mb-2">
-        Made by <span className="font-semibold" style={{ color: 'var(--color-text)' }}>{AUTHOR}</span>.
+        Made by <span className="font-semibold" style={{ color: 'var(--color-text)' }}>{AUTHOR}</span>
+        {version ? ` · version ${version}` : ''}.
       </p>
       <p className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
         {PRODUCT} is a fork of{' '}
