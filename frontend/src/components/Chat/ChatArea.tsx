@@ -6,7 +6,7 @@ import { StreamingDots } from './StreamingDots';
 import { useAppStore } from '../../lib/store';
 import { shouldAutoplayFinishedReply, useTtsStore } from '../../lib/tts';
 import { stripThinkTags } from '../../lib/message-text';
-import { Sparkles, PanelRightOpen, PanelRightClose, Database, MessageSquare, X } from 'lucide-react';
+import { Sparkles, PanelRightOpen, PanelRightClose, Database, MessageSquare, X, KeyRound } from 'lucide-react';
 import { listConnectors } from '../../lib/connectors-api';
 
 function getGreeting(): string {
@@ -169,6 +169,28 @@ export function ChatArea() {
           <PanelIcon size={16} />
         </button>
       </div>
+
+      {/* NOVA: no key means no brain. Say it where he is looking, with the way out. */}
+      {brain && !brain.has_key && (
+        <div
+          className="mx-4 mb-2 flex items-center gap-3 px-4 py-3 rounded-lg text-sm shrink-0"
+          style={{ background: 'var(--color-accent-subtle)', border: '1px solid var(--color-border)' }}
+        >
+          <KeyRound size={16} style={{ color: 'var(--color-accent)', flexShrink: 0 }} />
+          <span style={{ color: 'var(--color-text-secondary)', flex: 1 }}>
+            {brain.local_available === false
+              ? 'No AI key is set and no local model is installed, so NOVA has nothing to think with.'
+              : 'No AI key is set, so NOVA is using the small local model on this PC.'}
+          </span>
+          <button
+            onClick={() => navigate('/settings')}
+            className="px-3 py-1 rounded text-xs font-medium cursor-pointer"
+            style={{ background: 'var(--color-accent)', color: 'var(--color-on-accent)', border: 'none' }}
+          >
+            Add a key
+          </button>
+        </div>
+      )}
 
       {/* Data sources banner */}
       {hasConnectedSources === false && !bannerDismissed && (

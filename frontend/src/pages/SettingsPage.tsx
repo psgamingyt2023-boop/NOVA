@@ -366,6 +366,15 @@ export function SettingsPage() {
   const [aiMsg, setAiMsg] = useState('');
   const [voice, setVoice] = useState<{ has_print: boolean; enabled: boolean; active: boolean } | null>(null);
   const [voiceMsg, setVoiceMsg] = useState('');
+  const [mic, setMic] = useState<{ tested: boolean; peak: number; device: string; heard: boolean } | null>(null);
+  const [micMsg, setMicMsg] = useState('');
+
+  const loadMic = useCallback(() => {
+    fetch('/v1/ultron/voice/mic-test')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => d && setMic(d))
+      .catch(() => {});
+  }, []);
   const [update, setUpdate] = useState<{
     current: string;
     desktop: string;
@@ -384,7 +393,8 @@ export function SettingsPage() {
 
   useEffect(() => {
     loadUpdate();
-  }, [loadUpdate]);
+    loadMic();
+  }, [loadUpdate, loadMic]);
 
   useEffect(() => {
     fetch('/v1/ultron/voice')
@@ -796,8 +806,30 @@ export function SettingsPage() {
                 </button>
               </div>
             </SettingRow>
+            <SettingRow
+              label="Test microphone"
+              description={
+                mic && mic.tested
+                  ? mic.heard
+                    ? `Heard you: peak ${mic.peak.toFixed(2)} on ${mic.device || 'the default mic'}.`
+                    : `Recorded silence (peak ${mic.peak.toFixed(2)} on ${mic.device || 'the default mic'}). Check Windows sound settings.`
+                  : 'Records two seconds and says what the microphone actually heard.'
+              }
+            >
+              <button
+                onClick={async () => {
+                  setMicMsg('Recording for two seconds…');
+                  await fetch('/v1/ultron/voice/mic-test', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }).catch(() => {});
+                  setTimeout(loadMic, 3500);
+                }}
+                className="text-sm px-3 py-1.5 rounded-lg"
+                style={{ background: 'var(--color-bg-secondary)', color: 'var(--color-text)', border: '1px solid var(--color-border)' }}
+              >
+                Test microphone
+              </button>
+            </SettingRow>
             <p className="text-xs px-3 pb-2" style={{ color: 'var(--color-text-secondary)' }}>
-              {voiceMsg || 'The voiceprint is stored on this PC only, in ~/.openjarvis/voiceid/ on this PC.'}
+              {micMsg || voiceMsg || 'The voiceprint is stored on this PC only, in ~/.openjarvis/voiceid/.'}
             </p>
           </Section>
 

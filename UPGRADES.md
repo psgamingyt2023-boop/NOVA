@@ -112,3 +112,8 @@ looks. Numbered in the order they landed; nothing is added to make a number.
 48. Settings > Updates: this build, the newest release, a Check button, an Update now
     button when there is one, and the last lines of update.log on screen. GitHub being
     unreachable is said as that, not as "you are up to date".
+49. Test microphone in Settings > Your voice: records two seconds, says the peak level
+    and the device name, and tells him plainly when it recorded silence. "It cannot
+    hear me" is now a number instead of a guess.
+50. When no AI key is set, the chat window says so in a banner with an Add a key
+    button, instead of only a line of small text at the top.

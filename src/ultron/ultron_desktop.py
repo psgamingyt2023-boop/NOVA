@@ -2007,6 +2007,47 @@ class UltronApp:
             f"Update to {found['version']} - it installs itself and restarts."
         )
 
+    def _mic_test(self) -> None:
+        """Record two seconds and write what the microphone heard.
+
+        NOVA: the microphone is the one part of NOVA nothing could check without
+        talking to it. This says the level it actually recorded, so "it cannot hear
+        me" becomes a number instead of a guess.
+        """
+        try:
+            import numpy as np
+            import sounddevice as sd
+
+            device = pick_mic(self.s.get("mic"))
+            name = ""
+            try:
+                name = str(sd.query_devices(device)["name"]) if device is not None else "default"
+            except Exception:  # noqa: BLE001
+                name = "default"
+            rec = sd.rec(int(2 * SR), samplerate=SR, channels=1, dtype="float32", device=device)
+            sd.wait()
+            audio = np.asarray(rec).reshape(-1)
+            peak = float(np.max(np.abs(audio))) if audio.size else 0.0
+            (HOME_DIR / "mic-test.txt").write_text(
+                f"peak={peak:.4f}\nat={time.strftime('%Y-%m-%dT%H:%M:%S')}\ndevice={name}\n",
+                encoding="utf-8",
+            )
+            log.warning("Mic test: peak %.3f on %s", peak, name)
+            self.notify(
+                "The microphone heard you."
+                if peak > 0.02
+                else "The microphone recorded silence. Check Windows sound settings."
+            )
+        except Exception as exc:  # noqa: BLE001
+            log.exception("Mic test failed")
+            try:
+                (HOME_DIR / "mic-test.txt").write_text(
+                    f"peak=0\nat={time.strftime('%Y-%m-%dT%H:%M:%S')}\ndevice=could not record: {exc}\n",
+                    encoding="utf-8",
+                )
+            except OSError:
+                pass
+
     def _read_mode(self) -> None:
         try:
             d = httpx.get(f"{API}/v1/ultron/brain", timeout=5).json()
@@ -2047,6 +2088,21 @@ class UltronApp:
                     elif stamp > self.voice_asked:
                         self.voice_asked = stamp
                         _spawn_self("--learn-voice")
+                except OSError:
+                    pass
+                # NOVA: Settings > Your voice asks for a microphone test the same way.
+                try:
+                    req = HOME_DIR / "mic-test.request"
+                    if req.exists():
+                        if not hasattr(self, "mic_asked"):
+                            self.mic_asked = req.stat().st_mtime
+                            req.unlink(missing_ok=True)
+                        elif req.stat().st_mtime > self.mic_asked:
+                            self.mic_asked = req.stat().st_mtime
+                            req.unlink(missing_ok=True)
+                            threading.Thread(
+                                target=self._mic_test, daemon=True, name="nova-mic-test"
+                            ).start()
                 except OSError:
                     pass
                 # NOVA: Settings > Updates asks for the update through this file, the

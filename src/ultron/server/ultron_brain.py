@@ -2861,6 +2861,53 @@ async def nova_voice_enabled(request: Request) -> dict:
     return {"enabled": bool(voice_id.enabled())}
 
 
+@ultron_router.get("/v1/ultron/voice/mic-test")
+def nova_mic_state(request: Request) -> dict:
+    """The last microphone test the desktop app ran, if any.
+
+    NOVA: "it cannot hear me" was the one failure with no way to check it. The desktop
+    app owns the microphone, so it runs the test and writes the numbers here.
+    """
+    _check(request)
+    from ultron.core.paths import get_config_dir
+
+    path = get_config_dir() / "mic-test.txt"
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace").strip()
+    except OSError:
+        return {"tested": False}
+    values = dict(
+        line.split("=", 1) for line in text.splitlines() if "=" in line
+    )
+    try:
+        peak = float(values.get("peak", "0"))
+    except ValueError:
+        peak = 0.0
+    return {
+        "tested": True,
+        "peak": peak,
+        "device": values.get("device", ""),
+        "at": values.get("at", ""),
+        "heard": peak > 0.02,
+    }
+
+
+@ultron_router.post("/v1/ultron/voice/mic-test")
+def nova_mic_test(request: Request) -> dict:
+    _check(request, json_body=True)
+    import time as _time
+
+    from ultron.core.paths import get_config_dir
+
+    path = get_config_dir() / "mic-test.request"
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(str(_time.time()), encoding="utf-8")
+    except OSError as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+    return {"requested": True}
+
+
 _UPDATE_CACHE: dict[str, Any] = {"at": 0.0, "found": None}
 
 
