@@ -81,6 +81,21 @@ _DEFAULTS = {
     "wake_threshold": 0.5,
     "follow_up_s": 8,
     "pause_s": 1.1,
+    # NOVA: hold this key to talk, release to be answered. Right Alt cannot collide
+    # with Alt+Tab or Alt+F4, which is why it is the default.
+    "ptt_key": "right alt",
+}
+
+# NOVA: the keys he can bind push-to-talk to, and the Windows key code for each.
+# The Fn key is deliberately absent: Windows never sees it (the keyboard's own
+# controller turns it into other keys), so no software can bind it.
+PTT_KEYS = {
+    "right alt": 0xA5,
+    "right ctrl": 0xA3,
+    "right shift": 0xA1,
+    "f8": 0x77,
+    "f9": 0x78,
+    "scroll lock": 0x91,
 }
 _HALLUCINATION = re.compile(
     r"^\W*(thank you|thanks for watching|you|bye|\.+|okay)\W*$", re.I
@@ -866,6 +881,22 @@ class Ears:
             if not s["listening"] or self.app.hud_listening:
                 self.app.set_state("paused")
                 continue
+            if self.app.ptt_wanted:
+                # Push-to-talk: the key is already down, so there is no wake word to
+                # wait for and no silence rule to trip over - he decides when it ends.
+                self.app.ptt_wanted = False
+                self.app.set_state("hearing")
+                self._hear(
+                    stream,
+                    stt,
+                    [chunk],
+                    noise,
+                    wake_word=False,
+                    until=lambda: self.app.ptt_down,
+                    max_seconds=120,  # a stuck key must not record forever
+                )
+                pre.clear()
+                continue
             level = float(np.sqrt(np.mean(chunk.astype(np.float32) ** 2)))
             follow = (
                 not mouth.speaking
@@ -926,13 +957,26 @@ class Ears:
                     "speaking" if mouth.speaking else "follow" if follow else "idle"
                 )
 
-    def _hear(self, stream, stt, frames, noise, wake_word: bool) -> None:
+    def _hear(
+        self,
+        stream,
+        stt,
+        frames,
+        noise,
+        wake_word: bool,
+        until=None,
+        max_seconds: float = 20,
+    ) -> None:
         s = self.app.s
         start = last_voice = time.time()
         voiced = bool(frames)
-        while time.time() - start < 20:
+        while time.time() - start < max_seconds:
             chunk = stream.read(CHUNK)[0][:, 0]
             frames.append(chunk)
+            # Push-to-talk: the key coming up ends the recording here, so nothing
+            # of the silence after he stops is sent, and the answer starts at once.
+            if until is not None and not until():
+                break
             if float(np.sqrt(np.mean(chunk.astype(np.float32) ** 2))) > max(
                 noise * 2.5, 400
             ):
@@ -1423,6 +1467,78 @@ class Widget:
         self.root.mainloop()
 
 
+# -- push to talk -------------------------------------------------------------------------------
+
+
+class PushToTalk(threading.Thread):
+    """Hold a key anywhere in Windows to talk; release to stop and be answered.
+
+    NOVA: a low-level keyboard hook, not RegisterHotKey, because that reports only
+    the press and push-to-talk needs the release too. It runs in its own thread
+    with its own message loop, which is what a WH_KEYBOARD_LL hook requires.
+
+    The key is read from settings on every event, so changing it in the tray takes
+    effect at once and never needs a restart. The event is passed on to whatever
+    else is running: the key keeps its normal meaning, NOVA only listens.
+    """
+
+    def __init__(self, app: "UltronApp"):
+        super().__init__(daemon=True, name="nova-push-to-talk")
+        self.app = app
+
+    def run(self) -> None:
+        if not IS_WIN:
+            return  # Windows-only for now; the wake word still works elsewhere
+        from ctypes import wintypes
+
+        user32 = ctypes.WinDLL("user32", use_last_error=True)
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        WH_KEYBOARD_LL = 13
+        DOWN, UP = (0x100, 0x104), (0x101, 0x105)  # key, system key (Alt arrives as one)
+        HOOKPROC = ctypes.WINFUNCTYPE(
+            ctypes.c_ssize_t, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM
+        )
+
+        class KBDLLHOOKSTRUCT(ctypes.Structure):
+            _fields_ = [
+                ("vkCode", wintypes.DWORD),
+                ("scanCode", wintypes.DWORD),
+                ("flags", wintypes.DWORD),
+                ("time", wintypes.DWORD),
+                ("dwExtraInfo", ctypes.c_size_t),
+            ]
+
+        def handler(n_code, w_param, l_param):  # noqa: ANN001 - ctypes callback
+            if n_code == 0:
+                key = ctypes.cast(l_param, ctypes.POINTER(KBDLLHOOKSTRUCT)).contents
+                bound = PTT_KEYS.get(str(self.app.s.get("ptt_key") or "").lower())
+                if bound is not None and key.vkCode == bound:
+                    try:
+                        if w_param in DOWN:
+                            self.app.ptt_press()
+                        elif w_param in UP:
+                            self.app.ptt_release()
+                    except Exception:  # never let this kill the hook
+                        log.exception("Push-to-talk failed")
+            return user32.CallNextHookEx(None, n_code, w_param, l_param)
+
+        self._proc = HOOKPROC(handler)  # must outlive this call
+        hook = user32.SetWindowsHookExW(
+            WH_KEYBOARD_LL, self._proc, kernel32.GetModuleHandleW(None), 0
+        )
+        if not hook:
+            log.error(
+                "Push-to-talk could not install its keyboard hook (error %s)",
+                ctypes.get_last_error(),
+            )
+            return
+        log.info("Push-to-talk ready")
+        msg = wintypes.MSG()
+        while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
+            user32.TranslateMessage(ctypes.byref(msg))
+            user32.DispatchMessageW(ctypes.byref(msg))
+
+
 # -- tray app -----------------------------------------------------------------------------------
 
 
@@ -1474,6 +1590,10 @@ class UltronApp:
         self.mode_checked = 0.0
         self.icon = None
         self.done = False
+        # NOVA: push-to-talk state. ptt_down is true while the key is held, and the
+        # listening loop records until it goes false, so releasing ends it at once.
+        self.ptt_down = False
+        self.ptt_wanted = False
 
     def _image(self, rgb):
         from PIL import Image, ImageDraw
@@ -1483,6 +1603,19 @@ class UltronApp:
         d.ellipse((4, 4, 60, 60), outline=rgb + (255,), width=6)
         d.ellipse((22, 22, 42, 42), fill=rgb + (255,))
         return img
+
+    def ptt_press(self) -> None:
+        """The key went down: stop any speech and start listening immediately."""
+        if not self.s.get("ptt_key"):
+            return
+        if self.mouth.speaking:
+            self.mouth.stop()  # never fight the voice: he pressed it to talk
+        self.ptt_down = True
+        self.ptt_wanted = True
+
+    def ptt_release(self) -> None:
+        """The key came up: end the recording now, with no trailing silence."""
+        self.ptt_down = False
 
     def set_state(self, state: str) -> None:
         if state == self.state or self.icon is None:
@@ -1567,6 +1700,21 @@ class UltronApp:
         except Exception:
             log.warning("Couldn't switch Pilot mode", exc_info=True)
 
+    def _set_ptt(self, label: str):
+        """Choose the push-to-talk key. The hook reads settings on every event, so
+        this takes effect immediately - no restart, no re-hook."""
+
+        def fn(_icon, _item):
+            self.s["ptt_key"] = label
+            save_settings(self.s)
+            self.notify(
+                f"Push to talk is on {label}. Hold it to talk, let go to be answered."
+                if label
+                else "Push to talk is off. Say \"hey Nova\" instead."
+            )
+
+        return fn
+
     def _toggle(self, key: str):
         def fn(_icon, _item):
             self.s[key] = not self.s[key]
@@ -1608,6 +1756,29 @@ class UltronApp:
                 'Listening ("Nova")',
                 self._toggle("listening"),
                 checked=lambda _i: self.s["listening"],
+            ),
+            Item(
+                lambda _i: "Push to talk: hold "
+                + (self.s.get("ptt_key") or "off (choose a key)"),
+                pystray.Menu(
+                    *[
+                        Item(
+                            label,
+                            self._set_ptt(label),
+                            checked=lambda _i, label=label: self.s.get("ptt_key")
+                            == label,
+                            radio=True,
+                        )
+                        for label in PTT_KEYS
+                    ],
+                    pystray.Menu.SEPARATOR,
+                    Item(
+                        "Off",
+                        self._set_ptt(""),
+                        checked=lambda _i: not self.s.get("ptt_key"),
+                        radio=True,
+                    ),
+                ),
             ),
             Item(
                 "Private voice (offline, robotic)",
@@ -1702,6 +1873,7 @@ class UltronApp:
         self.set_state("idle")
         threading.Thread(target=self._events, daemon=True, name="ultron-events").start()
         threading.Thread(target=self.ears.run, daemon=True, name="ultron-ears").start()
+        PushToTalk(self).start()
         self.mouth.say("NOVA online.")
 
     def run(self) -> None:
