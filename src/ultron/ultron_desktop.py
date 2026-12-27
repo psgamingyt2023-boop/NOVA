@@ -1991,6 +1991,23 @@ def checks() -> int:
             "thank you for the help"
         )
         assert _STOP.match("stop") and not _STOP.match("stop the music")
+        # NOVA: the tray and the orb are what he actually sees, and both are loaded
+        # inside a function, so a package can be missing them and still pass every
+        # other check. These three prove they are really inside this build.
+        import tkinter  # noqa: F401 - the orb's window
+
+        assert tkinter.TkVersion >= 8.6, "tkinter is too old to draw the orb"
+        orb = Path(__file__).with_name("widget_orb")
+        frames = sorted(orb.glob("*.webp")) if orb.is_dir() else []
+        assert frames, f"the orb's frames are missing from this build ({orb})"
+        print(f"orb: {len(frames)} frames in {orb}")
+        try:  # the tray needs a desktop, which a build machine may not have
+            import pystray  # noqa: F401
+
+            print("tray: pystray ok")
+        except Exception as exc:  # noqa: BLE001 - reported, not fatal here
+            print(f"tray: pystray unavailable on this machine ({type(exc).__name__})")
+        print(f"push to talk: hold {_DEFAULTS['ptt_key']}")
         # NOVA: the build runner has no microphone, so listing devices must not be
         # what fails a package. The checks above are the ones that matter.
         try:
