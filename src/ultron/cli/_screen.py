@@ -18,7 +18,12 @@ import tempfile
 # slashes, which .NET accepts on Windows and which avoids backslash escaping.
 _PS_CAPTURE = """
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-$b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+# NOVA: the monitor he is actually looking at, not the primary one. With two
+# screens this used to photograph the wrong one and answer about it confidently.
+$p = [System.Windows.Forms.Cursor]::Position
+$b = $null
+try { $b = [System.Windows.Forms.Screen]::FromPoint($p).Bounds } catch { }
+if (-not $b) { $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds }
 $bmp = New-Object System.Drawing.Bitmap($b.Width, $b.Height)
 $g = [System.Drawing.Graphics]::FromImage($bmp)
 $g.CopyFromScreen($b.X, $b.Y, 0, 0, $bmp.Size)

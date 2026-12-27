@@ -846,9 +846,18 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
         return f"Opened {p.name}."
 
     if name == "read_clipboard":
-        if not _asked(said, r"\b(clipboard|copied|copy|paste)\b"):
+        # NOVA: "summarise what I copied" is a clipboard request even though it does
+        # not say the word, so the actions he actually asks for are recognised.
+        if not _asked(
+            said,
+            r"\b(clipboard|copied|copy|paste)\b|\b(summari[sz]e|translate|rewrite|rephrase|explain)\b",
+        ):
             return "Only read the clipboard when the user asks about what they copied."
-        text = _clipboard()[:4000]
+        try:  # NOVA: reading the clipboard must never raise - it did, on any
+            # machine without powershell, and took the whole reply down with it.
+            text = _clipboard()[:4000]
+        except Exception as exc:  # noqa: BLE001
+            return f"I couldn't read the clipboard on this PC ({type(exc).__name__})."
         return _untrusted("the clipboard", text or "(the clipboard has no text)")
 
     if name == "lock_pc":

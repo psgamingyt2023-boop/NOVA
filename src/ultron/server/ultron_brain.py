@@ -653,11 +653,33 @@ _GUARD_DESKTOP = (
     "screen before looking with desktop_elements in this turn. If what the user named isn't "
     "there, say so in one sentence and stop: don't press keys, go back or search to hunt for it. "
 )
-_GUARD_CORE_TOOLS = (
-    "You also have memory (remember, recall, forget), reminders (set_reminder, list_reminders, cancel_reminder), "
-    "Google Calendar (calendar_events, add_calendar_event), morning_brief, read_screen (private, local), "
-    "media_control, set_brightness, files (find_files, open_file, move_file), read_clipboard, lock_pc and power. "
-)
+def _core_tools_sentence() -> str:
+    """What NOVA can actually do, read from the tool list it is given.
+
+    NOVA: this was a hand-written sentence, so it could drift from the truth and
+    answer "what can you do" with something the code no longer did. It is built
+    from the same TOOLS list the model is handed.
+    """
+    try:
+        from ultron.server.assistant_tools import TOOLS
+
+        names = [
+            str((tool.get("function") or {}).get("name") or "")
+            for tool in TOOLS
+            if isinstance(tool, dict)
+        ]
+        names = [n for n in names if n]
+    except Exception:  # noqa: BLE001 - a prompt must never fail to build
+        names = []
+    if not names:
+        return ""
+    return (
+        "You also have these tools, and you should name them plainly when asked what "
+        "you can do: " + ", ".join(names) + ". "
+    )
+
+
+_GUARD_CORE_TOOLS = _core_tools_sentence()
 _GUARD_BUGBOUNTY = (
     "For authorized bug-bounty work you have bugbounty_scope (start/show a session for a program the user is "
     "allowed to test), bugbounty_recon (scoped recon on one in-scope host; deep=true for an active scan, which "
