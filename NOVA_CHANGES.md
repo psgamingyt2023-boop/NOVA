@@ -27,6 +27,8 @@ Every file listed here carries a notice at the top saying it was changed for NOV
 | `README.md` | New header: NOVA, what it is, made by Poorav Solanki, a fork of Open Ultron under Apache 2.0 with their notices intact, not affiliated. The rest is upstream's documentation, kept and labelled as theirs |
 | `frontend/src/pages/SettingsPage.tsx` | Its About section is now the shared `AboutSection` component |
 | `frontend/src/pages/UltronPage.tsx` | Also: the orb page's own system prompt says NOVA and who made it, addresses him as sir, and replies in Hinglish by default with plain English on request; the spoken-output clean-up renames the model to NOVA and never to Ultron |
+| `frontend/src/components/InferenceSourceSetup.tsx` | Also: first start offers NVIDIA Nemotron first, by name, above the local brain; it takes an nvapi- key, tells him where to get one, and submits the engine and model the backend already knows |
+| `frontend/src/components/NvidiaNemotronSetup.test.tsx` | New: three tests - it names the provider and where to get a key, it uses the engine and model the backend knows, and it does not call itself Ultron |
 | `frontend/src/components/About.tsx` | New: the About section - NOVA, made by Poorav Solanki, a fork of Open Ultron under Apache 2.0 with the upstream notices kept |
 | `frontend/src/lib/authorship.ts` | New: the product name, the author and the upstream credit in one place |
 | `frontend/src/components/About.test.tsx` | New: three tests - it names him, it keeps the upstream credit and licence, and it does not claim to be upstream |

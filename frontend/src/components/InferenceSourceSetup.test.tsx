@@ -1,3 +1,5 @@
+// NOVA: changed from Open Ultron by Poorav Solanki, 26 December 2026
+// (records that NVIDIA Nemotron is the first choice offered).
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import {
@@ -12,6 +14,7 @@ import {
 
 describe('first-run inference source navigation', () => {
   it('requires a second, explicit confirmation before local setup', () => {
+    expect(inferenceSetupReducer('choose', 'choose_nvidia')).toBe('nvidia');
     expect(inferenceSetupReducer('choose', 'choose_ollama')).toBe('ollama');
     expect(inferenceSetupReducer('ollama', 'back')).toBe('choose');
   });

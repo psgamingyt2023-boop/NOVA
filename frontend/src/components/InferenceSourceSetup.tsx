@@ -1,3 +1,5 @@
+// NOVA: changed from Open Ultron by Poorav Solanki, 26 December 2026
+// (NVIDIA Nemotron is offered first, by name, and takes an nvapi- key).
 import { useReducer, useState, type FormEvent } from 'react';
 import { ArrowLeft, Cpu, Download, Loader2, Server, ShieldCheck } from 'lucide-react';
 import {
@@ -7,8 +9,23 @@ import {
   type InferenceSource,
 } from '../lib/api';
 
-export type InferenceSetupStep = 'choose' | 'ollama' | 'custom';
-export type InferenceSetupAction = 'choose_ollama' | 'choose_custom' | 'back';
+/**
+ * NVIDIA's hosted Nemotron. The backend already knows this engine as "nim", and
+ * stores the key as NIM_API_KEY, which its NIM engine reads.
+ */
+export const NVIDIA_NEMOTRON = {
+  host: 'https://integrate.api.nvidia.com/v1',
+  model: 'nvidia/nemotron-3.5-lightning-30b-a3b',
+  engine: 'nim',
+  keysUrl: 'https://build.nvidia.com',
+} as const;
+
+export type InferenceSetupStep = 'choose' | 'nvidia' | 'ollama' | 'custom';
+export type InferenceSetupAction =
+  | 'choose_nvidia'
+  | 'choose_ollama'
+  | 'choose_custom'
+  | 'back';
 export type InferenceSourceSubmission = InferenceSource & { apiKey?: string };
 
 /** Pure navigation state: merely inspecting a source can never start setup. */
@@ -17,6 +34,8 @@ export function inferenceSetupReducer(
   action: InferenceSetupAction,
 ): InferenceSetupStep {
   switch (action) {
+    case 'choose_nvidia':
+      return 'nvidia';
     case 'choose_ollama':
       return 'ollama';
     case 'choose_custom':
@@ -83,11 +102,27 @@ function SetupFrame({ children }: { children: React.ReactNode }) {
 export function InferenceSourceChooser({
   onChoose,
 }: {
-  onChoose: (source: 'ollama' | 'custom') => void;
+  onChoose: (source: 'nvidia' | 'ollama' | 'custom') => void;
 }) {
   return (
     <SetupFrame>
       <div className="flex flex-col gap-3">
+        <button
+          type="button"
+          onClick={() => onChoose('nvidia')}
+          className="flex items-start gap-4 p-4 rounded-xl text-left transition-all cursor-pointer"
+          style={{ background: 'var(--color-surface)', border: '1px solid var(--color-border)' }}
+        >
+          <ShieldCheck size={22} className="shrink-0 mt-0.5" style={{ color: 'var(--color-accent)' }} />
+          <span>
+            <span className="block text-sm font-semibold" style={{ color: 'var(--color-text)' }}>
+              NVIDIA Nemotron (free, recommended)
+            </span>
+            <span className="block text-xs mt-1" style={{ color: 'var(--color-text-secondary)' }}>
+              Answers come from NVIDIA's cloud with your own key. Nothing to download, nothing to run on this PC.
+            </span>
+          </span>
+        </button>
         <button
           type="button"
           onClick={() => onChoose('ollama')}
@@ -185,7 +220,7 @@ export function OllamaConsent({
             Allow local model setup?
           </h2>
           <p className="text-sm leading-relaxed" style={{ color: 'var(--color-text-secondary)' }}>
-            Ultron will start Ollama and may download one model selected for this computer. Model downloads can use several gigabytes of disk space and network data.
+            NOVA will start Ollama and may download one model selected for this computer. Model downloads can use several gigabytes of disk space and network data.
           </p>
         </div>
       </div>
@@ -269,7 +304,7 @@ export function CustomEndpointSetup({
             Connect your server
           </h2>
           <p className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
-            Ultron will connect only after you submit this form. Ollama will not start or download models.
+            NOVA will connect only after you submit this form. Ollama will not start or download models.
           </p>
         </div>
         <label className="text-xs font-medium" style={{ color: 'var(--color-text-secondary)' }}>
@@ -340,6 +375,96 @@ export function CustomEndpointSetup({
   );
 }
 
+export function NvidiaNemotronSetup({
+  busy,
+  error,
+  onCancel,
+  onConfirm,
+}: {
+  busy: boolean;
+  error: string;
+  onCancel: () => void;
+  onConfirm: (source: InferenceSourceSubmission) => void;
+}) {
+  const [key, setKey] = useState('');
+
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    onConfirm({
+      kind: 'custom',
+      host: NVIDIA_NEMOTRON.host,
+      model: NVIDIA_NEMOTRON.model,
+      engine: NVIDIA_NEMOTRON.engine,
+      apiKey: key.trim(),
+    });
+  };
+
+  const fieldStyle = {
+    background: 'var(--color-surface)',
+    color: 'var(--color-text)',
+    border: '1px solid var(--color-border)',
+  };
+  const looksRight = /^nvapi-\S{10,}$/.test(key.trim());
+
+  return (
+    <SetupFrame>
+      <BackButton onClick={onCancel} label="Cancel" disabled={busy} />
+      <form onSubmit={submit} className="flex flex-col gap-4">
+        <div>
+          <h2 className="text-base font-semibold mb-1" style={{ color: 'var(--color-text)' }}>
+            NVIDIA Nemotron
+          </h2>
+          <p className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
+            Paste your NVIDIA API key. It starts with <code>nvapi-</code> and you can make one free at{' '}
+            <a
+              href={NVIDIA_NEMOTRON.keysUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              style={{ color: 'var(--color-accent)' }}
+            >
+              build.nvidia.com
+            </a>
+            . The key is kept in Windows' own credential store on this PC, never in a file you have to
+            manage, and it survives updates.
+          </p>
+        </div>
+        <label className="text-xs font-medium" style={{ color: 'var(--color-text-secondary)' }}>
+          NVIDIA API key
+          <input
+            aria-label="NVIDIA API key"
+            type="password"
+            required
+            value={key}
+            onChange={(event) => setKey(event.target.value)}
+            placeholder="nvapi-..."
+            autoComplete="off"
+            className="block w-full mt-1.5 px-3 py-2 rounded-lg text-sm outline-none"
+            style={fieldStyle}
+          />
+        </label>
+        {key.trim() && !looksRight && (
+          <p className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
+            That does not look like an NVIDIA key. Their keys start with nvapi-.
+          </p>
+        )}
+        <p className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
+          Model: {NVIDIA_NEMOTRON.model}
+        </p>
+        {error && <SetupError message={error} />}
+        <button
+          type="submit"
+          disabled={busy || !key.trim()}
+          className="w-full py-3 px-4 rounded-xl font-semibold text-sm flex items-center justify-center gap-2 cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
+          style={{ background: 'var(--color-accent)', color: 'white' }}
+        >
+          {busy && <Loader2 size={16} className="animate-spin" />}
+          {busy ? 'Connecting...' : 'Save and connect'}
+        </button>
+      </form>
+    </SetupFrame>
+  );
+}
+
 export function InferenceSourceSetup({ onStarted }: { onStarted: () => void }) {
   const [step, dispatch] = useReducer(inferenceSetupReducer, 'choose');
   const [busy, setBusy] = useState(false);
@@ -357,6 +482,16 @@ export function InferenceSourceSetup({ onStarted }: { onStarted: () => void }) {
     }
   };
 
+  if (step === 'nvidia') {
+    return (
+      <NvidiaNemotronSetup
+        busy={busy}
+        error={error}
+        onCancel={() => dispatch('back')}
+        onConfirm={(source) => void begin(source)}
+      />
+    );
+  }
   if (step === 'ollama') {
     return (
       <OllamaConsent
@@ -379,7 +514,15 @@ export function InferenceSourceSetup({ onStarted }: { onStarted: () => void }) {
   }
   return (
     <InferenceSourceChooser
-      onChoose={(source) => dispatch(source === 'ollama' ? 'choose_ollama' : 'choose_custom')}
+      onChoose={(source) =>
+        dispatch(
+          source === 'nvidia'
+            ? 'choose_nvidia'
+            : source === 'ollama'
+              ? 'choose_ollama'
+              : 'choose_custom',
+        )
+      }
     />
   );
 }
