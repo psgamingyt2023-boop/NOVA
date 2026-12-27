@@ -285,6 +285,45 @@ def memory_stats(request: Request):
         raise HTTPException(status_code=500, detail=str(exc))
 
 
+# NOVA: what NOVA has remembered, and the way to take it back. He asked to see and
+# delete what it holds; the store had the methods but nothing exposed them.
+@memory_router.get("/facts")
+def memory_facts(request: Request):
+    """Every fact NOVA has remembered from talking to him, newest first."""
+    service = getattr(request.app.state, "memory_service", None)
+    if service is None:
+        return {"enabled": False, "count": 0, "facts": []}
+    try:
+        facts = service.list_facts()
+    except Exception as exc:  # noqa: BLE001 - say why, not a stack trace
+        raise HTTPException(status_code=500, detail=str(exc))
+    return {
+        "enabled": True,
+        "count": len(facts),
+        "facts": [
+            {
+                "text": f.text,
+                "source": f.source,
+                "created_at": f.created_at,
+                "trust": f.trust,
+            }
+            for f in sorted(facts, key=lambda f: f.created_at, reverse=True)
+        ],
+    }
+
+
+@memory_router.delete("/facts")
+def memory_forget(request: Request):
+    """Forget everything. Returns how many facts were removed."""
+    service = getattr(request.app.state, "memory_service", None)
+    if service is None:
+        return {"removed": 0}
+    try:
+        return {"removed": service.clear_facts()}
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
 @memory_router.get("/config")
 async def memory_config(request: Request):
     """Return current memory configuration.

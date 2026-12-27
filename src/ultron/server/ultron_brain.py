@@ -2564,6 +2564,8 @@ def ultron_reply_stream(req: _ReplyRequest, request: Request) -> StreamingRespon
         from ultron.server import assistant_tools
 
         said = ""  # each sentence is remembered as soon as it's complete
+        full = ""  # the whole answer, for automatic memory
+        last = ""  # what he asked, for automatic memory
         if _unverified_spoken_reply(req.conversation_id, req.spoken, req.messages):
             yield _UNVERIFIED
             return
@@ -2593,6 +2595,7 @@ def ultron_reply_stream(req: _ReplyRequest, request: Request) -> StreamingRespon
             for item in reply_events(req.conversation_id, messages):
                 if isinstance(item, str):
                     said += item
+                    full += item
                     if re.search(r"[.!?।]\s*$", said):
                         assistant_tools.remember_said(said)
                         said = ""
@@ -2607,6 +2610,20 @@ def ultron_reply_stream(req: _ReplyRequest, request: Request) -> StreamingRespon
             yield f" {detail['message']}"
         finally:
             assistant_tools.remember_said(said)
+            # NOVA: hand the finished exchange to automatic memory. The service that
+            # extracts durable facts has always listened for this event and nothing
+            # ever published it, so NOVA never remembered a conversation. Publishing
+            # it here is what makes "it remembers what we talk about" true.
+            try:
+                if full.strip():
+                    from ultron.core.events import EventType, get_event_bus
+
+                    get_event_bus().publish(
+                        EventType.CHAT_EXCHANGE_COMPLETED,
+                        {"user_text": str(last), "assistant_text": full},
+                    )
+            except Exception:  # memory must never break a reply
+                logger.debug("Could not hand the exchange to memory", exc_info=True)
 
     return StreamingResponse(
         body(),

@@ -970,7 +970,10 @@ class StorageConfig:
 
     # Automatic memory service — extracts durable facts from conversations in
     # the background and persists them across sessions (see ultron.memory).
-    enabled: bool = False  # start the memory service with serve/chat
+    # NOVA: on by default. He asked for NOVA to remember what he talks about
+    # without being told to, and this is the switch that made that not happen:
+    # the service that extracts durable facts never started.
+    enabled: bool = True  # start the memory service with serve/chat
     backend: str = "local"  # fact-store backend ("local" = on-disk JSONL)
     extraction_model: str = ""  # model for fact extraction ("" = active model)
     max_facts: int = 1000  # cap on stored facts (oldest evicted past the cap)
@@ -2382,7 +2385,7 @@ default_backend = "sqlite"
 # background and persists them. Starts/stops with `ultron serve` and
 # `ultron chat`; manage stored facts with `ultron memory list` / `clear`.
 [memory]
-enabled = false               # set true to enable the memory service
+enabled = true                # NOVA remembers automatically; set false to stop it
 backend = "local"             # fact-store backend (local = on-disk JSONL)
 extraction_model = ""         # model for fact extraction ("" = active model)
 max_facts = 1000              # cap on stored facts
