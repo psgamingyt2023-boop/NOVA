@@ -1481,6 +1481,35 @@ class Widget:
         self.root.mainloop()
 
 
+# -- updates ------------------------------------------------------------------------------------
+
+UPDATE: dict = {}  # the release found by the last check, if any
+
+
+def _update_now(app: "UltronApp") -> None:
+    """Check, download, verify, install, restart - the whole thing, one click."""
+
+    def work() -> None:
+        from ultron import self_update
+
+        app.notify("Checking for a NOVA update…")
+        found = self_update.find_update()
+        if not found:
+            app.notify("NOVA is up to date.")
+            return
+        app.notify(f"Downloading NOVA {found['version']} ({found['size'] // 2**20} MB)…")
+        try:
+            setup = self_update.download(found)
+        except Exception as exc:  # noqa: BLE001 - say it, do not update badly
+            log.exception("Update download failed")
+            app.notify(f"The update could not be downloaded: {exc}")
+            return
+        app.notify(f"NOVA {found['version']} is verified. Installing and restarting.")
+        self_update.install_and_restart(setup)
+
+    threading.Thread(target=work, daemon=True, name="nova-update").start()
+
+
 # -- the AI key ---------------------------------------------------------------------------------
 
 
@@ -1740,6 +1769,20 @@ class UltronApp:
         word = self.MODES.get(self.mode)
         self.icon.title = f"{tip} · {word}" if word else tip
 
+    def _look_for_update(self) -> None:
+        """Ask GitHub once, quietly, and offer it in the tray if there is one."""
+        from ultron import self_update
+
+        found = self_update.find_update()
+        if not found:
+            return
+        UPDATE.update(found)
+        log.info("Update available: %s (this is %s)", found["version"], self_update.current_version())
+        self.notify(
+            f"NOVA {found['version']} is available. Right-click the tray and choose "
+            f"Update to {found['version']} - it installs itself and restarts."
+        )
+
     def _read_mode(self) -> None:
         try:
             d = httpx.get(f"{API}/v1/ultron/brain", timeout=5).json()
@@ -1864,6 +1907,10 @@ class UltronApp:
                 checked=lambda _i: self.s["listening"],
             ),
             Item(
+                lambda _i: f"Update to {UPDATE['version']}" if UPDATE else "Check for updates",
+                lambda *_: _update_now(self),
+            ),
+            Item(
                 "Set the AI key…" if not have_ai_key() else "AI key is set",
                 lambda *_: _ask_key_elsewhere(),
                 enabled=not have_ai_key(),
@@ -1985,6 +2032,7 @@ class UltronApp:
         threading.Thread(target=self._events, daemon=True, name="ultron-events").start()
         threading.Thread(target=self.ears.run, daemon=True, name="ultron-ears").start()
         PushToTalk(self).start()
+        threading.Thread(target=self._look_for_update, daemon=True, name="nova-update-check").start()
         self.mouth.say("NOVA online.")
 
     def run(self) -> None:
