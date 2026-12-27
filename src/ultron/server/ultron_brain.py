@@ -82,6 +82,15 @@ PROVIDERS = {  # name: (OpenAI-compatible base URL, key name, default model)
 }
 
 
+# NOVA: what the Settings screen offers, in the order he expects to see it.
+_PROVIDER_CHOICES = [
+    ("nvidia", "NVIDIA Nemotron (free)", ("", "NVIDIA_API_KEY", "")),
+    ("openrouter", "OpenRouter", ("", "OPENROUTER_API_KEY", "")),
+    ("gemini", "Google Gemini", ("", "GEMINI_API_KEY", "")),
+    ("openai", "OpenAI", ("", "OPENAI_API_KEY", "")),
+]
+
+
 def _named_provider() -> str:
     """The provider to use: the one ULTRON_PROVIDER names, else the one a key implies.
 
@@ -91,7 +100,12 @@ def _named_provider() -> str:
     is present is a provider that is configured, so it names itself.
     """
     name = os.environ.get("ULTRON_PROVIDER", "").strip().lower()
-    if name:
+    # NOVA: "ollama", "local", "local_only", "omniroute" and "none" name no cloud
+    # provider. Before this, such a line (an old setup file, a hand edit) sent the
+    # brain to OmniRoute even when a working NVIDIA key sat in the same file.
+    if name and name in PROVIDERS:
+        return name
+    if name and name == "custom" and os.environ.get("ULTRON_API_BASE", "").strip():
         return name
     for candidate in _KEY_IMPLIES_PROVIDER:
         key_name = PROVIDERS[candidate][1]
@@ -108,6 +122,49 @@ def _named_provider() -> str:
 # The order a present key names its provider in. NVIDIA first: it is what setup offers
 # first, and the fork's default. NOVA: added with _named_provider.
 _KEY_IMPLIES_PROVIDER = ("nvidia", "openrouter", "gemini", "openai", "claude", "glm", "deepseek")
+
+# NOVA: one place that answers "is there a key anywhere", including an older install's
+# file. Cached for a few seconds so a chat turn does not re-read the disk each call.
+_KEYS_CACHE: dict[str, Any] = {"at": 0.0, "values": {}}
+
+
+def _keys_anywhere() -> dict[str, str]:
+    import time as _time
+
+    if _time.monotonic() - float(_KEYS_CACHE.get("at") or 0.0) < 5.0:
+        return dict(_KEYS_CACHE.get("values") or {})
+    values: dict[str, str] = {}
+    try:
+        from ultron import first_run
+
+        values.update(first_run.read_keys())
+        for path in first_run.legacy_keys_files():
+            for key, value in first_run.read_keys(path).items():
+                values.setdefault(key, value)
+    except Exception:  # noqa: BLE001 - a bad keys file must not break the brain
+        pass
+    for key in (*[v[1] for v in PROVIDERS.values()], "ULTRON_API_KEY"):
+        if os.environ.get(key, "").strip():
+            values[key] = os.environ[key]
+    _KEYS_CACHE.update(at=_time.monotonic(), values=dict(values))
+    return values
+
+
+def _provider_key(name: str) -> str:
+    """The key for one provider, from the environment or any keys file."""
+    info = PROVIDERS.get(name)
+    if not info:
+        return ""
+    return (
+        os.environ.get(info[1], "").strip()
+        or (_keys_anywhere().get(info[1]) or "").strip()
+    )
+
+
+def _has_any_key() -> bool:
+    return any(_provider_key(name) for name in _KEY_IMPLIES_PROVIDER) or bool(
+        os.environ.get("ULTRON_API_KEY", "").strip()
+    )
 
 def _accepts_reasoning_effort(url: str, headers: dict[str, str]) -> bool:
     """Whether the endpoint understands ``reasoning_effort: "none"``.
@@ -143,6 +200,57 @@ def _endpoint(model: str) -> tuple[str, dict[str, str], str]:
 
 
 LOCAL_URL = ollama_host()
+# NOVA: is a local brain even installed here? The installer no longer ships one, so
+# naming it as a working fallback was a claim with nothing behind it.
+_LOCAL_PROBE: dict[str, Any] = {"at": 0.0, "ok": None}
+
+
+def _local_available() -> bool | None:
+    import time as _time
+
+    if _time.monotonic() - float(_LOCAL_PROBE.get("at") or 0.0) < 60.0:
+        return _LOCAL_PROBE.get("ok")  # type: ignore[return-value]
+    ok: bool | None
+    try:
+        r = httpx.get(f"{LOCAL_URL}/api/tags", timeout=httpx.Timeout(2.0, connect=1.0))
+        ok = r.status_code == 200 and bool((r.json() or {}).get("models") is not None)
+    except Exception:  # noqa: BLE001 - unreachable is the answer
+        ok = False
+    _LOCAL_PROBE.update(at=_time.monotonic(), ok=ok)
+    return ok
+
+
+def _brain_label(name: str = "") -> str:
+    name = name or _named_provider()
+    if not name:
+        return "no key set"
+    labels = {
+        "nvidia": "NVIDIA",
+        "openrouter": "OpenRouter",
+        "gemini": "Gemini",
+        "openai": "OpenAI",
+        "claude": "Claude",
+        "glm": "Z.ai GLM",
+        "deepseek": "DeepSeek",
+        "custom": "your provider",
+    }
+    return labels.get(name, name)
+
+
+def _fallback_note(exc: BaseException) -> str:
+    """What to tell him when the cloud brain fails and a key was supposed to work.
+
+    NOVA: it used to drop to the local model silently. If a key exists, the failure is
+    his to see, in one plain sentence.
+    """
+    if not _has_any_key():
+        return ""
+    reason = re.sub(r"\s+", " ", str(exc)).strip()[:140]
+    label = _brain_label()
+    return (
+        f"{label} didn't answer ({reason or 'no response'}). "
+        "Answering with the small local model instead - check the key in Settings."
+    )
 LOCAL_MODEL = os.environ.get("OMNIROUTE_LOCAL_FALLBACK", "qwen3.5:2b")
 
 # The yes and no words come from the language packs (src/ultron/languages).
@@ -995,7 +1103,11 @@ def _chat(messages: list[dict[str, Any]], tools: bool) -> dict[str, Any]:
         ):
             _OMNIROUTE_DOWN_UNTIL = time.monotonic() + 30.0
         _say_route("local", f"cloud failed ({exc}); {LOCAL_MODEL} without tools")
-        return _local(messages)
+        note = _fallback_note(exc)
+        reply = _local(messages)
+        if note and isinstance(reply, dict):
+            reply = {**reply, "content": f"{note}\n\n{reply.get('content') or ''}"}
+        return reply
 
 
 # Gemini 3 answers 400 when a tool call comes back without the signature it was sent
@@ -1188,6 +1300,9 @@ def _chat_stream(  # -> Generator[str, None, dict]
             _OMNIROUTE_DOWN_UNTIL = time.monotonic() + 30.0
         if not local_down:
             _say_route("local", f"cloud failed ({exc}); {LOCAL_MODEL} without tools")
+            note = _fallback_note(exc)
+            if note:
+                yield note + "\n\n"
             try:
                 return (yield from _local_stream(messages))
             except _NoLocalModel:
@@ -2630,6 +2745,118 @@ def ultron_reply(req: _ReplyRequest, request: Request) -> dict[str, Any]:
 
     assistant_tools.remember_said(text)
     return {"text": text, "draft_pending": pending}
+
+
+@ultron_router.get("/v1/ultron/keys")
+def nova_keys(request: Request) -> dict:
+    """Which AI source is configured, and whether a key is present.
+
+    NOVA: the Settings screen said "bundled Ollama default" even on a machine with a
+    working NVIDIA key, because nothing exposed the truth to it.
+    """
+    _check(request)
+    from ultron import first_run
+
+    try:
+        provider = _named_provider() or "none"
+        has_key = bool(provider in PROVIDERS and _provider_key(provider))
+        model = (
+            os.environ.get("ULTRON_BRAIN_MODEL", "").strip()
+            or PROVIDERS.get(provider, ("", "", ""))[2]
+        )
+        return {
+            "provider": provider,
+            "has_key": has_key,
+            "model": model,
+            "label": _brain_label(provider),
+            "active_label": (
+                f"{_brain_label(provider)} ({model})"
+                if has_key
+                else "no key set"
+            ),
+            "local_available": _local_available(),
+            "keys_file": str(first_run.keys_file()),
+            "legacy_files": [str(p) for p in first_run.legacy_keys_files()],
+            "providers": [
+                {"name": name, "label": label, "key_name": info[1], "model": info[2]}
+                for name, label, info in _PROVIDER_CHOICES
+            ],
+        }
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@ultron_router.post("/v1/ultron/keys")
+async def nova_set_key(request: Request) -> dict:
+    """Save a provider key from the Settings screen. Same path as the chat command."""
+    _check(request, json_body=True)
+    body = await request.json()
+    provider = str(body.get("provider") or "nvidia").strip().lower()
+    key = str(body.get("key") or "").strip()
+    if provider not in PROVIDERS:
+        raise HTTPException(status_code=400, detail="unknown provider")
+    if len(key) < 16 or not re.fullmatch(r"[A-Za-z0-9_\-.:]+", key):
+        raise HTTPException(status_code=400, detail="that does not look like a key")
+    from ultron import first_run
+
+    values = first_run.read_keys()
+    values["ULTRON_PROVIDER"] = provider
+    values[PROVIDERS[provider][1]] = key
+    first_run.write_keys(values)
+    os.environ["ULTRON_PROVIDER"] = provider
+    os.environ[PROVIDERS[provider][1]] = key
+    return {"saved": True, "provider": provider, "model": PROVIDERS[provider][2]}
+
+
+@ultron_router.get("/v1/ultron/voice")
+def nova_voice_state(request: Request) -> dict:
+    """Whether a voiceprint exists and whether NOVA answers only its owner."""
+    _check(request)
+    from ultron import voice_id
+
+    try:
+        return {
+            "has_print": voice_id._owner() is not None,
+            "enabled": bool(voice_id.enabled()),
+            "active": bool(voice_id.active()),
+        }
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@ultron_router.post("/v1/ultron/voice/learn")
+def nova_voice_learn(request: Request) -> dict:
+    """Open the voice-learning window from Settings, not only from the tray."""
+    _check(request, json_body=True)
+    import subprocess
+    import sys as _sys
+
+    creation = 0x00000008 if os.name == "nt" else 0
+    subprocess.Popen(  # noqa: S603
+        [_sys.executable, "-m", "ultron.ultron_desktop", "--learn-voice"],
+        creationflags=creation,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    return {"started": True}
+
+
+@ultron_router.post("/v1/ultron/voice/forget")
+def nova_voice_forget(request: Request) -> dict:
+    _check(request, json_body=True)
+    from ultron import voice_id
+
+    return {"forgotten": bool(voice_id.forget())}
+
+
+@ultron_router.post("/v1/ultron/voice/enabled")
+async def nova_voice_enabled(request: Request) -> dict:
+    _check(request, json_body=True)
+    body = await request.json()
+    from ultron import voice_id
+
+    voice_id.set_enabled(bool(body.get("enabled")))
+    return {"enabled": bool(voice_id.enabled())}
 
 
 @ultron_router.get("/v1/version")

@@ -128,6 +128,15 @@ export function ChatArea() {
     }
   };
 
+  // NOVA: which brain answers, in one line at the top of the window.
+  const [brain, setBrain] = useState<{ active_label: string; has_key: boolean; label: string; local_available: boolean | null } | null>(null);
+  useEffect(() => {
+    fetch('/v1/ultron/keys')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => d && setBrain(d))
+      .catch(() => {});
+  }, []);
+
   const isEmpty = messages.length === 0 && !isCurrentChatStreaming;
 
   const PanelIcon = systemPanelOpen ? PanelRightClose : PanelRightOpen;
@@ -135,7 +144,14 @@ export function ChatArea() {
   return (
     <div className="flex flex-col h-full">
       {/* Toggle bar */}
-      <div className="flex items-center justify-end px-3 py-1.5 shrink-0">
+      <div className="flex items-center justify-between px-3 py-1.5 shrink-0">
+        <span
+          className="text-xs truncate"
+          style={{ color: brain && !brain.has_key ? 'var(--color-accent)' : 'var(--color-text-tertiary)' }}
+          title="The AI answering you. Change it in Settings > AI provider."
+        >
+          {brain ? `Brain: ${brain.active_label}` : 'Brain: checking…'}
+        </span>
         <button
           onClick={toggleSystemPanel}
           className="p-1.5 rounded-md transition-colors cursor-pointer"
@@ -192,7 +208,11 @@ export function ChatArea() {
               {getGreeting()}
             </h2>
             <p className="text-sm text-center max-w-sm mb-6" style={{ color: 'var(--color-text-secondary)' }}>
-              Ask anything. Your AI runs locally — private, fast, and always available.
+              {brain?.has_key
+                ? `Ask anything. ${brain.label} answers; your files stay on this PC.`
+                : brain && brain.local_available === false
+                  ? 'No AI key is set and no local model is installed. Add a key in Settings > AI provider.'
+                  : 'No AI key is set yet. Add one in Settings > AI provider.'}
             </p>
 
             {/* Quick action hints */}

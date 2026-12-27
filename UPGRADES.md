@@ -64,3 +64,26 @@ looks. Numbered in the order they landed; nothing is added to make a number.
     sir." once, instead of ignoring it in silence every time.
 32. desktop.log rotates at 4 MB, keeping one previous file, so the file that
     diagnoses his machine cannot grow until it is useless.
+
+## Round 4 - the brain, in his words
+
+33. NOVA answers with NVIDIA whenever an NVIDIA key exists anywhere, including the
+    keys file his old Ultron install left in C:\Users\<name>\OpenUltron. The key is
+    copied into NOVA's own file on first start; nothing is asked of him.
+34. A line in the keys file saying "ollama" or "local" no longer sends the brain to
+    OmniRoute, which is not installed. A provider name that names no cloud provider
+    is ignored, and the key decides.
+35. Settings > AI provider comes first, NVIDIA at the top, with the key box on the
+    same row. It shows the active source in plain words and never says "bundled
+    Ollama default" - that string is gone from the code and the bundle.
+36. When no key is set and no local model is installed, the screen says exactly that
+    instead of naming a local brain that is not there.
+37. The chat window carries one line at the top: "Brain: NVIDIA (model)" or "Brain:
+    no key set", so what answers is visible without opening Settings.
+38. When a key exists but the provider fails, NOVA says so in the reply ("NVIDIA
+    didn't answer (401 ...)") before using any local model, instead of falling back
+    silently.
+39. "Learn my voice", "Answer only me" and "Forget my voice" are in Settings, not
+    only the tray, and say where the voiceprint is stored.
+40. A new build on disk no longer serves the old page from the webview cache: the
+    window compares its build with the server's and reloads itself once.

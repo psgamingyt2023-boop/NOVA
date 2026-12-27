@@ -59,8 +59,8 @@ export default defineConfig({
     VitePWA({
       registerType: 'autoUpdate',
       manifest: {
-        name: 'Ultron',
-        short_name: 'Ultron',
+        name: 'NOVA',
+        short_name: 'NOVA',
         description: 'On-device AI assistant',
         theme_color: '#161618',
         background_color: '#161618',

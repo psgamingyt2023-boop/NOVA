@@ -50,3 +50,23 @@ initApiBase().finally(() => {
     </StrictMode>,
   );
 });
+
+// NOVA: a new build on disk must not be served from the old bundle in the webview.
+fetch('/v1/version')
+  .then((r) => (r.ok ? r.json() : null))
+  .then(async (d) => {
+    const version = d?.version;
+    if (!version) return;
+    const seen = localStorage.getItem('nova.build');
+    localStorage.setItem('nova.build', version);
+    if (seen && seen !== version) {
+      try {
+        const keys = await caches.keys();
+        await Promise.all(keys.map((k) => caches.delete(k)));
+      } catch {
+        /* no cache API */
+      }
+      location.reload();
+    }
+  })
+  .catch(() => {});

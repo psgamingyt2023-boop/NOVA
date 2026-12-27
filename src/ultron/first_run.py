@@ -41,6 +41,56 @@ def keys_file() -> Path:
     return get_config_dir() / "cloud-keys.env"
 
 
+# NOVA: where an Ultron-era install may have left its keys. His old install ran from
+# C:\Users\<name>\OpenUltron, so the key can sit beside it rather than in ~/.openjarvis.
+_LEGACY_DIRS = ("OpenUltron", "Ultron", "ultron", "openjarvis", ".ultron")
+
+
+def legacy_keys_files() -> list[Path]:
+    """Candidate cloud-keys.env files from an older install, most likely first."""
+    home = Path.home()
+    out: list[Path] = []
+    for name in _LEGACY_DIRS:
+        for path in (
+            home / name / "cloud-keys.env",
+            home / name / ".openjarvis" / "cloud-keys.env",
+            home / ".openjarvis" / name / "cloud-keys.env",
+        ):
+            if path != keys_file() and path.is_file() and path not in out:
+                out.append(path)
+    return out
+
+
+def _provider_key_names() -> tuple[str, ...]:
+    return ("NVIDIA_API_KEY", "OPENROUTER_API_KEY", "GEMINI_API_KEY", "OPENAI_API_KEY",
+            "ANTHROPIC_API_KEY", "ZAI_API_KEY", "DEEPSEEK_API_KEY", "ULTRON_API_KEY")
+
+
+def import_legacy_keys() -> Path | None:
+    """Copy provider keys from an older install's keys file when ours has none.
+
+    NOVA: he had Ultron set up with a working NVIDIA key. After the rename the keys
+    lived in the old folder, so NOVA saw no provider and fell back to a local brain
+    that is not installed. Returns the file the keys came from, or None.
+    """
+    mine = read_keys()
+    if any((mine.get(k) or "").strip() for k in _provider_key_names()):
+        return None
+    for path in legacy_keys_files():
+        theirs = read_keys(path)
+        if not any((theirs.get(k) or "").strip() for k in _provider_key_names()):
+            continue
+        merged = dict(mine)
+        for key, value in theirs.items():
+            if key.startswith("OLLAMA_") or key.startswith("OMNIROUTE_"):
+                continue  # machine-specific, not a provider key
+            if value and not (merged.get(key) or "").strip():
+                merged[key] = value
+        write_keys(merged)
+        return path
+    return None
+
+
 def config_file() -> Path:
     return get_config_dir() / "config.toml"
 

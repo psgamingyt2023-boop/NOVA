@@ -352,6 +352,61 @@ export function SettingsPage() {
     try { return parseInt(localStorage.getItem('openjarvis-memory-max-tokens') || '2048'); } catch { return 2048; }
   });
 
+  // NOVA: which AI actually answers, and the key box in the place he looks for it.
+  const [aiKey, setAiKey] = useState('');
+  const [aiProvider, setAiProvider] = useState('nvidia');
+  const [aiState, setAiState] = useState<{
+    provider: string;
+    has_key: boolean;
+    model: string;
+    label?: string;
+    active_label?: string;
+    local_available?: boolean | null;
+  } | null>(null);
+  const [aiMsg, setAiMsg] = useState('');
+  const [voice, setVoice] = useState<{ has_print: boolean; enabled: boolean; active: boolean } | null>(null);
+  const [voiceMsg, setVoiceMsg] = useState('');
+
+  useEffect(() => {
+    fetch('/v1/ultron/voice')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => d && setVoice(d))
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    fetch('/v1/ultron/keys')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (!d) return;
+        setAiState(d);
+        if (d.provider && d.provider !== 'none') setAiProvider(d.provider);
+      })
+      .catch(() => {});
+  }, []);
+
+  const saveAiKey = useCallback(async () => {
+    setAiMsg('');
+    try {
+      const r = await fetch('/v1/ultron/keys', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ provider: aiProvider, key: aiKey.trim() }),
+      });
+      if (!r.ok) {
+        const d = await r.json().catch(() => ({}));
+        setAiMsg(d.detail || 'That key was not accepted.');
+        return;
+      }
+      const d = await r.json();
+      setAiState({ provider: d.provider, has_key: true, model: d.model });
+      setAiKey('');
+      setAiMsg('Saved. NOVA answers with this from now on.');
+    } catch (e: any) {
+      setAiMsg(e?.message ?? 'Could not save it.');
+    }
+  }, [aiProvider, aiKey]);
+
   const [srcKind, setSrcKind] = useState<InferenceSource['kind']>('ollama');
   const [customHost, setCustomHost] = useState('http://localhost:1234/v1');
   const [customModel, setCustomModel] = useState('');
@@ -619,6 +674,113 @@ export function SettingsPage() {
             </SettingRow>
           </Section>
 
+          {/* NOVA: the AI provider, first, with the key box right there */}
+          <Section title="AI provider">
+            <SettingRow
+              label="Who answers"
+              description={
+                aiState
+                  ? aiState.has_key
+                    ? `Active now: ${aiState.label ?? aiState.provider} (${aiState.model}).`
+                    : aiState.local_available === false
+                      ? 'No key set, and no local model is installed on this PC - so NOVA has nothing to think with. Add a key below.'
+                      : 'No key set. NOVA is using the local model on this PC: slower and less able.'
+                  : 'Checking which source is active…'
+              }
+            >
+              <select
+                value={aiProvider}
+                onChange={(e) => { setAiProvider(e.target.value); setAiMsg(''); }}
+                className="text-sm px-3 py-1.5 rounded-lg outline-none w-56"
+                style={{ background: 'var(--color-bg-secondary)', color: 'var(--color-text)', border: '1px solid var(--color-border)' }}
+              >
+                <option value="nvidia">NVIDIA Nemotron (free)</option>
+                <option value="openrouter">OpenRouter</option>
+                <option value="gemini">Google Gemini</option>
+                <option value="openai">OpenAI</option>
+              </select>
+            </SettingRow>
+            <SettingRow label="Key" description="Paste the provider's key. It is kept on this PC only.">
+              <div className="flex gap-2 items-center">
+                <input
+                  type="password"
+                  value={aiKey}
+                  onChange={(e) => { setAiKey(e.target.value); setAiMsg(''); }}
+                  placeholder={aiState?.has_key ? 'a key is already set' : 'nvapi-…'}
+                  className="text-sm px-3 py-1.5 rounded-lg outline-none w-56"
+                  style={{ background: 'var(--color-bg-secondary)', color: 'var(--color-text)', border: '1px solid var(--color-border)' }}
+                />
+                <button
+                  onClick={saveAiKey}
+                  disabled={!aiKey.trim()}
+                  className="text-sm px-3 py-1.5 rounded-lg"
+                  style={{ background: 'var(--color-accent)', color: '#fff', opacity: aiKey.trim() ? 1 : 0.5 }}
+                >
+                  Save key
+                </button>
+              </div>
+            </SettingRow>
+            {aiMsg && (
+              <p className="text-xs px-3 pb-2" style={{ color: 'var(--color-text-secondary)' }}>{aiMsg}</p>
+            )}
+          </Section>
+
+          {/* NOVA: voice learning where he looks for it */}
+          <Section title="Voice">
+            <SettingRow
+              label="Learn my voice"
+              description={
+                voice
+                  ? voice.has_print
+                    ? voice.enabled
+                      ? 'NOVA answers only you. It ignores other voices.'
+                      : 'A voiceprint is saved but switched off.'
+                    : 'NOVA reads a few lines back to you and remembers your voice, so it can ignore everyone else.'
+                  : 'Checking…'
+              }
+            >
+              <button
+                onClick={async () => {
+                  await fetch('/v1/ultron/voice/learn', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }).catch(() => {});
+                  setVoiceMsg('The window is opening. Read the lines it shows you.');
+                }}
+                className="text-sm px-3 py-1.5 rounded-lg"
+                style={{ background: 'var(--color-accent)', color: '#fff' }}
+              >
+                Learn my voice
+              </button>
+            </SettingRow>
+            <SettingRow label="Answer only me" description="Uses the saved voiceprint. Push-to-talk still works either way.">
+              <div className="flex gap-2 items-center">
+                <input
+                  type="checkbox"
+                  checked={!!voice?.enabled}
+                  disabled={!voice?.has_print}
+                  onChange={async (e) => {
+                    const on = e.target.checked;
+                    await fetch('/v1/ultron/voice/enabled', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled: on }) }).catch(() => {});
+                    setVoice((v) => (v ? { ...v, enabled: on } : v));
+                  }}
+                />
+                <button
+                  onClick={async () => {
+                    await fetch('/v1/ultron/voice/forget', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }).catch(() => {});
+                    setVoice({ has_print: false, enabled: false, active: false });
+                    setVoiceMsg('Voiceprint deleted.');
+                  }}
+                  disabled={!voice?.has_print}
+                  className="text-xs px-2 py-1 rounded-lg"
+                  style={{ background: 'var(--color-bg-secondary)', color: 'var(--color-text-secondary)', border: '1px solid var(--color-border)' }}
+                >
+                  Forget my voice
+                </button>
+              </div>
+            </SettingRow>
+            <p className="text-xs px-3 pb-2" style={{ color: 'var(--color-text-secondary)' }}>
+              {voiceMsg || 'The voiceprint is stored on this PC only, in ~/.openjarvis/voiceid/ on this PC.'}
+            </p>
+          </Section>
+
           {/* Inference source */}
           <Section title="Inference source">
             <SettingRow label="Source" description="Where the app runs models. Applies after restart.">
@@ -628,7 +790,7 @@ export function SettingsPage() {
                 className="text-sm px-3 py-1.5 rounded-lg outline-none w-56"
                 style={{ background: 'var(--color-bg-secondary)', color: 'var(--color-text)', border: '1px solid var(--color-border)' }}
               >
-                <option value="ollama">Bundled Ollama (default)</option>
+                <option value="ollama">Local models on this PC</option>
                 <option value="custom">Custom OpenAI-compatible server</option>
               </select>
             </SettingRow>
