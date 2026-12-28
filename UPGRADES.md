@@ -198,3 +198,6 @@ looks. Numbered in the order they landed; nothing is added to make a number.
     the updater reads the release list and compares versions - so it is off.
 83. Check this PC also asks whether the PC can speak at all (which voice Windows has)
     and which brain is answering - "a key is set" and "it answers" are different facts.
+84. The thinking comet is one continuous tail: thick at a bright head on the rim, thinning
+    to a hairline about 150 degrees behind it, riding the rim instead of floating beside
+    it, and the tray frames are rendered again from the same canvas.

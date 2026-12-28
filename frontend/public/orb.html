@@ -161,22 +161,31 @@ function draw(t) {
     }
   }
   if (STATE === 'thinking' || (MORPH < 1 && prev === STATES.thinking)) {
-    const head = t * 2.4;
-    const hr = r * 1.10;  // the comet rides the rim, so it reads as motion, not a speck
-    const hx = CSS / 2 + Math.cos(head) * hr, hy = CSS / 2 + Math.sin(head) * hr;
-    const hg = ctx.createRadialGradient(hx, hy, 0, hx, hy, CSS * 0.075);
-    hg.addColorStop(0, 'rgba(255,244,226,0.95)');
-    hg.addColorStop(0.5, rgba(accent, 0.55));
-    hg.addColorStop(1, rgba(accent, 0));
+    // NOVA: he said the old comet was "a disconnected white smudge" and asked for a tail
+    // that clearly orbits and comes off the rim. So it is one continuous tail, thick at
+    // the head and thinning to a hairline about 150 degrees behind it, riding the rim
+    // rather than floating beside it - the eye reads a thing in motion, not a speck.
+    const head = t * 1.7;
+    const rim = r * 1.10;
+    const TAIL = 2.6;      // radians of tail behind the head
+    const SEG = 96;
     ctx.globalCompositeOperation = 'lighter';
-    ctx.fillStyle = hg;
-    ctx.beginPath(); ctx.arc(hx, hy, CSS * 0.075, 0, Math.PI * 2); ctx.fill();
-    ctx.globalCompositeOperation = 'source-over';
-    for (let k = 0; k < 18; k++) {
-      const a = head - k * 0.055;
-      arcShape(accent, r * 1.10, a - 0.13, a, (1 - k / 18) ** 1.1 * 0.85 * MORPH,
-               Math.max(2, CSS * 0.030), false);
+    for (let k = 0; k < SEG; k++) {
+      const f = k / SEG;                      // 0 at the head, 1 at the far end
+      const a = head - f * TAIL;
+      const w = Math.max(0.9, CSS * 0.050 * (1 - f) ** 0.6);
+      const alpha = 0.80 * (1 - f) ** 1.7 * MORPH;
+      arcShape(accent, rim, a - (TAIL / SEG) * 1.5, a, alpha, w, false);
     }
+    // the head itself: a small, bright, slightly stretched core on the rim
+    const hx = CSS / 2 + Math.cos(head) * rim, hy = CSS / 2 + Math.sin(head) * rim;
+    const hg = ctx.createRadialGradient(hx, hy, 0, hx, hy, CSS * 0.055);
+    hg.addColorStop(0, 'rgba(255,248,232,0.95)');
+    hg.addColorStop(0.45, rgba(accent, 0.75));
+    hg.addColorStop(1, rgba(accent, 0));
+    ctx.fillStyle = hg;
+    ctx.beginPath(); ctx.arc(hx, hy, CSS * 0.055, 0, Math.PI * 2); ctx.fill();
+    ctx.globalCompositeOperation = 'source-over';
   }
   if (STATE === 'speaking') {
     // sound leaving the body: three rings pushing outward, driven by the real level
