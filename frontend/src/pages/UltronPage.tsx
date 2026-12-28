@@ -328,6 +328,9 @@ export function UltronPage() {
   const [vision, setVision] = useState(false);
   // Pilot mode: NOVA drives the PC; the server owns it, so this only mirrors and switches it.
   const [pilot, setPilot] = useState('');
+  // NOVA: a long job on his PC, visible in the taskbar and the window's tab, because the
+  // window is often behind something else while it works.
+  const [jobLine, setJobLine] = useState('');
   // On a phone, Pilot works in other apps (lib/pilot.ts). It asks for support at every switch-on.
   const [flying, setFlying] = useState(false);
   const flyingRef = useRef(flying);
@@ -1365,6 +1368,13 @@ export function UltronPage() {
     [go, playBrowser, playKokoro, resume, say],
   );
 
+  useEffect(() => {
+    document.title = jobLine ? `NOVA - ${jobLine}` : 'NOVA';
+    return () => {
+      document.title = 'NOVA';
+    };
+  }, [jobLine]);
+
   // Reminders and the morning brief. While this page is listening it speaks
   // them and the background desktop app keeps its mic off (no double answers).
   useEffect(() => {
@@ -1376,6 +1386,7 @@ export function UltronPage() {
         .then((d) => {
           if (!onPhone() && (d?.look === 'humanoid' || d?.look === 'orb')) setLookState(d.look);
           setPilot(d?.pilot_on ? d.pilot_status || 'ready' : '');
+          setJobLine(typeof d?.job === 'string' ? d.job : '');
           // "learn my voice" said to the desktop app: open the voice setup here
           const at = d?.voice_setup_at ?? 0;
           if (voiceSetupSeen.current >= 0 && at > voiceSetupSeen.current) setTour(VOICE);
