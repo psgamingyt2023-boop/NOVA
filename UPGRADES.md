@@ -272,3 +272,5 @@ looks. Numbered in the order they landed; nothing is added to make a number.
      the compiled extension.
 120. Settings can test the key: one tiny question to the model, and the answer or the exact
      error back - "a key is set" and "it answers" are different facts.
+121. Settings shows what each job step returned, so a failed step says its error there
+     instead of only in the log.

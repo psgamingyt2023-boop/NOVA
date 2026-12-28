@@ -385,7 +385,7 @@ export function SettingsPage() {
   } | null>(null);
   const [updateMsg, setUpdateMsg] = useState('');
   const [jobList, setJobList] = useState<
-    { id: string; title: string; status: string; current: number; total: number; done_count: number; note: string; took?: number; steps?: { n: number; text: string; status: string }[] }[]
+    { id: string; title: string; status: string; current: number; total: number; done_count: number; note: string; took?: number; steps?: { n: number; text: string; status: string; result?: string }[] }[]
   >([]);
 
   const loadJobs = useCallback(() => {
@@ -1086,6 +1086,13 @@ export function SettingsPage() {
                       <div key={st.n} className="text-[11px]" style={{ color: 'var(--color-text-tertiary)' }}>
                         <span>{st.status === 'done' ? '✓' : st.status === 'failed' ? '✕' : st.status === 'running' ? '→' : '·'}</span>{' '}
                         {st.n}. {st.text}
+                        {st.result && (
+                          // NOVA: what the step actually returned, so a failed step shows the
+                          // error here instead of only in the log.
+                          <div className="ml-4" style={{ color: 'var(--color-text-tertiary)', opacity: 0.85 }}>
+                            {st.result.length > 160 ? `${st.result.slice(0, 157)}…` : st.result}
+                          </div>
+                        )}
                       </div>
                     ))}
                     {j.steps.length > 8 && (
