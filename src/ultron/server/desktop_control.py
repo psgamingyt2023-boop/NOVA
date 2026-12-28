@@ -336,7 +336,41 @@ CURSOR: dict[str, Any] = {
     "click_t": 0.0,
     "hidden": False,
     "linger": 0.0,
+    # NOVA: until when the overlay is on screen. Before this, the floating cursor only
+    # existed inside Pilot mode, so an ordinary "click Save" happened invisibly: the
+    # screen changed and he never saw the hand that changed it.
+    "show_until": 0.0,
 }
+
+
+def _show(seconds: float = 5.0) -> None:
+    """Put the floating cursor on screen for a few seconds and make sure it is running."""
+    CURSOR["show_until"] = time.time() + seconds
+    try:
+        from ultron import pilot_cursor
+
+        pilot_cursor.start()
+    except Exception:  # noqa: BLE001 - a drawing problem must never block a click
+        import logging
+
+        logging.getLogger(__name__).debug("Floating cursor unavailable", exc_info=True)
+
+
+def show_failure(x: int, y: int, label: str = "could not click here") -> None:
+    """Leave the cursor where the action was meant to happen, in red.
+
+    NOVA: a click that fails used to fail in silence. Seeing the pointer stop at the
+    place it could not reach is the difference between "it ignored me" and "the button
+    was not there".
+    """
+    _show(6.0)
+    CURSOR.update(x=float(x), y=float(y), state="error", label=label[:48], verb="")
+
+
+def show_step(n: int, of: int, label: str = "") -> None:
+    """Number the action on the floating cursor while a multi-step job runs."""
+    _show(8.0)
+    CURSOR.update(step=n, label=label[:48])
 
 
 def aim(el: Any) -> None:
@@ -366,23 +400,34 @@ def _glide(x: int, y: int) -> None:
 
 
 def click_at(x: int, y: int, *, double: bool = False, right: bool = False) -> None:
-    """Move the real mouse to screen point (x, y) and click."""
+    """Move the real mouse to screen point (x, y) and click, on screen.
+
+    NOVA: always glides and always shows the floating cursor, not only in Pilot mode.
+    He asked to watch NOVA work; a pointer that teleports and a screen that changes on
+    its own is not that.
+    """
     down, up = (0x0008, 0x0010) if right else (0x0002, 0x0004)
-    if GLIDE:
+    _show(5.0)
+    try:
         _glide(int(x), int(y))
         if HALT():  # Esc while the pointer was flying there
             return
         CURSOR.update(x=x, y=y, state="click", click_t=time.time())
-    _user32.SetCursorPos(int(x), int(y))
-    time.sleep(0.05)
-    for _ in range(2 if double else 1):
-        _user32.mouse_event(down, 0, 0, 0, 0)
-        _user32.mouse_event(up, 0, 0, 0, 0)
+        _user32.SetCursorPos(int(x), int(y))
         time.sleep(0.05)
+        for _ in range(2 if double else 1):
+            _user32.mouse_event(down, 0, 0, 0, 0)
+            _user32.mouse_event(up, 0, 0, 0, 0)
+            time.sleep(0.05)
+        CURSOR.update(state="done", label=CURSOR.get("label") or "")
+    except Exception as exc:  # noqa: BLE001 - show where it failed, then report it
+        CURSOR.update(state="error", label=str(exc)[:48] or "click failed")
+        raise
 
 
 def scroll(x: int, y: int, direction: str, steps: int) -> None:
     """Turn the real mouse wheel at screen point (x, y)."""
+    _show(4.0)
     flag = 0x0800 if direction in ("up", "down") else 0x1000
     notch = 120 if direction in ("up", "right") else -120
     _user32.SetCursorPos(int(x), int(y))
@@ -396,6 +441,7 @@ def scroll(x: int, y: int, direction: str, steps: int) -> None:
 
 def drag(start: tuple[int, int], end: tuple[int, int]) -> None:
     """Hold the left button from *start* to *end*. The button is always let go."""
+    _show(5.0)
     _user32.SetCursorPos(int(start[0]), int(start[1]))
     time.sleep(0.1)
     _user32.mouse_event(0x0002, 0, 0, 0, 0)
@@ -504,11 +550,14 @@ def type_text(text: str, newline: str = "enter") -> None:
     class INPUT(ctypes.Structure):
         _fields_ = [("type", w.DWORD), ("u", _U)]
 
+    # NOVA: typing is visible whether or not Pilot is on, and the chip counts what
+    # went in, so "it typed nothing" is never a mystery.
+    _show(4.0 + min(10.0, len(text) * 0.05))
+    CURSOR.update(state="typing", typed="")
     for ch in text:
         if HALT():
             return
-        if GLIDE:  # Pilot's chip shows the text as it goes in
-            CURSOR.update(state="typing", typed=CURSOR["typed"] + ch)
+        CURSOR.update(typed=(CURSOR.get("typed") or "") + ch)
         if ch == "\n":
             press(newline)
             continue

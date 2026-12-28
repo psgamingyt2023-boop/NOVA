@@ -691,7 +691,7 @@ def autostart_on() -> bool:
 
 
 def report_state(state: str) -> None:
-    """Tell the API our voice state, so the humanoid look in the Ultron window follows it."""
+    """Tell the API our voice state, so the humanoid look in the NOVA window follows it."""
 
     def post():
         try:
@@ -1480,12 +1480,13 @@ class Widget:
         "hearing": 1.0,
         "thinking": 1.0,
         "speaking": 1.0,
+        "acting": 1.0,
         "paused": 0.55,
         "error": 0.9,
         "starting": 0.6,
         "failed": 0.9,
     }
-    ACTIVE = ("hearing", "thinking", "speaking", "follow")
+    ACTIVE = ("hearing", "thinking", "speaking", "follow", "acting")
     # NOVA: he asked for about the size of a taskbar icon, not a 96 px badge.
     SIZE = 34
 
@@ -2020,6 +2021,7 @@ class UltronApp:
         "hearing": (255, 70, 50),
         "thinking": (255, 150, 30),
         "speaking": (255, 30, 20),
+        "acting": (255, 150, 30),
         "paused": (110, 110, 110),
         "error": (180, 0, 200),
         "starting": (110, 110, 110),
@@ -2035,11 +2037,12 @@ class UltronApp:
         "none": "no brain (see desktop.log)",
     }
     TIPS = {
-        "idle": 'Ultron: say "NOVA"',
+        "idle": 'NOVA: say "NOVA"',
         "follow": "NOVA: listening for your follow-up",
         "hearing": "NOVA: hearing you",
         "thinking": "NOVA: thinking",
         "speaking": "NOVA: speaking",
+        "acting": "NOVA: working on your PC",
         "paused": "NOVA: microphone off",
         "error": "NOVA: microphone problem (see desktop.log)",
         "starting": "NOVA: starting up",
@@ -2169,6 +2172,24 @@ class UltronApp:
             except OSError:
                 pass
 
+    def _welcome_back(self) -> None:
+        """Two sentences about the time he was away, built from the records."""
+        since = float(getattr(self, "_away_since", 0.0) or 0.0)
+        if not since:
+            return  # first run: nothing to compare against
+        if time.time() - since < 2 * 3600:
+            return  # a glance away, not a break
+        try:
+            r = httpx.post(f"{API}/v1/ultron/welcome", json={"since": since}, timeout=30)
+            text = str((r.json() or {}).get("greeting") or "").strip()
+        except Exception:  # noqa: BLE001 - a greeting is never worth a failure
+            log.debug("Welcome back unavailable", exc_info=True)
+            return
+        if not text:
+            return
+        log.warning("Welcome back: %s", text)
+        self.mouth.say(_persona(text))
+
     def _read_mode(self) -> None:
         try:
             d = httpx.get(f"{API}/v1/ultron/brain", timeout=5).json()
@@ -2198,6 +2219,16 @@ class UltronApp:
                 self.pilot_info = {
                     k: d.get(f"pilot_{k}") or 0 for k in ("step", "since", "took")
                 }
+                # NOVA: a background job shows on the orb as acting, and the tray says
+                # which step, so a long job is visible without opening anything.
+                job = str(d.get("job") or "")
+                if job != getattr(self, "job_line", ""):
+                    self.job_line = job
+                    log.info("Job: %s", job or "none")
+                if job and self.state in ("idle", "thinking"):
+                    self.set_state("acting")
+                elif not job and self.state == "acting":
+                    self.set_state("idle")
                 if d.get("restart_at", 0) > self.started:  # "Ultron, restart yourself"
                     self._restart()
                 # NOVA: Settings > "Learn my voice" asks for the window through this file,
@@ -2477,6 +2508,13 @@ class UltronApp:
 
     def _boot(self) -> None:
         self.set_state("starting")
+        # Read it before the event poll starts rewriting it: this is when he was last here.
+        try:
+            self._away_since = float(
+                (HOME_DIR / "last-seen.txt").read_text(encoding="utf-8").strip()
+            )
+        except (OSError, ValueError):
+            self._away_since = 0.0
         if _UPDATE_RESULT:
             word = "installed" if _UPDATE_RESULT.startswith("ok") else "did not install"
             self.notify(f"The last NOVA update {word}: {_UPDATE_RESULT}")
@@ -2491,7 +2529,7 @@ class UltronApp:
             log.error("NOVA isn't running: %s", "; ".join(problems) or "no server")
             self.set_state("failed")
             self.notify(
-                (problems[0] if problems else "The Ultron server isn't running")
+                (problems[0] if problems else "The NOVA server isn't running")
                 + ". Details are in desktop.log."
             )
             return
@@ -2499,6 +2537,11 @@ class UltronApp:
             self.notify(". ".join(problems) + ".")
         # Online as soon as the brain answers; the voice models keep loading in the background.
         self.set_state("idle")
+        # NOVA: he comes back from school and NOVA says what it did while he was gone,
+        # in its own words, from what it actually recorded. Nothing to say means silence.
+        threading.Thread(
+            target=self._welcome_back, daemon=True, name="nova-welcome"
+        ).start()
         threading.Thread(target=self._events, daemon=True, name="ultron-events").start()
         threading.Thread(target=self.ears.run, daemon=True, name="ultron-ears").start()
         PushToTalk(self).start()

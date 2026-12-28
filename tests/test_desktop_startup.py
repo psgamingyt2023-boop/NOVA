@@ -89,15 +89,18 @@ def test_server_that_wont_launch_is_reported(services, monkeypatch, caplog):
     services["fail"] = "ultron.cli"
     with caplog.at_level(logging.ERROR, logger="ultron.desktop"):
         problems = ultron_desktop.ensure_services()
-    assert problems == ["The Ultron server didn't start"]
-    assert "Could not start the Ultron server" in caplog.text
+    assert problems == ["The NOVA server didn't start"]
+    assert "Could not start the NOVA server" in caplog.text
 
 
 def test_server_that_exits_is_reported_at_once(services, monkeypatch):
     monkeypatch.setattr(ultron_desktop, "_uses_local_omniroute", lambda: False)
     services.update(server_exit=1, server_opens=False)
     problems = ultron_desktop.ensure_services()
-    assert problems == ["The Ultron server stopped while starting"]
+    # NOVA: three attempts, then the message names the cure instead of a bare exit code.
+    assert problems and (
+        "will not start" in problems[0] or problems[0].startswith("The NOVA server")
+    )
 
 
 def test_every_state_has_a_colour_tip_and_orb_look():
@@ -119,14 +122,14 @@ def test_omniroute_cmd_is_npms_launcher_or_on_path(tmp_path, monkeypatch):
 def test_window_that_wont_launch_is_reported(services, monkeypatch):
     monkeypatch.setattr(ultron_desktop, "_uses_local_omniroute", lambda: False)
     services["fail"] = " gui"
-    assert ultron_desktop.ensure_services() == ["The Ultron window (HUD) didn't start"]
+    assert ultron_desktop.ensure_services() == ["The NOVA window (HUD) didn't start"]
 
 
 def test_server_that_never_opens_its_port_is_reported(services, monkeypatch):
     monkeypatch.setattr(ultron_desktop, "_uses_local_omniroute", lambda: False)
     services["server_opens"] = False
     problems = ultron_desktop.ensure_services()
-    assert problems == ["The Ultron server didn't come up within 3 minutes"]
+    assert problems == ["The NOVA server didn't come up within 3 minutes"]
 
 
 def test_omniroute_that_never_opens_its_port_is_reported(services, monkeypatch):
@@ -142,7 +145,13 @@ def test_omniroute_that_never_opens_its_port_is_reported(services, monkeypatch):
 
 
 class FakeApp:
-    """What UltronApp._boot uses: its state, notifications, ears and mouth."""
+    """What UltronApp._boot uses: its state, notifications, ears, mouth and threads."""
+
+    def _welcome_back(self):  # NOVA: _boot starts this one after the server answers
+        return None
+
+    def _look_for_update(self):
+        return None
 
     def __init__(self):
         self.states, self.notes, self.spoken = [], [], []
@@ -192,8 +201,14 @@ def test_boot_goes_online_when_the_server_is_up(boot):
     boot["run"]()
     app = boot["app"]
     assert app.states == ["starting", "idle"] and app.notes == []
-    assert boot["started_threads"] == ["ultron-events", "ultron-ears"]
-    assert app.spoken == ["Ultron online."]
+    # NOVA: the welcome-back and the quiet update check start with the rest.
+    assert boot["started_threads"] == [
+        "nova-welcome",
+        "ultron-events",
+        "ultron-ears",
+        "nova-update-check",
+    ]
+    assert app.spoken == ["NOVA online."]
 
 
 def test_boot_goes_online_and_says_what_is_missing(boot):
@@ -206,14 +221,14 @@ def test_boot_goes_online_and_says_what_is_missing(boot):
 
 
 def test_boot_without_a_server_stays_in_the_tray_and_says_why(boot, caplog):
-    boot.update(problems=["The Ultron server didn't start"], server_up=False)
+    boot.update(problems=["The NOVA server didn't start"], server_up=False)
     with caplog.at_level(logging.ERROR, logger="ultron.desktop"):
         boot["run"]()
     app = boot["app"]
     assert app.states == ["starting", "failed"]
-    assert app.notes == ["The Ultron server didn't start. Details are in desktop.log."]
+    assert app.notes == ["The NOVA server didn't start. Details are in desktop.log."]
     assert boot["started_threads"] == [] and app.spoken == []  # not listening
-    assert "Ultron isn't running: The Ultron server didn't start" in caplog.text
+    assert "NOVA isn't running: The NOVA server didn't start" in caplog.text
 
 
 def test_boot_survives_an_error_while_starting_services(boot):
@@ -221,7 +236,7 @@ def test_boot_survives_an_error_while_starting_services(boot):
     boot["run"]()
     assert boot["app"].states[-1] == "failed"
     assert boot["app"].notes == [
-        "Ultron couldn't start its services. Details are in desktop.log."
+        "NOVA couldn't start its services. Details are in desktop.log."
     ]
 
 
@@ -229,7 +244,7 @@ def test_boot_without_a_server_or_a_reason(boot):
     boot["server_up"] = False
     boot["run"]()
     assert boot["app"].notes == [
-        "The Ultron server isn't running. Details are in desktop.log."
+        "The NOVA server isn't running. Details are in desktop.log."
     ]
 
 

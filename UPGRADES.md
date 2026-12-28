@@ -147,3 +147,24 @@ looks. Numbered in the order they landed; nothing is added to make a number.
 61. The three lines the enrollment window asks him to read say "Nova", not "Ultron".
 62. The registration guard has tests: a recycled PID, a dead PID, a live NOVA server, a
     stale record and a real second server are all held to the behaviour fixed in 58-60.
+
+## Round 5 - the day he was at school
+
+63. The floating cursor is on screen for every PC action, not only inside Pilot mode:
+    it glides to the target, shows the click ripple, counts what it typed, and stays
+    red where it meant to click when an action fails. Always-on-top, never takes focus,
+    gone when the action is done.
+64. Long multi-step work is a job: the plan is written down before anything runs, the
+    steps run in order, a failure stops the job and says which step, progress is
+    spoken, the record is on disk so the window can close, and a job interrupted by a
+    restart is reported as interrupted instead of forgotten.
+65. The window shows the running job and its step, with a Stop button; Settings > Jobs
+    lists recent jobs with what each one did.
+66. The orb is drawn here, not copied: idle breathes, hearing sends out two rings,
+    thinking orbits a comet, speaking is a five-bar envelope, acting sweeps a progress
+    arc with a bright head, error is a broken ring.
+67. A running job puts the orb in acting and the tray says which step.
+68. Welcome back: after two hours away, NOVA says what it actually did in two sentences.
+69. The cost comparison panel is gone from the side panel too, and the interface no
+    longer calls itself Ultron.
+70. A test suite for the classes of fault we have shipped.

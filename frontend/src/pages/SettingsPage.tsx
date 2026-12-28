@@ -383,6 +383,16 @@ export function SettingsPage() {
     log_tail: string;
   } | null>(null);
   const [updateMsg, setUpdateMsg] = useState('');
+  const [jobList, setJobList] = useState<
+    { id: string; title: string; status: string; current: number; total: number; done_count: number; note: string }[]
+  >([]);
+
+  const loadJobs = useCallback(() => {
+    fetch('/v1/ultron/jobs')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => d && setJobList(d.jobs || []))
+      .catch(() => {});
+  }, []);
 
   const loadUpdate = useCallback(() => {
     fetch('/v1/ultron/update')
@@ -394,7 +404,8 @@ export function SettingsPage() {
   useEffect(() => {
     loadUpdate();
     loadMic();
-  }, [loadUpdate, loadMic]);
+    loadJobs();
+  }, [loadUpdate, loadMic, loadJobs]);
 
   useEffect(() => {
     fetch('/v1/ultron/voice')
@@ -831,6 +842,34 @@ export function SettingsPage() {
             <p className="text-xs px-3 pb-2" style={{ color: 'var(--color-text-secondary)' }}>
               {micMsg || voiceMsg || 'The voiceprint is stored on this PC only, in ~/.openjarvis/voiceid/.'}
             </p>
+          </Section>
+
+          {/* NOVA: what NOVA has been doing on its own */}
+          <Section title="Jobs">
+            <SettingRow
+              label="Multi-step work"
+              description={
+                jobList.length
+                  ? `${jobList.length} recent job${jobList.length === 1 ? '' : 's'}. Each one is a plan NOVA runs step by step, in the background.`
+                  : 'Nothing yet. Ask for something with several steps and it runs as a job you can watch.'
+              }
+            >
+              <button
+                onClick={loadJobs}
+                className="text-sm px-3 py-1.5 rounded-lg"
+                style={{ background: 'var(--color-bg-secondary)', color: 'var(--color-text)', border: '1px solid var(--color-border)' }}
+              >
+                Refresh
+              </button>
+            </SettingRow>
+            {jobList.slice(0, 5).map((j) => (
+              <div key={j.id} className="px-3 pb-2 text-xs" style={{ color: 'var(--color-text-secondary)' }}>
+                <span style={{ color: 'var(--color-text)' }}>{j.title}</span>
+                {' · '}
+                {j.status === 'running' ? `step ${j.current} of ${j.total}` : `${j.done_count}/${j.total} · ${j.status}`}
+                {j.note ? ` · ${j.note}` : ''}
+              </div>
+            ))}
           </Section>
 
           {/* NOVA: the updater, visible and checkable from Settings */}

@@ -1,0 +1,256 @@
+"""Guards against the classes of fault NOVA has actually shipped and been bitten by.
+
+Every test here stands for a real failure on his machine, not a style preference:
+
+1. the interface told him to open a terminal, in a windowed app with no terminal;
+2. a page called itself "Ultron" after he named it NOVA;
+3. the app claimed a source it was not using ("bundled Ollama default");
+4. a build could be served from a cached page, so an update looked like nothing;
+5. something could exit non-zero at startup with no readable reason;
+6. a key existed and the failure was swallowed into a silent local fallback;
+7. a multi-step job could claim work it did not do.
+
+They are static where a static check is honest (text in the bundle) and behavioural
+where only behaviour can prove it (jobs, fallbacks, version reporting).
+"""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+FRONTEND = ROOT / "frontend" / "src"
+BUNDLE = ROOT / "src" / "ultron" / "server" / "static" / "assets"
+
+BANNED_IN_UI = [
+    "uv sync",
+    "docker compose",
+    "Start NOVA.cmd",
+    "ollama pull",
+    "ngrok http",
+    "tailscale serve",
+    "in your terminal",
+    "Open a terminal",
+    "Bundled Ollama",
+    "cost comparison",
+]
+
+
+def _ui_sources() -> list[Path]:
+    return [
+        p
+        for p in FRONTEND.rglob("*")
+        if p.suffix in (".tsx", ".ts") and "node_modules" not in p.parts
+    ]
+
+
+def _code_only(path: Path) -> str:
+    """The file without comment lines: what renders, not what explains."""
+    keep = []
+    in_block = False
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        stripped = line.strip()
+        if in_block:
+            if "*/" in stripped:
+                in_block = False
+            continue
+        if stripped.startswith("/*"):
+            in_block = "*/" not in stripped
+            continue
+        if stripped.startswith(("//", "*")):
+            continue
+        keep.append(line)
+    text = "\n".join(keep)
+    return re.sub(r"\{/\*.*?\*/\}", "", text, flags=re.S)
+
+
+def test_the_interface_never_tells_him_to_open_a_terminal():
+    """He uses a windowed app. A command to type is a dead end, not an instruction."""
+    offenders = []
+    for path in _ui_sources():
+        if path.name.endswith((".test.ts", ".test.tsx")):
+            continue  # a test that checks the old wording is allowed to name it
+        text = _code_only(path)
+        for phrase in BANNED_IN_UI:
+            if phrase.lower() in text.lower():
+                offenders.append(f"{path.relative_to(ROOT)}: {phrase}")
+    assert not offenders, "terminal/obsolete instructions in the interface:\n" + "\n".join(
+        offenders
+    )
+
+
+def test_the_built_bundle_carries_none_of_them_either():
+    """The source can be clean and the bundle stale; the bundle is what he sees."""
+    if not BUNDLE.is_dir():
+        return  # a checkout without a frontend build: nothing to inspect
+    offenders = []
+    for path in BUNDLE.glob("*.js"):
+        text = path.read_text(encoding="utf-8", errors="replace")
+        for phrase in BANNED_IN_UI:
+            if phrase.lower() in text.lower():
+                offenders.append(f"{path.name}: {phrase}")
+    assert not offenders, "obsolete instructions in the built bundle:\n" + "\n".join(offenders)
+
+
+def test_the_interface_does_not_call_itself_ultron():
+    """He named it NOVA. The upstream name is only allowed where it is credited."""
+    # Identifiers may keep the upstream name (UltronPage is a component, X-Ultron-Phone
+    # is a header). What must not happen is the app calling itself Ultron in words.
+    pattern = re.compile(r"\bUltron\b(?!\w)")
+    allowed = ("OpenUltron", "openultron", "codeWithNitish01", "Open Ultron", "X-Ultron-")
+    offenders = []
+    for path in _ui_sources():
+        if path.name.endswith((".test.ts", ".test.tsx")):
+            continue
+        for number, line in enumerate(_code_only(path).splitlines(), 1):
+            if not pattern.search(line):
+                continue
+            if any(a in line for a in allowed):
+                continue
+            if "import " in line or " from " in line:
+                continue
+            offenders.append(f"{path.relative_to(ROOT)}:{number}: {line.strip()[:90]}")
+    assert not offenders, "the interface still says Ultron:\n" + "\n".join(offenders)
+
+
+def test_the_window_can_tell_it_is_showing_an_old_page():
+    """A cached page must be visible, not invisible: both versions are reported."""
+    source = (ROOT / "src" / "ultron" / "server" / "ultron_brain.py").read_text(
+        encoding="utf-8"
+    )
+    assert '"desktop"' in source, "the version route must report the app's own build"
+    assert "desktop-version" in source, "the app must publish the build it is running"
+    chat = (FRONTEND / "components" / "Chat" / "ChatArea.tsx").read_text(encoding="utf-8")
+    assert "buildStale" in chat, "the window must notice a version disagreement"
+    assert "reopen NOVA" in chat, "and say what to do about it"
+
+
+def test_a_startup_failure_has_a_place_to_land():
+    """No console, so the reason must reach a file and a window."""
+    desktop = (ROOT / "src" / "ultron" / "ultron_desktop.py").read_text(encoding="utf-8")
+    assert "def fatal(" in desktop, "a fatal startup path must exist"
+    assert "startup-error.txt" in desktop, "and leave the traceback somewhere readable"
+    entry = (ROOT / "backend" / "nova_server.py").read_text(encoding="utf-8")
+    assert "server-crash.log" in entry, "the frozen server must log its own death"
+    assert "faulthandler" in entry
+
+
+def test_a_key_that_fails_is_said_out_loud():
+    """A silent drop to a local model that may not exist is the failure he hated."""
+    source = (ROOT / "src" / "ultron" / "server" / "ultron_brain.py").read_text(
+        encoding="utf-8"
+    )
+    assert "def _fallback_note(" in source
+    assert "didn't answer" in source
+    assert "Answering with the small local model instead" in source
+
+
+# -- jobs: behaviour, not text ---------------------------------------------------------
+
+
+def test_a_job_runs_its_steps_in_order_and_stops_at_the_first_failure(tmp_path):
+    from ultron.server import jobs
+
+    jobs.configure(tmp_path / "jobs.json")
+    ran: list[str] = []
+
+    def runner(text: str, n: int, total: int):
+        ran.append(text)
+        if text == "step two":
+            return False, "the button was not there"
+        return True, f"did {text}"
+
+    job = jobs.create("a real job", ["step one", "step two", "step three"])
+    thread = jobs.start(job, runner, speak=False)
+    thread.join(timeout=5)
+
+    assert ran == ["step one", "step two"], "nothing after a failure may run"
+    assert job.status == jobs.FAILED
+    assert job.steps[0].status == jobs.DONE
+    assert job.steps[1].status == jobs.FAILED
+    assert job.steps[2].status == jobs.PENDING
+    assert "the button was not there" in job.note
+    assert "step 2" in job.line()
+
+
+def test_a_job_that_finishes_says_so_and_survives_a_restart(tmp_path):
+    from ultron.server import jobs
+
+    store = tmp_path / "jobs.json"
+    jobs.configure(store)
+
+    def runner(text: str, n: int, total: int):
+        return True, "done"
+
+    job = jobs.create("small job", ["a", "b"])
+    jobs.start(job, runner, speak=False).join(timeout=5)
+    assert job.status == jobs.DONE
+
+    jobs.JOBS.clear()
+    jobs.configure(store)  # the same file, as after a restart
+    again = jobs.get(job.id)
+    assert again is not None and again.status == jobs.DONE
+    assert again.as_dict()["done_count"] == 2
+
+
+def test_a_job_running_when_nova_stopped_is_reported_as_interrupted(tmp_path):
+    from ultron.server import jobs
+
+    store = tmp_path / "jobs.json"
+    jobs.configure(store)
+    job = jobs.create("long job", ["a", "b", "c"])
+    job.status = jobs.RUNNING
+    job.steps[0].status = jobs.DONE
+    job.steps[1].status = jobs.RUNNING
+    jobs._persist()
+
+    jobs.JOBS.clear()
+    jobs.configure(store)
+    again = jobs.get(job.id)
+    assert again is not None and again.status == jobs.INTERRUPTED
+    assert again.steps[1].status == jobs.INTERRUPTED
+    assert "interrupted" in again.line()
+
+
+# -- the welcome back: never invent activity ------------------------------------------
+
+
+def test_the_greeting_stays_silent_when_nothing_happened(tmp_path, monkeypatch):
+    from ultron.server import jobs, welcome_back
+
+    jobs.configure(tmp_path / "jobs.json")
+    monkeypatch.setattr(welcome_back, "_facts_since", lambda when: {
+        "jobs_finished": [],
+        "jobs_unfinished": [],
+        "actions": [],
+        "count": 0,
+    })
+    assert welcome_back.compose(0.0) == "", "silence beats invented activity"
+
+
+def test_the_greeting_says_what_actually_happened(tmp_path, monkeypatch):
+    from ultron.server import jobs, welcome_back
+
+    jobs.configure(tmp_path / "jobs.json")
+    monkeypatch.setattr(
+        welcome_back,
+        "_facts_since",
+        lambda when: {
+            "jobs_finished": ["research job"],
+            "jobs_unfinished": ["long job: step 2 of 5"],
+            "actions": [],
+            "count": 1,
+        },
+    )
+
+    def no_brain(*_a, **_k):
+        raise RuntimeError("no brain")  # the template path, which must also be true
+
+    monkeypatch.setattr(welcome_back, "compose", welcome_back.compose)
+    import ultron.server.ultron_brain as brain
+
+    monkeypatch.setattr(brain, "_chat", no_brain)
+    text = welcome_back.compose(0.0)
+    assert "research job" in text
+    assert len(text) < 400

@@ -67,10 +67,15 @@ def _visible() -> bool:
     from ultron.server import pilot_mode
 
     c = dc.CURSOR
-    return (
-        pilot_mode.STATE["on"]
-        and not c["hidden"]
-        and (pilot_mode._RUN.locked() or time.time() < c["linger"])
+    if c["hidden"]:
+        return False
+    # NOVA: an ordinary click or keystroke asks for the overlay by setting show_until.
+    # Before this the floating cursor existed only inside Pilot mode, so everything NOVA
+    # did to the PC happened with no hand on screen.
+    if time.time() < float(c.get("show_until") or 0.0):
+        return True
+    return pilot_mode.STATE["on"] and (
+        pilot_mode._RUN.locked() or time.time() < c["linger"]
     )
 
 

@@ -143,6 +143,27 @@ export function ChatArea() {
   }, []);
   const buildStale = !!build.version && !!build.desktop && build.version !== build.desktop;
 
+  // NOVA: a long job runs in the background; the window says where it is and can stop it.
+  const [job, setJob] = useState<{ id: string; title: string; current: number; total: number } | null>(null);
+  useEffect(() => {
+    let alive = true;
+    const tick = () =>
+      fetch('/v1/ultron/jobs')
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => {
+          if (!alive) return;
+          const a = d?.active;
+          setJob(a ? { id: a.id, title: a.title, current: a.current, total: a.total } : null);
+        })
+        .catch(() => {});
+    tick();
+    const timer = setInterval(tick, 4000);
+    return () => {
+      alive = false;
+      clearInterval(timer);
+    };
+  }, []);
+
   const isEmpty = messages.length === 0 && !isCurrentChatStreaming;
 
   const PanelIcon = systemPanelOpen ? PanelRightClose : PanelRightOpen;
@@ -169,6 +190,25 @@ export function ChatArea() {
           <PanelIcon size={16} />
         </button>
       </div>
+
+      {/* NOVA: the job, its step, and the way to stop it */}
+      {job && (
+        <div
+          className="mx-4 mb-2 flex items-center gap-3 px-4 py-2 rounded-lg text-xs shrink-0"
+          style={{ background: 'var(--color-accent-subtle)', border: '1px solid var(--color-border)' }}
+        >
+          <span style={{ color: 'var(--color-text-secondary)', flex: 1 }}>
+            {job.title}: step {job.current} of {job.total}
+          </span>
+          <button
+            onClick={() => void fetch(`/v1/ultron/jobs/${job.id}/stop`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }).catch(() => {})}
+            className="px-2 py-1 rounded cursor-pointer"
+            style={{ background: 'transparent', color: 'var(--color-text-tertiary)', border: '1px solid var(--color-border)' }}
+          >
+            Stop
+          </button>
+        </div>
+      )}
 
       {/* NOVA: no key means no brain. Say it where he is looking, with the way out. */}
       {brain && !brain.has_key && (
