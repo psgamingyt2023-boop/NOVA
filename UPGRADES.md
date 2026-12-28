@@ -193,3 +193,6 @@ looks. Numbered in the order they landed; nothing is added to make a number.
     cache is bounded, so growing costs neither a freeze nor 100 MB of frames.
 81. A job that stopped can be picked up from the tray, not only from Settings, and the
     PC check carries the last lines of both logs so a "no" explains itself.
+82. Releases no longer fight over "latest": six tags building at once made one release
+    call fail (v1.2.4 uploaded its assets and never published). Nothing reads "latest" -
+    the updater reads the release list and compares versions - so it is off.

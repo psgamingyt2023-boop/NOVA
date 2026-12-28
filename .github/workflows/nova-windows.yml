@@ -235,4 +235,8 @@ jobs:
           fail_on_unmatched_files: false
           draft: false
           prerelease: false
-          make_latest: true
+          # NOVA: false, because several tags build at once and only one release can be
+          # "latest". Claiming it from six runs at the same moment made the release call
+          # fail on one of them (v1.2.4 uploaded its assets and never published). Nothing
+          # reads "latest": the app's updater reads the release list and compares versions.
+          make_latest: false
