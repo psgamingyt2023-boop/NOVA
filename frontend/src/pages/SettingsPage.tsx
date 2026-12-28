@@ -466,7 +466,10 @@ export function SettingsPage() {
     loadUpdate();
     loadMic();
     loadJobs();
-  }, [loadUpdate, loadMic, loadJobs]);
+    // NOVA: the last check is worth seeing without pressing anything; "not run yet" is
+    // information too, and an empty box read as a broken section.
+    loadPcReport();
+  }, [loadUpdate, loadMic, loadJobs, loadPcReport]);
 
   // NOVA: while a job is running the list has to move by itself; a stale "step 1 of 5"
   // is what makes a long job look stuck.

@@ -79,7 +79,13 @@ class Job:
         if self.status == RUNNING:
             return f"{self.title}: step {self.current} of {total}"
         if self.status == DONE:
-            return f"{self.title}: finished, {total} steps"
+            took = max(0.0, (self.updated or 0.0) - (self.created or 0.0))
+            how = (
+                ""
+                if took < 1
+                else f" in {int(took)}s" if took < 90 else f" in {round(took / 60)} min"
+            )
+            return f"{self.title}: finished, {total} steps{how}"
         if self.status == FAILED:
             failed = next((s for s in self.steps if s.status == FAILED), None)
             which = f"step {failed.n} ({failed.text})" if failed else "a step"
