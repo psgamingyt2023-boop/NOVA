@@ -219,3 +219,4 @@ looks. Numbered in the order they landed; nothing is added to make a number.
     the jobs list.
 93. The welcome back lands as a notification as well as speech, so it is not lost with the
     sound off.
+94. "What did you do today" also lists the PC actions it took, with the lookups left out.

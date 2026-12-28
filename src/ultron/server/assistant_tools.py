@@ -719,11 +719,26 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
                 (int(since),),
             ).fetchall()
             fired = [str(r[0]) for r in rows]
+        # The PC actions it took, from the same log the safety layer writes. Boring lookups
+        # are left out: "I read the screen eleven times" is not an answer to what it did.
+        actions: list[str] = []
+        try:
+            from ultron.server.ultron_safety import recent_actions
+
+            boring = {"read_screen", "get_weather", "web_search", "desktop_keys", "ask_model"}
+            actions = [
+                f"{a.get('tool')}: {str(a.get('result') or '')[:80]}"
+                for a in recent_actions(200)
+                if float(a.get("ts") or 0) >= since and a.get("tool") not in boring
+            ][:10]
+        except Exception:  # noqa: BLE001 - no action log is not a failure
+            logger.debug("No action log for what_i_did", exc_info=True)
         return {
             "hours": hours,
             "jobs_finished": done,
             "jobs_open": open_jobs,
             "reminders_fired": fired,
+            "actions": actions,
             "note": "Empty lists mean nothing happened; say so plainly rather than padding.",
         }
 
