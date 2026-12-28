@@ -401,6 +401,7 @@ export function SettingsPage() {
   const [pcAt, setPcAt] = useState(0);
   const [pcBusy, setPcBusy] = useState(false);
   const [pcCopied, setPcCopied] = useState(false);
+  const [pcNoAnswer, setPcNoAnswer] = useState(false);
 
   const loadPcReport = useCallback(() => {
     fetch('/v1/ultron/pc-check')
@@ -416,6 +417,7 @@ export function SettingsPage() {
 
   const runPcCheck = useCallback(async () => {
     setPcBusy(true);
+    setPcNoAnswer(false);
     const asked = Date.now() / 1000;
     await fetch('/v1/ultron/pc-check', {
       method: 'POST',
@@ -436,6 +438,7 @@ export function SettingsPage() {
       }
     }
     setPcBusy(false);
+    setPcNoAnswer(true);
     loadPcReport();
   }, [loadPcReport]);
 
@@ -977,6 +980,14 @@ export function SettingsPage() {
               >
                 {pcReport}
               </pre>
+            )}
+            {pcNoAnswer && (
+              // NOVA: an old report sitting there while nothing answers would read as a
+              // fresh one. Say plainly that the app did not answer.
+              <p className="text-xs px-3 pb-2" style={{ color: 'var(--color-text-secondary)' }}>
+                NOVA's app did not answer. It has to be running for this check: open it from
+                the tray and try again.
+              </p>
             )}
             {pcBusy && !pcReport && (
               <p className="text-xs px-3 pb-2" style={{ color: 'var(--color-text-secondary)' }}>

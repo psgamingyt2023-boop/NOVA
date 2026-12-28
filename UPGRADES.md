@@ -205,3 +205,5 @@ looks. Numbered in the order they landed; nothing is added to make a number.
     send it.
 86. Every "no" in the PC check carries what to do about it on the next line, so the report
     is useful to him and not only to whoever reads the file.
+87. If the app does not answer the Settings check, Settings says so instead of leaving an
+    old report looking like a fresh one.
