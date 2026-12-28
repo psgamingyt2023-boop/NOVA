@@ -211,3 +211,5 @@ looks. Numbered in the order they landed; nothing is added to make a number.
     so a report says which NOVA it came from.
 89. After an update NOVA checks this PC by itself, once per installed build, writes the
     report, and says something only when a line says no.
+90. The after-update check waits for the server to settle and asks again before calling a
+    server-shaped check a failure, so a slow start is not reported as a broken update.

@@ -375,6 +375,8 @@ def test_an_update_checks_itself_once_and_speaks_only_when_something_is_off(tmp_
         lambda app=None: ["server answering: yes", "microphone: no - OSError"],
     )
     monkeypatch.setattr(desktop, "save_settings", lambda _s: None)
+    # The real method waits for the server to settle; the test does not need to.
+    monkeypatch.setattr(desktop.time, "sleep", lambda _s: None)
 
     said: list[str] = []
 
@@ -401,6 +403,7 @@ def test_a_clean_update_says_nothing_at_all(tmp_path, monkeypatch):
     monkeypatch.setattr(desktop, "installed_build", lambda: ("v9.9.9", "/x/BUILD.txt"))
     monkeypatch.setattr(desktop, "pc_report", lambda app=None: ["server answering: yes"])
     monkeypatch.setattr(desktop, "save_settings", lambda _s: None)
+    monkeypatch.setattr(desktop.time, "sleep", lambda _s: None)
 
     said: list[str] = []
 

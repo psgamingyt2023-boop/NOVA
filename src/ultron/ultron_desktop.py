@@ -2325,7 +2325,14 @@ class UltronApp:
             tag, _ = installed_build()
             if not tag or tag == str(self.s.get("checked_build") or ""):
                 return
+            # The server has just started: give it a moment, and if a server-shaped check
+            # says no, ask once more before telling him something is broken.
+            time.sleep(8)
             lines = pc_report(self)
+            server_shaped = ("server answering", "window page", "brain answering")
+            if any(ln.startswith(server_shaped) and ": no" in ln for ln in lines):
+                time.sleep(6)
+                lines = pc_report(self)
             try:
                 (HOME_DIR / "pc-check.txt").write_text(
                     "\n".join(lines) + "\n", encoding="utf-8"
