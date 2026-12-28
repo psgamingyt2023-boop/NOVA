@@ -40,17 +40,23 @@ canvas.style.height = CSS + 'px';
 const ctx = canvas.getContext('2d');
 ctx.scale(dpr, dpr);
 
-const RED = [255, 44, 34];
+const RED = [255, 70, 40];        // speaking: warm, the only warm red
+const TEAL = [40, 170, 200];      // idle: cool and calm
+const CYAN = [40, 225, 235];      // hearing: unmistakable
+const GOLD = [255, 178, 40];      // thinking: amber gold
+const GREEN = [60, 210, 120];     // acting
+const PINK = [210, 40, 210];      // error
 const AMBER = [255, 150, 30];
 const MAGENTA = [176, 8, 196];
 
+// One hue family per state, so the state is readable across a room at 34 px.
 const STATES = {
-  idle:     { accent: RED,     core: 0.30, glow: 0.55, ring: 0.55, spin: 0.05, breathe: 0.06 },
-  hearing:  { accent: RED,     core: 0.34, glow: 0.75, ring: 0.85, spin: 0.00, breathe: 0.03 },
-  thinking: { accent: AMBER,   core: 0.26, glow: 0.50, ring: 0.35, spin: 0.60, breathe: 0.02 },
-  speaking: { accent: RED,     core: 0.36, glow: 1.00, ring: 0.45, spin: 0.00, breathe: 0.10 },
-  acting:   { accent: AMBER,   core: 0.24, glow: 0.60, ring: 0.50, spin: 0.90, breathe: 0.02 },
-  error:    { accent: MAGENTA, core: 0.22, glow: 0.35, ring: 0.40, spin: 0.00, breathe: 0.02 },
+  idle:     { accent: TEAL,  breathe: 0.06 },
+  hearing:  { accent: CYAN,  breathe: 0.03 },
+  thinking: { accent: GOLD,  breathe: 0.02 },
+  speaking: { accent: RED,   breathe: 0.10 },
+  acting:   { accent: GREEN, breathe: 0.02 },
+  error:    { accent: PINK,  breathe: 0.02 },
 };
 
 /* Cheap value noise: smooth in time, cheap enough for every frame. */
@@ -76,35 +82,35 @@ function drawBody(accent, r, level, t, heat) {
   ctx.fillStyle = spill;
   ctx.beginPath(); ctx.arc(cx, cy, r * 1.45, 0, Math.PI * 2); ctx.fill();
 
-  // 2. the body: core bright, falloff soft, edge brighter than the middle (a rim)
+  // 2. the body: saturated throughout, brightest at the rim, never blown to white
   const body = ctx.createRadialGradient(cx, cy, 0, cx, cy, r);
-  body.addColorStop(0.00, 'rgba(255,244,238,' + (0.95 * heat) + ')');
-  body.addColorStop(0.18, rgba(accent, 0.95 * heat));
-  body.addColorStop(0.55, rgba(accent, 0.55 * heat));
-  body.addColorStop(0.86, rgba(accent, 0.80 * heat));
-  body.addColorStop(1.00, rgba(accent, 0.05 * heat));
+  body.addColorStop(0.00, rgba(accent, 0.85 * heat));
+  body.addColorStop(0.42, rgba(accent, 0.62 * heat));
+  body.addColorStop(0.80, rgba(accent, 0.92 * heat));
+  body.addColorStop(1.00, rgba(accent, 0.10 * heat));
   ctx.fillStyle = body;
   ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.fill();
 
-  // 3. turbulence inside the body: small bright cells that drift on their own
-  const cells = 26;
+  // 3. fluid inside the body: few, large, soft cells - motion, not noise
+  const cells = 9;
   for (let i = 0; i < cells; i++) {
-    const a = (i / cells) * Math.PI * 2 + t * 0.6;
-    const rad = r * (0.15 + 0.75 * smoothNoise(i * 1.7, t * 1.3, t * 0.7));
+    const a = (i / cells) * Math.PI * 2 + t * 0.5;
+    const rad = r * (0.10 + 0.55 * smoothNoise(i * 1.7, t * 0.9, t * 0.5));
     const x = cx + Math.cos(a) * rad;
     const y = cy + Math.sin(a) * rad;
-    const rr = r * (0.06 + 0.10 * level) * (0.6 + smoothNoise(i, 3.1, t));
-    const g = ctx.createRadialGradient(x, y, 0, x, y, rr * 2.2);
-    g.addColorStop(0, 'rgba(255,240,230,' + (0.30 * heat) + ')');
+    const rr = r * (0.34 + 0.20 * level);
+    const g = ctx.createRadialGradient(x, y, 0, x, y, rr);
+    g.addColorStop(0, rgba(accent, 0.30 * heat));
     g.addColorStop(1, rgba(accent, 0));
     ctx.fillStyle = g;
-    ctx.beginPath(); ctx.arc(x, y, rr * 2.2, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(x, y, rr, 0, Math.PI * 2); ctx.fill();
   }
   ctx.globalCompositeOperation = 'source-over';
 }
 
 function ringShape(accent, r, alpha, width) {
   const cx = CSS / 2, cy = CSS / 2;
+  r = Math.min(r, CSS / 2 - width);  // a ring that leaves the canvas reads as a square
   ctx.globalCompositeOperation = 'lighter';
   ctx.strokeStyle = rgba(accent, alpha);
   ctx.lineWidth = width;
@@ -150,8 +156,8 @@ function draw(t) {
     for (const k of [0, 0.5]) {
       const phase = ((t * 0.9 + k) % 1);
       const grow = MORPH < 1 ? MORPH : 1;
-      ringShape(accent, r * (1.05 + 0.95 * phase * grow), 0.75 * (1 - phase) ** 0.7 * grow,
-                Math.max(2, CSS * 0.026));
+      ringShape(accent, r * (1.05 + 1.35 * phase * grow), 0.95 * (1 - phase) ** 0.5 * grow,
+                Math.max(2.5, CSS * 0.045));
     }
   }
   if (STATE === 'thinking' || (MORPH < 1 && prev === STATES.thinking)) {
@@ -163,30 +169,29 @@ function draw(t) {
     }
   }
   if (STATE === 'speaking') {
-    // six tapered flames around the ring, driven by the real level, not a fixed loop
-    for (let k = 0; k < 6; k++) {
-      const a = -Math.PI / 2 + k * (Math.PI * 2 / 6);
-      const env = 0.30 + 0.70 * Math.abs(Math.sin(t * 7 + k * 1.1)) * (0.35 + level);
-      const r0 = r * 1.02, r1 = r * (1.12 + 0.42 * env);
-      const x0 = CSS / 2 + Math.cos(a) * r0, y0 = CSS / 2 + Math.sin(a) * r0;
-      const x1 = CSS / 2 + Math.cos(a) * r1, y1 = CSS / 2 + Math.sin(a) * r1;
-      ctx.globalCompositeOperation = 'lighter';
-      const w = Math.max(3, CSS * 0.05);
-      const g = ctx.createLinearGradient(x0, y0, x1, y1);
-      g.addColorStop(0, rgba(accent, 0.75));
-      g.addColorStop(1, 'rgba(255,238,228,0.95)');
-      ctx.strokeStyle = g;
-      ctx.lineWidth = w;
-      ctx.lineCap = 'round';
-      ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
-      // a soft bloom on the tip so it reads as light, not as a line
-      const bloom = ctx.createRadialGradient(x1, y1, 0, x1, y1, w * 2.2);
-      bloom.addColorStop(0, 'rgba(255,240,232,' + (0.5 * env) + ')');
-      bloom.addColorStop(1, rgba(accent, 0));
-      ctx.fillStyle = bloom;
-      ctx.beginPath(); ctx.arc(x1, y1, w * 2.2, 0, Math.PI * 2); ctx.fill();
-      ctx.globalCompositeOperation = 'source-over';
+    // sound leaving the body: three rings pushing outward, driven by the real level
+    for (let k = 0; k < 3; k++) {
+      const phase = ((t * (0.9 + 0.5 * level) + k / 3) % 1);
+      const rr = r * (1.02 + 0.85 * phase);
+      const alpha = 0.85 * (1 - phase) * (0.55 + 0.45 * level);
+      const w = Math.max(2, CSS * 0.030) * (1 - 0.4 * phase);
+      ringShape(accent, rr, alpha, w);
     }
+    // and a waveform deformation of the body's own rim
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.strokeStyle = rgba(accent, 0.55 + 0.35 * level);
+    ctx.lineWidth = Math.max(1.5, CSS * 0.022);
+    ctx.beginPath();
+    for (let i = 0; i <= 72; i++) {
+      const a = (i / 72) * Math.PI * 2;
+      const wob = 1 + 0.06 * Math.sin(a * 6 + t * 9) * (0.4 + level);
+      const x = CSS / 2 + Math.cos(a) * r * wob;
+      const y = CSS / 2 + Math.sin(a) * r * wob;
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    }
+    ctx.closePath();
+    ctx.stroke();
+    ctx.globalCompositeOperation = 'source-over';
   }
   if (STATE === 'acting' || (MORPH < 1 && prev === STATES.acting)) {
     const sweep = ((t * 0.5) % 1) * Math.PI * 2;
