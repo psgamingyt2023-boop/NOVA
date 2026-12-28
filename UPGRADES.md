@@ -182,3 +182,6 @@ looks. Numbered in the order they landed; nothing is added to make a number.
     job" item that works without opening anything.
 76. The window's orb shows acting while a job runs on the PC, even when the chat is idle.
 77. The welcome back also names a reminder it fired for him and a note he told it to keep.
+78. "Check this PC" in the tray: it asks the server, the key, the microphone, the hook,
+    the window, the tray and the orb, writes the answers to pc-check.txt and opens it,
+    so what is broken on his machine is a file he can send rather than a guess.

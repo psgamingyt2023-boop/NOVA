@@ -2027,7 +2027,9 @@ class PushToTalk(threading.Thread):
                 "Push-to-talk could not install its keyboard hook (error %s)",
                 ctypes.get_last_error(),
             )
+            self.app.hook_ok = False
             return
+        self.app.hook_ok = True
         log.info("Push-to-talk ready")
         msg = wintypes.MSG()
         while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
@@ -2093,6 +2095,9 @@ class UltronApp:
         # listening loop records until it goes false, so releasing ends it at once.
         self.ptt_down = False
         self.ptt_wanted = False
+        # None until the hook tries: a check that reports "not tried" is honest, and a
+        # check that assumes success is how a broken key went unnoticed for days.
+        self.hook_ok: bool | None = None
         # NOVA: which build this is, in the tray, so "it still does not ask for the
         # key" can be settled by looking instead of guessing.
         from ultron import self_update
@@ -2214,6 +2219,32 @@ class UltronApp:
             return
         log.warning("Welcome back: %s", text)
         self.mouth.say(_persona(text))
+
+    def _check_pc(self) -> None:
+        """Run the check, put the report on screen, and say the one line that matters."""
+        try:
+            lines = pc_report(self)
+        except Exception:  # noqa: BLE001 - a check that crashes says so
+            log.exception("The PC check failed")
+            lines = ["The check itself failed. The desktop log has the reason."]
+        text = "\n".join(lines)
+        try:
+            (HOME_DIR / "pc-check.txt").write_text(text + "\n", encoding="utf-8")
+        except OSError:
+            log.warning("Could not write the PC check report", exc_info=True)
+        bad = [ln for ln in lines if ": no" in ln or ": not tried" in ln]
+        self.notify(
+            f"{len(lines) - len(bad)} checks look right"
+            + (f", {len(bad)} to look at" if bad else "")
+            + ". The report is on your screen."
+        )
+        try:
+            if IS_WIN:
+                os.startfile(HOME_DIR / "pc-check.txt")  # noqa: S606 - his own report
+            else:
+                subprocess.Popen(["xdg-open", str(HOME_DIR / "pc-check.txt")])  # noqa: S603,S607
+        except Exception:  # noqa: BLE001 - opening a text file is not worth a crash
+            log.debug("Could not open the report", exc_info=True)
 
     def _stop_job(self) -> None:
         """Stop the running job from the tray."""
@@ -2440,6 +2471,7 @@ class UltronApp:
                 lambda *_: self._stop_job(),
                 enabled=lambda _i: bool(getattr(self, "job_line", "")),
             ),
+            Item("Check this PC…", lambda *_: self._check_pc()),
             Item(
                 lambda _i: (
                     f"Update to {UPDATE['version']} available - click to install"
@@ -2796,6 +2828,74 @@ def _main() -> None:
     except Exception:
         log.exception("NOVA desktop crashed")
         raise
+
+
+def pc_report(app: "UltronApp | None" = None) -> list[str]:
+    """What works on this PC, in plain lines, from things actually tried here.
+
+    NOVA: every claim we could not verify from the build machine - the microphone, the
+    key, the window, the hook - is a question he would otherwise have to answer by
+    noticing something missing. So this asks each one and writes down the answer.
+    """
+    lines: list[str] = []
+
+    def add(what: str, ok: bool | None, detail: str = "") -> None:
+        word = "yes" if ok else ("no" if ok is False else "not tried")
+        lines.append(f"{what}: {word}" + (f" - {detail}" if detail else ""))
+
+    from ultron import self_update
+
+    lines.append(f"NOVA {self_update.current_version()} on this PC")
+    lines.append(f"install folder: {Path(sys.executable).resolve().parent}")
+    lines.append(f"NOVA's own folder: {HOME_DIR}")
+
+    # The server, and whether it is really ours rather than his old install.
+    try:
+        d = httpx.get(f"{API}/v1/version", timeout=3).json()
+        ours = str(d.get("product", "")) == "NOVA"
+        add("server answering", ours, f"{API} says {d.get('product', '?')} {d.get('version', '')}")
+    except Exception as exc:  # noqa: BLE001 - the answer is "no", not a crash
+        add("server answering", False, f"{API}: {type(exc).__name__}")
+
+    # The brain: which provider, and whether a key is really set (never the key itself).
+    try:
+        add("AI key set", have_ai_key(), str(load_settings().get("provider") or "no provider chosen"))
+    except Exception as exc:  # noqa: BLE001
+        add("AI key set", None, f"could not read the keys ({type(exc).__name__})")
+
+    # The microphone: the one he would notice as "it cannot hear me".
+    try:
+        mics = list_mics()
+        add("microphone", bool(mics), str(mics[0]) if mics else "none found")
+    except Exception as exc:  # noqa: BLE001
+        add("microphone", False, f"{type(exc).__name__}")
+
+    # Push to talk: the key, and whether the hook is really installed.
+    key = str(load_settings().get("ptt_key") or "")
+    hook = getattr(app, "hook_ok", None) if app is not None else None
+    add("push to talk", hook, f"key: {key or 'none set'}")
+    if hook is None and IS_WIN:
+        lines.append("  (the hook had not tried yet when this ran)")
+
+    # The window, the tray and the orb: what he sees.
+    try:
+        page = httpx.get(f"{API}/ultron", timeout=3).text
+        add("window page", "<title>NOVA</title>" in page)
+    except Exception as exc:  # noqa: BLE001
+        add("window page", False, type(exc).__name__)
+    try:
+        import pystray  # noqa: F401
+
+        add("tray", True)
+    except Exception as exc:  # noqa: BLE001
+        add("tray", False, type(exc).__name__)
+    orb = Path(__file__).with_name("widget_orb")
+    frames = sorted(orb.glob("*.webp")) if orb.is_dir() else []
+    add("orb", bool(frames), f"{len(frames)} frames")
+
+    lines.append(f"desktop log: {HOME_DIR / 'desktop.log'}")
+    lines.append(f"server log: {HOME_DIR / 'desktop-services.log'}")
+    return lines
 
 
 def checks() -> int:
