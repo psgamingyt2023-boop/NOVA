@@ -868,6 +868,22 @@ export function SettingsPage() {
                 {' · '}
                 {j.status === 'running' ? `step ${j.current} of ${j.total}` : `${j.done_count}/${j.total} · ${j.status}`}
                 {j.note ? ` · ${j.note}` : ''}
+                {(j.status === 'failed' || j.status === 'interrupted' || j.status === 'stopped') && (
+                  <button
+                    onClick={async () => {
+                      await fetch(`/v1/ultron/jobs/${j.id}/resume`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: '{}',
+                      }).catch(() => {});
+                      setTimeout(loadJobs, 400);
+                    }}
+                    className="ml-2 px-2 py-0.5 rounded text-[11px]"
+                    style={{ background: 'var(--color-bg-secondary)', color: 'var(--color-text)', border: '1px solid var(--color-border)' }}
+                  >
+                    Carry on
+                  </button>
+                )}
               </div>
             ))}
           </Section>

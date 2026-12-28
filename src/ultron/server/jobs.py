@@ -213,6 +213,32 @@ def stop(job_id: str) -> bool:
     return True
 
 
+def resume(job_id: str, runner: Runner, *, speak: bool = True) -> Job | None:
+    """Carry on from the step that failed.
+
+    NOVA: a long job that stopped at step 4 of 9 used to be a dead record. Now the
+    steps that worked stay done, the failed one and everything after it go back to
+    pending, and the job runs again from there.
+    """
+    with _LOCK:
+        job = JOBS.get(job_id)
+        if job is None:
+            return None
+        _stop.discard(job_id)
+        for step in job.steps:
+            if step.status in (FAILED, INTERRUPTED, STOPPED):
+                step.status = PENDING
+                step.result = ""
+                step.started = 0.0
+                step.ended = 0.0
+        job.status = PENDING
+        job.note = ""
+        job.updated = time.time()
+    _persist()
+    start(job, runner, speak=speak)
+    return job
+
+
 def _say(text: str, kind: str = "job") -> None:
     """Speak progress through the same channel as reminders, if it is available."""
     try:
@@ -233,6 +259,8 @@ def start(job: Job, runner: Runner, *, speak: bool = True) -> threading.Thread:
         if speak:
             _say(f"Starting {job.title}: {len(job.steps)} steps.")
         for step in job.steps:
+            if step.status == DONE:
+                continue  # a resumed job picks up where it stopped, it does not repeat
             if job.id in _stop:
                 job.status = STOPPED
                 step.status = STOPPED if step.status == PENDING else step.status

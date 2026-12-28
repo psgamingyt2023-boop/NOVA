@@ -254,3 +254,34 @@ def test_the_greeting_says_what_actually_happened(tmp_path, monkeypatch):
     text = welcome_back.compose(0.0)
     assert "research job" in text
     assert len(text) < 400
+
+
+def test_a_stopped_job_carries_on_without_repeating_what_worked(tmp_path):
+    """A long job that failed at step 2 of 3 used to be a dead record."""
+    from ultron.server import jobs
+
+    jobs.configure(tmp_path / "jobs.json")
+    ran: list[str] = []
+
+    def first(text: str, n: int, total: int):
+        ran.append(text)
+        return (text != "step two"), ("did " + text if text != "step two" else "no button")
+
+    job = jobs.create("carry on", ["step one", "step two", "step three"])
+    jobs.start(job, first, speak=False).join(timeout=5)
+    assert job.status == jobs.FAILED
+
+    def second(text: str, n: int, total: int):
+        ran.append(text)
+        return True, "did " + text
+
+    jobs.resume(job.id, second, speak=False)
+    for _ in range(100):  # the runner thread finishes in milliseconds
+        if job.status in (jobs.DONE, jobs.FAILED):
+            break
+        import time as _t
+
+        _t.sleep(0.02)
+    assert ran == ["step one", "step two", "step two", "step three"], "step one must not run twice"
+    assert job.status == jobs.DONE
+    assert all(s.status == jobs.DONE for s in job.steps)

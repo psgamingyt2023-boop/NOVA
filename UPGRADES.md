@@ -174,3 +174,5 @@ looks. Numbered in the order they landed; nothing is added to make a number.
 72. The window's orb is the live canvas too: LiveOrb mounts public/orb.html where the old
     canvas was, the page's audio loop still runs (it drives the recorder and levels) but
     draws into a detached canvas, and the orb follows the phase and the microphone level.
+73. A job that stopped carries on: the steps that worked stay done, the failed one and
+    everything after it run again, and Settings has a "Carry on" button for it.

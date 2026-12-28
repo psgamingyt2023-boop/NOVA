@@ -3169,6 +3169,16 @@ async def nova_start_job(request: Request) -> dict:
     return job.as_dict()
 
 
+@ultron_router.post("/v1/ultron/jobs/{job_id}/resume")
+def nova_resume_job(job_id: str, request: Request) -> dict:
+    """Carry on from the step that failed, keeping the steps that worked."""
+    _check(request, json_body=True)
+    job = jobs.resume(job_id, _job_runner(""))
+    if job is None:
+        raise HTTPException(status_code=404, detail="no such job")
+    return job.as_dict()
+
+
 @ultron_router.post("/v1/ultron/jobs/{job_id}/stop")
 def nova_stop_job(job_id: str, request: Request) -> dict:
     _check(request, json_body=True)
