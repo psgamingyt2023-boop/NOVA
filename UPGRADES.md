@@ -215,3 +215,5 @@ looks. Numbered in the order they landed; nothing is added to make a number.
     server-shaped check a failure, so a slow start is not reported as a broken update.
 91. "What did you do today" is a real tool: it reads the jobs that finished, the ones still
     open, and the reminders it fired, and says so plainly - empty means empty.
+92. A finished job says how long it took, in one message, and Settings shows that time in
+    the jobs list.

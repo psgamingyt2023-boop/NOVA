@@ -69,6 +69,8 @@ class Job:
         d = asdict(self)
         d["total"] = len(self.steps)
         d["done_count"] = sum(1 for s in self.steps if s.status == DONE)
+        # NOVA: how long it took, so Settings can say "2 minutes" instead of a start time.
+        d["took"] = round(max(0.0, (self.updated or 0.0) - (self.created or 0.0)), 1)
         return d
 
     def line(self) -> str:
@@ -302,7 +304,15 @@ def start(job: Job, runner: Runner, *, speak: bool = True) -> threading.Thread:
         job.updated = time.time()
         _persist()
         if speak and job.status == DONE:
-            _say(f"{job.title} is finished, all {len(job.steps)} steps.")
+            # NOVA: one completion message, and it says how long the job took - "all 3 steps"
+            # alone left him asking whether that had just happened or an hour ago.
+            took = max(0.0, job.updated - (job.created or job.updated))
+            how = (
+                "in under a second"
+                if took < 1
+                else f"in {int(took)} second{'s' if int(took) != 1 else ''}"
+            )
+            _say(f"{job.title} is finished, all {len(job.steps)} steps, {how}.")
 
     thread = threading.Thread(target=work, daemon=True, name=f"nova-job-{job.id}")
     thread.start()

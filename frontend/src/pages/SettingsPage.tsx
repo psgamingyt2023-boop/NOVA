@@ -384,7 +384,7 @@ export function SettingsPage() {
   } | null>(null);
   const [updateMsg, setUpdateMsg] = useState('');
   const [jobList, setJobList] = useState<
-    { id: string; title: string; status: string; current: number; total: number; done_count: number; note: string }[]
+    { id: string; title: string; status: string; current: number; total: number; done_count: number; note: string; took?: number }[]
   >([]);
 
   const loadJobs = useCallback(() => {
@@ -914,7 +914,9 @@ export function SettingsPage() {
               <div key={j.id} className="px-3 pb-2 text-xs" style={{ color: 'var(--color-text-secondary)' }}>
                 <span style={{ color: 'var(--color-text)' }}>{j.title}</span>
                 {' · '}
-                {j.status === 'running' ? `step ${j.current} of ${j.total}` : `${j.done_count}/${j.total} · ${j.status}`}
+                {j.status === 'running'
+                  ? `step ${j.current} of ${j.total}`
+                  : `${j.done_count}/${j.total} · ${j.status}${j.took ? ` · ${j.took < 60 ? `${Math.round(j.took)}s` : `${Math.round(j.took / 60)} min`}` : ''}`}
                 {j.note ? ` · ${j.note}` : ''}
                 {(j.status === 'failed' || j.status === 'interrupted' || j.status === 'stopped') && (
                   <button
