@@ -224,3 +224,6 @@ looks. Numbered in the order they landed; nothing is added to make a number.
     two ways an update fails while looking like nothing happened.
 96. A clean check is one line, not a Notepad window: the report opens only when a check
     needs a look.
+97. The tray stops calling itself Ultron: "Quit NOVA", "NOVA on GitHub", and the local
+    model item no longer says Ultron either. A test now scans the tray's own labels.
+98. The tray can restart NOVA without quitting and hunting for the shortcut.

@@ -2728,7 +2728,7 @@ class UltronApp:
                 checked=lambda _i: autostart_on(),
             ),
             Item(
-                "Start Ollama with Ultron",
+                "Start the local model with NOVA",
                 lambda *_: self._toggle_ollama(),
                 checked=lambda _i: bool(self.s.get("ollama_autostart", False)),
             ),
@@ -2739,12 +2739,13 @@ class UltronApp:
             ),
             pystray.Menu.SEPARATOR,
             Item(
-                "Support Ultron",
-                lambda *_: webbrowser.open(
-                    "https://github.com/codeWithNitish01/OpenUltron#support-ultron"
-                ),
+                "NOVA on GitHub",
+                lambda *_: webbrowser.open("https://github.com/psgamingyt2023-boop/NOVA"),
             ),
-            Item("Quit Ultron", self.quit),
+            # NOVA: he should not have to quit and hunt for the shortcut when the window
+            # misbehaves; the restart path already existed for the voice command.
+            Item("Restart NOVA", lambda *_: self._restart()),
+            Item("Quit NOVA", self.quit),
         )
 
     def _toggle_ollama(self) -> None:

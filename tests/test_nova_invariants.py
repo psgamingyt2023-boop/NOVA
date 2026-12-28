@@ -458,3 +458,22 @@ def test_what_it_did_comes_from_the_records_and_not_from_imagination(tmp_path, m
     assert out["reminders_fired"] == ["call the electrician"]
     assert out["jobs_open"] == []
     assert "say so plainly" in out["note"]
+
+
+def test_no_menu_item_still_calls_it_ultron():
+    """He named it NOVA. The tray said "Quit Ultron" and "Support Ultron" long after.
+
+    The bundle check covers the page; this covers the strings the app shows from Python,
+    which no bundle scan ever reaches.
+    """
+    source = (ROOT / "src" / "ultron" / "ultron_desktop.py").read_text(encoding="utf-8")
+    labels = re.findall(r'Item\(\s*\n?\s*"([^"]{2,60})"', source)
+    assert labels, "the tray items should be findable"
+    offending = [lbl for lbl in labels if "ultron" in lbl.lower()]
+    assert not offending, f"the tray still says Ultron in: {offending}"
+
+
+def test_the_tray_can_restart_nova_without_hunting_for_a_shortcut():
+    source = (ROOT / "src" / "ultron" / "ultron_desktop.py").read_text(encoding="utf-8")
+    assert 'Item("Restart NOVA"' in source
+    assert 'Item("Quit NOVA"' in source
