@@ -191,3 +191,5 @@ looks. Numbered in the order they landed; nothing is added to make a number.
     thinking or talking, one step per frame so it swells rather than jumps, and back
     down when it is done. The bigger sizes are rendered on the drawing thread and the
     cache is bounded, so growing costs neither a freeze nor 100 MB of frames.
+81. A job that stopped can be picked up from the tray, not only from Settings, and the
+    PC check carries the last lines of both logs so a "no" explains itself.

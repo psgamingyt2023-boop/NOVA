@@ -4204,6 +4204,15 @@ def ultron_events(
         "pilot_took": pilot_mode.STATE["took"],
         # NOVA: what a long job is doing right now, so the window can say it.
         "job": (jobs.active().line() if jobs.active() else ""),
+        # NOVA: and which job stopped, so the tray can offer to carry it on.
+        "stopped_job": next(
+            (
+                j.id
+                for j in jobs.listing()
+                if j.get("status") in ("failed", "stopped", "interrupted")
+            ),
+            "",
+        ),
         "level": (
             _ORB_LEVEL["level"] if _time.time() - _ORB_LEVEL["at"] < 2.0 else 0.0
         ),

@@ -2314,6 +2314,25 @@ class UltronApp:
         log.warning("Welcome back: %s", text)
         self.mouth.say(_persona(text))
 
+    def _carry_on_job(self) -> None:
+        """Resume the job that stopped, from the tray, without opening Settings."""
+        job_id = getattr(self, "stopped_job", "")
+        if not job_id:
+            self.notify("No job is waiting to carry on.")
+            return
+        try:
+            r = httpx.post(
+                f"{API}/v1/ultron/jobs/{job_id}/resume", json={}, timeout=5
+            )
+            if r.status_code != 200:
+                self.notify("That job could not be picked up again.")
+                return
+            self.notify("Carrying on where it stopped.")
+            self.stopped_job = ""
+        except Exception:  # noqa: BLE001 - a tray click must never raise
+            log.warning("Could not resume the job", exc_info=True)
+            self.notify("That job could not be picked up again.")
+
     def _check_pc(self) -> None:
         """Run the check, put the report on screen, and say the one line that matters."""
         try:
@@ -2398,6 +2417,9 @@ class UltronApp:
                 if job != getattr(self, "job_line", ""):
                     self.job_line = job
                     log.info("Job: %s", job or "none")
+                # NOVA: a job that stopped is the one he can carry on, so the tray needs
+                # to know which one it was, not only that something is running now.
+                self.stopped_job = str(d.get("stopped_job") or "")
                 if job and self.state in ("idle", "thinking"):
                     self.set_state("acting")
                 elif not job and self.state == "acting":
@@ -2581,6 +2603,11 @@ class UltronApp:
                 "Stop the job",
                 lambda *_: self._stop_job(),
                 enabled=lambda _i: bool(getattr(self, "job_line", "")),
+            ),
+            Item(
+                "Carry on the job",
+                lambda *_: self._carry_on_job(),
+                enabled=lambda _i: bool(getattr(self, "stopped_job", "")),
             ),
             Item("Check this PC…", lambda *_: self._check_pc()),
             Item(
@@ -3006,6 +3033,20 @@ def pc_report(app: "UltronApp | None" = None) -> list[str]:
 
     lines.append(f"desktop log: {HOME_DIR / 'desktop.log'}")
     lines.append(f"server log: {HOME_DIR / 'desktop-services.log'}")
+    # NOVA: a "no" above is only useful with the lines that explain it, so the report
+    # carries the tail of both logs. Bounded, because this gets sent to someone.
+    for label, path in (
+        ("last lines of the desktop log", HOME_DIR / "desktop.log"),
+        ("last lines of the server log", HOME_DIR / "desktop-services.log"),
+    ):
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace").splitlines()[-15:]
+        except OSError:
+            continue
+        if text:
+            lines.append("")
+            lines.append(f"{label} ({path.name}):")
+            lines.extend(text)
     return lines
 
 
