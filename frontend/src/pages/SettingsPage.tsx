@@ -362,6 +362,7 @@ export function SettingsPage() {
     label?: string;
     active_label?: string;
     local_available?: boolean | null;
+    models?: { id: string; label: string }[];
   } | null>(null);
   const [aiTest, setAiTest] = useState<{ ok: boolean; answer: string; model: string; error: string } | null>(null);
   const [aiMsg, setAiMsg] = useState('');
@@ -507,7 +508,7 @@ export function SettingsPage() {
       .catch(() => {});
   }, []);
 
-  useEffect(() => {
+  const loadAi = useCallback(() => {
     fetch('/v1/ultron/keys')
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
@@ -517,6 +518,10 @@ export function SettingsPage() {
       })
       .catch(() => {});
   }, []);
+
+  useEffect(() => {
+    loadAi();
+  }, [loadAi]);
 
   const saveAiKey = useCallback(async () => {
     setAiMsg('');
@@ -846,6 +851,36 @@ export function SettingsPage() {
                 <option value="gemini">Google Gemini</option>
                 <option value="openai">OpenAI</option>
               </select>
+            </SettingRow>
+            <SettingRow
+              label="Model"
+              description={
+                aiState?.model
+                  ? `Now answering with ${aiState.model}. Only chat models are listed: the provider's own list also carries completion models, and those 404 on the chat route.`
+                  : 'Which model answers. Only chat models are listed.'
+              }
+            >
+              <div className="flex gap-2 items-center">
+                <select
+                  value={aiState?.model || ''}
+                  onChange={async (e) => {
+                    const model = e.target.value;
+                    await fetch('/v1/ultron/model', {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({ model }),
+                    }).catch(() => {});
+                    setAiMsg(`Now answering with ${model}.`);
+                    loadAi();
+                  }}
+                  className="text-sm px-3 py-1.5 rounded-lg outline-none w-64"
+                  style={{ background: 'var(--color-bg-secondary)', color: 'var(--color-text)', border: '1px solid var(--color-border)' }}
+                >
+                  {(aiState?.models || []).map((m) => (
+                    <option key={m.id} value={m.id}>{m.label}</option>
+                  ))}
+                </select>
+              </div>
             </SettingRow>
             <SettingRow label="Key" description="Paste the provider's key. It is kept on this PC only.">
               <div className="flex gap-2 items-center">

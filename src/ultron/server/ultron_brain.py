@@ -90,6 +90,45 @@ PROVIDERS = {  # name: (OpenAI-compatible base URL, key name, default model)
 }
 
 
+# NOVA: the models Settings offers, and the only ones it offers. Every entry is an
+# instruction-tuned chat model. The provider's own /v1/models list also carries
+# completion-only and embedding models - bigcode/starcoder2-15b among them - and picking
+# one of those is a 404 on /v1/chat/completions, which is exactly how NOVA came to not
+# answer at all. Anything not on this list can still be typed, and a 404 then falls back
+# to the provider's default instead of failing.
+CHAT_MODELS: dict[str, list[tuple[str, str]]] = {
+    "nvidia": [
+        ("nvidia/nemotron-3.5-lightning-30b-a3b", "Nemotron 3.5 Lightning 30B (fast, free)"),
+        ("nvidia/nemotron-3.5-bolt-e4b", "Nemotron 3.5 Bolt"),
+        ("nvidia/nemotron-3.5-decision-8b", "Nemotron 3.5 Decision 8B"),
+        ("nvidia/nemotron-3-nano-omni-30b-a3b-reasoning", "Nemotron 3 Nano Omni (reasoning)"),
+        ("nvidia/nemotron-3-ultra-550b-a55b", "Nemotron 3 Ultra 550B (slow, strongest)"),
+        ("google/gemma-3-12b-it", "Gemma 3 12B"),
+    ],
+    "openrouter": [
+        ("nvidia/nemotron-3.5-lightning:free", "Nemotron 3.5 Lightning (free)"),
+    ],
+    "gemini": [
+        ("gemini-3.8-flash", "Gemini 3.8 Flash"),
+    ],
+    "openai": [
+        ("gpt-6-luna", "GPT-6 Luna"),
+    ],
+}
+
+
+def chat_models_for(provider: str) -> list[dict[str, str]]:
+    """The chat models to offer for a provider, with the configured one first."""
+    current = os.environ.get("ULTRON_BRAIN_MODEL", "").strip()
+    rows = CHAT_MODELS.get(provider, [])
+    out = [{"id": mid, "label": label} for mid, label in rows]
+    if current and all(r["id"] != current for r in out):
+        # A model he typed himself stays visible, marked as not one of ours: hiding it
+        # would leave Settings saying "Nemotron" while a different model answers.
+        out.insert(0, {"id": current, "label": f"{current} (set by hand)"})
+    return out
+
+
 # NOVA: what the Settings screen offers, in the order he expects to see it.
 _PROVIDER_CHOICES = [
     ("nvidia", "NVIDIA Nemotron (free)", ("", "NVIDIA_API_KEY", "")),
@@ -241,7 +280,31 @@ def _brain_label(name: str = "") -> str:
     return labels.get(name, name)
 
 
-def _fallback_note(exc: BaseException) -> str:
+def _plain_reason(exc: BaseException) -> str:
+    """One plain sentence for a cloud failure. Never the raw exception, never a URL.
+
+    NOVA: he was shown "Client error '404 Not Found' for url
+    https://integrate.api.nvidia.com/v1/chat/completions" in the chat. The address of his
+    provider and a Python exception are not an answer; what he needs is which of the four
+    things went wrong and what to do about it.
+    """
+    status = _error_status(exc)
+    if status in (401, 403):
+        return "the key was rejected"
+    if status == 404:
+        return "that model isn't available on this key"
+    if status == 429:
+        return "I'm being rate limited"
+    if status == 400:
+        return "the provider refused the request"
+    if status >= 500:
+        return "the provider had a problem"
+    if isinstance(exc, (*_UNREACHABLE, TimeoutError)):
+        return "I couldn't reach it"
+    return "it failed"
+
+
+def _fallback_note(exc: BaseException, model: str = "") -> str:
     """What to tell him when the cloud brain fails and a key was supposed to work.
 
     NOVA: it used to drop to the local model silently. If a key exists, the failure is
@@ -249,11 +312,17 @@ def _fallback_note(exc: BaseException) -> str:
     """
     if not _has_any_key():
         return ""
-    reason = re.sub(r"\s+", " ", str(exc)).strip()[:140]
     label = _brain_label()
+    reason = _plain_reason(exc)
+    which = f" ({model})" if model and _error_status(exc) == 404 else ""
+    hint = (
+        "Pick another model in Settings > AI provider."
+        if _error_status(exc) == 404
+        else "Check the key in Settings."
+    )
     return (
-        f"{label} didn't answer ({reason or 'no response'}). "
-        "Answering with the small local model instead - check the key in Settings."
+        f"{label} didn't answer: {reason}{which}. "
+        f"Answering with the small local model instead - {hint}"
     )
 LOCAL_MODEL = os.environ.get("OMNIROUTE_LOCAL_FALLBACK", "qwen3.5:2b")
 
@@ -1101,6 +1170,45 @@ def _local_stream(messages: list[dict[str, Any]]):
     return {"role": "assistant", "content": content}
 
 
+def _chat_with_default_model(
+    messages: list[dict[str, Any]],
+    tools: bool,
+    url: str,
+    headers: dict[str, str],
+    failed_model: str,
+) -> dict[str, Any] | None:
+    """One more try with the provider's own chat model, after a 404 on the configured one.
+
+    Returns the reply, or None when the default is the model that just failed, when this
+    is not a known provider, or when the retry fails too.
+    """
+    provider = _named_provider()
+    default = (PROVIDERS.get(provider) or ("", "", ""))[2]
+    if not default or default == failed_model:
+        return None
+    body: dict[str, Any] = {
+        "model": default,
+        "messages": _signed(url, _unsigned(messages)),
+        "max_tokens": 700,
+    }
+    if tools:
+        body["tools"] = _tools()
+    try:
+        r = httpx.post(url, json=body, headers=headers, timeout=httpx.Timeout(60, connect=2.0))
+        r.raise_for_status()
+        data = r.json()
+        reply = data["choices"][0]["message"]
+    except Exception:  # noqa: BLE001 - the retry is a courtesy, not a requirement
+        logger.info("The default model %s did not answer either", default, exc_info=True)
+        return None
+    _say_route("cloud")
+    note = (
+        f"{_brain_label()} doesn't offer {failed_model}, so I used {default}. "
+        "Pick a model in Settings > AI provider to stop this."
+    )
+    return {**reply, "content": f"{note}\n\n{reply.get('content') or ''}"}
+
+
 def _chat(messages: list[dict[str, Any]], tools: bool) -> dict[str, Any]:
     """One non-streamed completion: cloud combo first, local model as backup."""
     global _OMNIROUTE_DOWN_UNTIL
@@ -1136,8 +1244,15 @@ def _chat(messages: list[dict[str, Any]], tools: bool) -> dict[str, Any]:
             and isinstance(exc, _UNREACHABLE)
         ):
             _OMNIROUTE_DOWN_UNTIL = time.monotonic() + 30.0
-        _say_route("local", f"cloud failed ({exc}); {LOCAL_MODEL} without tools")
-        note = _fallback_note(exc)
+        # NOVA: a model that this key cannot call used to end the answer outright. Ask
+        # once with the provider's chat default before giving up: a stale model name in
+        # cloud-keys.env should cost one request, not the whole assistant.
+        if _error_status(exc) == 404 and headers:
+            retry = _chat_with_default_model(messages, tools, url, headers, model)
+            if retry is not None:
+                return retry
+        _say_route("local", f"cloud failed ({_plain_reason(exc)}); {LOCAL_MODEL} without tools")
+        note = _fallback_note(exc, model)
         reply = _local(messages)
         if note and isinstance(reply, dict):
             reply = {**reply, "content": f"{note}\n\n{reply.get('content') or ''}"}
@@ -2923,9 +3038,31 @@ def nova_keys(request: Request) -> dict:
                 {"name": name, "label": label, "key_name": info[1], "model": info[2]}
                 for name, label, info in _PROVIDER_CHOICES
             ],
+            "models": chat_models_for(provider),
         }
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=500, detail=str(exc))
+
+
+@ultron_router.post("/v1/ultron/model")
+async def nova_set_model(request: Request) -> dict:
+    """Choose which model answers. Only a chat model is offered; a typed one is allowed."""
+    _check(request, json_body=True)
+    body = await request.json()
+    model = str(body.get("model") or "").strip()[:120]
+    if not model:
+        raise HTTPException(status_code=400, detail="a model name is required")
+    from ultron import first_run
+
+    try:
+        values = first_run.read_keys()
+        values["ULTRON_BRAIN_MODEL"] = model
+        first_run.write_keys(values)
+    except Exception as exc:  # noqa: BLE001 - say so rather than pretend it saved
+        raise HTTPException(status_code=500, detail=f"could not save the model: {exc}")
+    # Apply it now: the next message uses it without a restart.
+    os.environ["ULTRON_BRAIN_MODEL"] = model
+    return {"model": model, "known": any(m["id"] == model for m in chat_models_for(_named_provider()))}
 
 
 @ultron_router.post("/v1/ultron/keys/test")

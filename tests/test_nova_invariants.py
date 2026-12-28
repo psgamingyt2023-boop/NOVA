@@ -733,3 +733,87 @@ def test_the_window_does_not_call_itself_ultron_in_its_own_header():
     assert "U·L·T·R·O·N" not in page, "the brand in the header must be NOVA"
     assert page.count("N·O·V·A") >= 2, "header and splash both carry the name"
     assert "ULTRON //" not in page
+
+
+def test_a_cloud_failure_is_said_in_plain_words_and_never_with_the_url():
+    """He was shown "Client error '404 Not Found' for url https://integrate.api.nvidia.com/...".
+
+    The provider's address and a Python exception are not an answer. Four things can go
+    wrong, and each gets its own sentence.
+    """
+    import httpx
+
+    import ultron.server.ultron_brain as brain
+
+    def failure(status: int) -> httpx.HTTPStatusError:
+        request = httpx.Request("POST", "https://integrate.api.nvidia.com/v1/chat/completions")
+        response = httpx.Response(status, request=request)
+        return httpx.HTTPStatusError(f"Client error '{status}'", request=request, response=response)
+
+    assert "key was rejected" in brain._plain_reason(failure(401))
+    assert "available on this key" in brain._plain_reason(failure(404))
+    assert "rate limited" in brain._plain_reason(failure(429))
+    assert "provider had a problem" in brain._plain_reason(failure(503))
+    assert "reach" in brain._plain_reason(httpx.ConnectError("no route"))
+
+    for status in (401, 404, 429, 500):
+        said = brain._plain_reason(failure(status))
+        assert "http" not in said.lower() and "integrate.api" not in said
+
+
+def test_only_chat_models_are_offered_and_the_completion_one_is_not():
+    """bigcode/starcoder2-15b is a completion model: it 404s on the chat route."""
+    import ultron.server.ultron_brain as brain
+
+    offered = {m["id"] for m in brain.chat_models_for("nvidia")}
+    assert "bigcode/starcoder2-15b" not in offered
+    assert "nvidia/nemotron-3.5-lightning-30b-a3b" in offered
+    assert offered, "the picker must have something to offer"
+    for model_id in offered:
+        assert "embed" not in model_id.lower(), f"{model_id} is an embedding model"
+        assert "guard" not in model_id.lower(), f"{model_id} is a guardrail, not a chat model"
+
+
+def test_a_model_this_key_cannot_call_falls_back_instead_of_failing(monkeypatch):
+    """A stale model name in cloud-keys.env used to end the answer outright."""
+    import httpx
+
+    import ultron.server.ultron_brain as brain
+
+    calls: list[str] = []
+
+    class FakeResponse:
+        def __init__(self, status: int, payload: dict | None = None):
+            self.status_code = status
+            self._payload = payload or {}
+            self.request = httpx.Request("POST", "https://integrate.api.nvidia.com/v1/chat/completions")
+
+        def raise_for_status(self) -> None:
+            if self.status_code >= 400:
+                raise httpx.HTTPStatusError(
+                    f"Client error '{self.status_code}'", request=self.request, response=self  # type: ignore[arg-type]
+                )
+
+        def json(self) -> dict:
+            return self._payload
+
+    def fake_post(url, json=None, headers=None, timeout=None):  # noqa: ANN001 - mirrors httpx
+        model = (json or {}).get("model", "")
+        calls.append(model)
+        if model == "bigcode/starcoder2-15b":
+            return FakeResponse(404)
+        return FakeResponse(200, {"model": model, "choices": [{"message": {"content": "hello"}}]})
+
+    monkeypatch.setattr(brain.httpx, "post", fake_post)
+    monkeypatch.setattr(brain, "_endpoint", lambda model: (
+        "https://integrate.api.nvidia.com/v1/chat/completions",
+        {"Authorization": "Bearer test"},
+        "bigcode/starcoder2-15b",
+    ))
+    monkeypatch.setattr(brain, "_named_provider", lambda: "nvidia")
+    monkeypatch.setattr(brain, "_say_route", lambda *_a, **_k: None)
+
+    reply = brain._chat([{"role": "user", "content": "hi"}], tools=False)
+    assert calls == ["bigcode/starcoder2-15b", "nvidia/nemotron-3.5-lightning-30b-a3b"]
+    assert "hello" in reply["content"]
+    assert "doesn't offer bigcode/starcoder2-15b" in reply["content"]
