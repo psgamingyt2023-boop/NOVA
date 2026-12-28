@@ -918,6 +918,22 @@ export function SettingsPage() {
                   ? `step ${j.current} of ${j.total}`
                   : `${j.done_count}/${j.total} · ${j.status}${j.took ? ` · ${j.took < 60 ? `${Math.round(j.took)}s` : `${Math.round(j.took / 60)} min`}` : ''}`}
                 {j.note ? ` · ${j.note}` : ''}
+                {j.status === 'running' && (
+                  <button
+                    onClick={async () => {
+                      await fetch(`/v1/ultron/jobs/${j.id}/stop`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: '{}',
+                      }).catch(() => {});
+                      setTimeout(loadJobs, 400);
+                    }}
+                    className="ml-2 px-2 py-0.5 rounded text-[11px]"
+                    style={{ background: 'var(--color-bg-secondary)', color: 'var(--color-text)', border: '1px solid var(--color-border)' }}
+                  >
+                    Stop
+                  </button>
+                )}
                 {(j.status === 'failed' || j.status === 'interrupted' || j.status === 'stopped') && (
                   <button
                     onClick={async () => {

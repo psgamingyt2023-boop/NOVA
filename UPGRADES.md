@@ -227,3 +227,4 @@ looks. Numbered in the order they landed; nothing is added to make a number.
 97. The tray stops calling itself Ultron: "Quit NOVA", "NOVA on GitHub", and the local
     model item no longer says Ultron either. A test now scans the tray's own labels.
 98. The tray can restart NOVA without quitting and hunting for the shortcut.
+99. Settings can stop a running job, not only carry on a stopped one.
