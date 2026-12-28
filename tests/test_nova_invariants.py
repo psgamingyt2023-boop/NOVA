@@ -477,3 +477,28 @@ def test_the_tray_can_restart_nova_without_hunting_for_a_shortcut():
     source = (ROOT / "src" / "ultron" / "ultron_desktop.py").read_text(encoding="utf-8")
     assert 'Item("Restart NOVA"' in source
     assert 'Item("Quit NOVA"' in source
+
+
+def test_the_tray_and_settings_can_say_what_it_did_in_one_sentence():
+    """From the records only: what it finished, what is open, what it reminded him of."""
+    import ultron.server.ultron_brain as brain
+
+    said = brain.what_i_did_said(
+        {
+            "jobs_finished": ["tidy the downloads: finished, 2 steps"],
+            "jobs_open": [],
+            "reminders_fired": ["call the electrician"],
+        }
+    )
+    assert said.startswith("I finished tidy the downloads")
+    assert "call the electrician" in said
+    # The old bug: .capitalize() lowercased everything after the first letter.
+    assert "I reminded you about call the electrician" in said
+
+    nothing = brain.what_i_did_said({"jobs_finished": [], "jobs_open": [], "reminders_fired": []})
+    assert nothing == "Nothing yet. Nothing has run since I came up."
+
+    open_job = brain.what_i_did_said(
+        {"jobs_finished": [], "jobs_open": ["a job: step 2 of 5"], "reminders_fired": []}
+    )
+    assert "still open" in open_job and "step 2 of 5" in open_job
