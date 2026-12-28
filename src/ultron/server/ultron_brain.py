@@ -3038,6 +3038,43 @@ def nova_mic_state(request: Request) -> dict:
     }
 
 
+@ultron_router.post("/v1/ultron/pc-check")
+def nova_pc_check(request: Request) -> dict:
+    """Ask the desktop app to check this PC, from Settings as well as from the tray.
+
+    NOVA: the checks that matter most - the microphone, the push-to-talk hook, the tray -
+    only exist inside the desktop app, so the window asks it through a file and reads
+    the report it writes back.
+    """
+    _check(request, json_body=True)
+    import time as _time
+
+    from ultron.core.paths import get_config_dir
+
+    path = get_config_dir() / "pc-check.request"
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(str(_time.time()), encoding="utf-8")
+    except OSError as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+    return {"requested": True}
+
+
+@ultron_router.get("/v1/ultron/pc-check")
+def nova_pc_check_report(request: Request) -> dict:
+    """The last report the desktop app wrote, with when it wrote it."""
+    _check(request)
+    from ultron.core.paths import get_config_dir
+
+    path = get_config_dir() / "pc-check.txt"
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+        at = path.stat().st_mtime
+    except OSError:
+        return {"report": "", "at": 0.0}
+    return {"report": text, "at": at}
+
+
 @ultron_router.post("/v1/ultron/voice/mic-test")
 def nova_mic_test(request: Request) -> dict:
     _check(request, json_body=True)

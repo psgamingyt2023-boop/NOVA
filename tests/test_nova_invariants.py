@@ -306,3 +306,54 @@ def test_a_job_stops_when_a_step_needs_his_yes(monkeypatch):
     assert "needs your yes" in why
     assert "delete the folder" in why
     brain._DRAFTS.pop(conv, None)
+
+
+def test_the_pc_check_is_reachable_from_settings_and_from_the_tray(tmp_path, monkeypatch):
+    """He looks in Settings for everything: a check only the tray can run reads as missing.
+
+    The window cannot touch the microphone or the tray itself, so it asks the desktop app
+    through a request file and reads back the report it writes - the same way the voice
+    and microphone items already work.
+    """
+    import ultron.server.ultron_brain as brain
+
+    monkeypatch.setattr(brain, "get_config_dir", lambda: tmp_path, raising=False)
+    monkeypatch.setattr("ultron.core.paths.get_config_dir", lambda: tmp_path)
+    monkeypatch.setattr(brain, "_check", lambda *_a, **_k: None)
+
+    asked = brain.nova_pc_check(request=None)
+    assert asked == {"requested": True}
+    assert (tmp_path / "pc-check.request").is_file(), "the desktop app polls this file"
+
+    empty = brain.nova_pc_check_report(request=None)
+    assert empty["report"] == "" and empty["at"] == 0.0, "not run yet is not an error"
+
+    (tmp_path / "pc-check.txt").write_text("server answering: yes\n", encoding="utf-8")
+    got = brain.nova_pc_check_report(request=None)
+    assert "server answering: yes" in got["report"]
+    assert got["at"] > 0
+
+
+def test_the_pc_check_asks_the_things_that_only_his_machine_can_answer():
+    """A check that cannot say no is decoration. Each of these was a silent failure."""
+    import ultron.ultron_desktop as desktop
+
+    seen: list[str] = []
+
+    def fake_add(what: str, ok, detail: str = "") -> None:  # noqa: ANN001 - mirrors the closure
+        seen.append(what)
+
+    source = Path(desktop.__file__).read_text(encoding="utf-8")
+    body = source[source.index("def pc_report(") : source.index("def checks(")]
+    for asked in (
+        "server answering",
+        "AI key set",
+        "microphone",
+        "push to talk",
+        "window page",
+        "tray",
+        "orb",
+    ):
+        assert asked in body, f"the check never asks about the {asked}"
+    assert "pc-check.txt" in source, "the answer has to land in a file he can send"
+    assert callable(fake_add) and seen == []

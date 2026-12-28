@@ -394,6 +394,50 @@ export function SettingsPage() {
       .catch(() => {});
   }, []);
 
+  // NOVA: he looks in Settings for everything, so the PC check lives here too, not only
+  // in the tray. The window cannot touch the microphone or the tray itself, so it asks
+  // the desktop app and reads the report it writes back.
+  const [pcReport, setPcReport] = useState('');
+  const [pcAt, setPcAt] = useState(0);
+  const [pcBusy, setPcBusy] = useState(false);
+
+  const loadPcReport = useCallback(() => {
+    fetch('/v1/ultron/pc-check')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (!d) return;
+        setPcReport(d.report || '');
+        setPcAt(d.at || 0);
+        return d.at || 0;
+      })
+      .catch(() => {});
+  }, []);
+
+  const runPcCheck = useCallback(async () => {
+    setPcBusy(true);
+    const asked = Date.now() / 1000;
+    await fetch('/v1/ultron/pc-check', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
+    }).catch(() => {});
+    // The desktop app answers within a couple of seconds; give it four before saying so.
+    for (let i = 0; i < 8; i += 1) {
+      await new Promise((r) => setTimeout(r, 500));
+      const d = await fetch('/v1/ultron/pc-check')
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null);
+      if (d && d.at && d.at >= asked - 1) {
+        setPcReport(d.report || '');
+        setPcAt(d.at);
+        setPcBusy(false);
+        return;
+      }
+    }
+    setPcBusy(false);
+    loadPcReport();
+  }, [loadPcReport]);
+
   const loadUpdate = useCallback(() => {
     fetch('/v1/ultron/update')
       .then((r) => (r.ok ? r.json() : null))
@@ -886,6 +930,41 @@ export function SettingsPage() {
                 )}
               </div>
             ))}
+          </Section>
+
+          {/* NOVA: what works on this PC, asked and answered rather than guessed */}
+          <Section title="This PC">
+            <SettingRow
+              label="Check this PC"
+              description={
+                pcReport
+                  ? `The last check ran ${pcAt ? new Date(pcAt * 1000).toLocaleString() : 'recently'}. It asks the server, the AI key, the microphone, the push-to-talk hook, the window, the tray and the orb.`
+                  : 'Not run yet. It checks the server, the AI key, the microphone, the push-to-talk key, the window, the tray and the orb, and writes the answers to pc-check.txt.'
+              }
+            >
+              <button
+                onClick={runPcCheck}
+                disabled={pcBusy}
+                className="text-sm px-3 py-1.5 rounded-lg"
+                style={{ background: 'var(--color-bg-secondary)', color: 'var(--color-text)', border: '1px solid var(--color-border)' }}
+              >
+                {pcBusy ? 'Checking…' : 'Check now'}
+              </button>
+            </SettingRow>
+            {pcReport && (
+              <pre
+                className="text-[11px] mx-3 mb-3 p-2 rounded-lg overflow-x-auto whitespace-pre-wrap"
+                style={{ background: 'var(--color-bg-tertiary)', color: 'var(--color-text-tertiary)' }}
+              >
+                {pcReport}
+              </pre>
+            )}
+            {pcBusy && !pcReport && (
+              <p className="text-xs px-3 pb-2" style={{ color: 'var(--color-text-secondary)' }}>
+                Asking the NOVA app on this PC. If nothing comes back, the app is not running:
+                open NOVA and try again.
+              </p>
+            )}
           </Section>
 
           {/* NOVA: the updater, visible and checkable from Settings */}

@@ -2323,6 +2323,23 @@ class UltronApp:
                         _spawn_self("--learn-voice")
                 except OSError:
                     pass
+                # NOVA: Settings > This PC asks for the check the tray can also run.
+                try:
+                    if SAFE_MODE:
+                        raise OSError("safe mode")
+                    req = HOME_DIR / "pc-check.request"
+                    if req.exists():
+                        if not hasattr(self, "pc_asked"):
+                            self.pc_asked = req.stat().st_mtime
+                            req.unlink(missing_ok=True)
+                        elif req.stat().st_mtime > self.pc_asked:
+                            self.pc_asked = req.stat().st_mtime
+                            req.unlink(missing_ok=True)
+                            threading.Thread(
+                                target=self._check_pc, daemon=True, name="nova-pc-check"
+                            ).start()
+                except OSError:
+                    pass
                 # NOVA: Settings > Your voice asks for a microphone test the same way.
                 try:
                     if SAFE_MODE:

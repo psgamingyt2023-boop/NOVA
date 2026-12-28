@@ -185,3 +185,5 @@ looks. Numbered in the order they landed; nothing is added to make a number.
 78. "Check this PC" in the tray: it asks the server, the key, the microphone, the hook,
     the window, the tray and the orb, writes the answers to pc-check.txt and opens it,
     so what is broken on his machine is a file he can send rather than a guess.
+79. The PC check is in Settings too, not only in the tray: the window asks the desktop
+    app through a request file, waits for the report, and shows it in place.
