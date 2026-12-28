@@ -1,0 +1,221 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>NOVA orb</title>
+<style>
+  html, body { margin: 0; background: transparent; overflow: hidden; }
+  canvas { display: block; }
+</style>
+</head>
+<body>
+<canvas id="orb"></canvas>
+<script>
+/* NOVA's orb: one live canvas, drawn every frame.
+ *
+ * It is an emitter, not an icon: a bright core with a soft falloff, turbulence inside
+ * the body that moves on its own, a rim brighter than the middle, and light that spills
+ * past the icon's own bounds. States morph into each other instead of swapping, and the
+ * size follows the voice: 34 px at rest, up to 110 px while he talks or NOVA answers.
+ *
+ * Query parameters let the build render stills from the same code, so the checked-in
+ * art and the live thing can never drift apart:
+ *   ?state=speaking&level=0.6&size=110&t=0.3&still=1
+ */
+const params = new URLSearchParams(location.search);
+const STATE = params.get('state') || 'idle';
+const LEVEL = parseFloat(params.get('level') || '0');   // 0..1 voice/mic level
+const SIZE = parseInt(params.get('size') || '110', 10);
+const STILL = params.get('still') === '1';
+const T0 = parseFloat(params.get('t') || '0');
+const MORPH = parseFloat(params.get('morph') || '1');   // 0 = previous state, 1 = this one
+
+const canvas = document.getElementById('orb');
+const dpr = Math.min(2, window.devicePixelRatio || 1);
+const CSS = SIZE;
+canvas.width = Math.round(CSS * dpr);
+canvas.height = Math.round(CSS * dpr);
+canvas.style.width = CSS + 'px';
+canvas.style.height = CSS + 'px';
+const ctx = canvas.getContext('2d');
+ctx.scale(dpr, dpr);
+
+const RED = [255, 44, 34];
+const AMBER = [255, 150, 30];
+const MAGENTA = [176, 8, 196];
+
+const STATES = {
+  idle:     { accent: RED,     core: 0.30, glow: 0.55, ring: 0.55, spin: 0.05, breathe: 0.06 },
+  hearing:  { accent: RED,     core: 0.34, glow: 0.75, ring: 0.85, spin: 0.00, breathe: 0.03 },
+  thinking: { accent: AMBER,   core: 0.26, glow: 0.50, ring: 0.35, spin: 0.60, breathe: 0.02 },
+  speaking: { accent: RED,     core: 0.36, glow: 1.00, ring: 0.45, spin: 0.00, breathe: 0.10 },
+  acting:   { accent: AMBER,   core: 0.24, glow: 0.60, ring: 0.50, spin: 0.90, breathe: 0.02 },
+  error:    { accent: MAGENTA, core: 0.22, glow: 0.35, ring: 0.40, spin: 0.00, breathe: 0.02 },
+};
+
+/* Cheap value noise: smooth in time, cheap enough for every frame. */
+function noise(x, y, t) {
+  const s = Math.sin(x * 12.9898 + y * 78.233 + t * 3.7) * 43758.5453;
+  return s - Math.floor(s);
+}
+function smoothNoise(x, y, t) {
+  const n = noise(Math.floor(x), Math.floor(y), t);
+  return n;
+}
+
+function rgba(c, a) { return `rgba(${c[0]},${c[1]},${c[2]},${a})`; }
+
+function drawBody(accent, r, level, t, heat) {
+  const cx = CSS / 2, cy = CSS / 2;
+  // 1. the spill: additive light past the icon's bounds
+  ctx.globalCompositeOperation = 'lighter';
+  const spill = ctx.createRadialGradient(cx, cy, r * 0.2, cx, cy, r * 1.45);
+  spill.addColorStop(0, rgba(accent, 0.42 * heat));
+  spill.addColorStop(0.45, rgba(accent, 0.16 * heat));
+  spill.addColorStop(1, rgba(accent, 0));
+  ctx.fillStyle = spill;
+  ctx.beginPath(); ctx.arc(cx, cy, r * 1.45, 0, Math.PI * 2); ctx.fill();
+
+  // 2. the body: core bright, falloff soft, edge brighter than the middle (a rim)
+  const body = ctx.createRadialGradient(cx, cy, 0, cx, cy, r);
+  body.addColorStop(0.00, 'rgba(255,244,238,' + (0.95 * heat) + ')');
+  body.addColorStop(0.18, rgba(accent, 0.95 * heat));
+  body.addColorStop(0.55, rgba(accent, 0.55 * heat));
+  body.addColorStop(0.86, rgba(accent, 0.80 * heat));
+  body.addColorStop(1.00, rgba(accent, 0.05 * heat));
+  ctx.fillStyle = body;
+  ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.fill();
+
+  // 3. turbulence inside the body: small bright cells that drift on their own
+  const cells = 26;
+  for (let i = 0; i < cells; i++) {
+    const a = (i / cells) * Math.PI * 2 + t * 0.6;
+    const rad = r * (0.15 + 0.75 * smoothNoise(i * 1.7, t * 1.3, t * 0.7));
+    const x = cx + Math.cos(a) * rad;
+    const y = cy + Math.sin(a) * rad;
+    const rr = r * (0.06 + 0.10 * level) * (0.6 + smoothNoise(i, 3.1, t));
+    const g = ctx.createRadialGradient(x, y, 0, x, y, rr * 2.2);
+    g.addColorStop(0, 'rgba(255,240,230,' + (0.30 * heat) + ')');
+    g.addColorStop(1, rgba(accent, 0));
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.arc(x, y, rr * 2.2, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.globalCompositeOperation = 'source-over';
+}
+
+function ringShape(accent, r, alpha, width) {
+  const cx = CSS / 2, cy = CSS / 2;
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.strokeStyle = rgba(accent, alpha);
+  ctx.lineWidth = width;
+  ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.stroke();
+  ctx.globalCompositeOperation = 'source-over';
+}
+
+function arcShape(accent, r, from, to, alpha, width, head) {
+  const cx = CSS / 2, cy = CSS / 2;
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.strokeStyle = rgba(accent, alpha);
+  ctx.lineWidth = width;
+  ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.arc(cx, cy, r, from, to); ctx.stroke();
+  if (head) {
+    const x = cx + Math.cos(to) * r, y = cy + Math.sin(to) * r;
+    const g = ctx.createRadialGradient(x, y, 0, x, y, width * 3);
+    g.addColorStop(0, 'rgba(255,250,244,0.95)');
+    g.addColorStop(1, rgba(accent, 0));
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.arc(x, y, width * 3, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.globalCompositeOperation = 'source-over';
+}
+
+function draw(t) {
+  ctx.clearRect(0, 0, CSS, CSS);
+  const S = STATES[STATE] || STATES.idle;
+  const prev = STATES[params.get('from') || STATE] || S;
+  const accent = [
+    prev.accent[0] + (S.accent[0] - prev.accent[0]) * MORPH,
+    prev.accent[1] + (S.accent[1] - prev.accent[1]) * MORPH,
+    prev.accent[2] + (S.accent[2] - prev.accent[2]) * MORPH,
+  ];
+  const level = Math.max(0, Math.min(1, LEVEL));
+  const breathe = 1 + S.breathe * Math.sin(t * (STATE === 'idle' ? 1.6 : 5.0));
+  const r = CSS * 0.26 * breathe * (1 + 0.18 * level);
+
+  drawBody(accent, r, level, t, 0.75 + 0.45 * level);
+
+  if (STATE === 'hearing' || (MORPH < 1 && prev === STATES.hearing)) {
+    // rings grow out of the core, twice per loop, and fade as they go
+    for (const k of [0, 0.5]) {
+      const phase = ((t * 0.9 + k) % 1);
+      const grow = MORPH < 1 ? MORPH : 1;
+      ringShape(accent, r * (1.05 + 0.95 * phase * grow), 0.75 * (1 - phase) ** 0.7 * grow,
+                Math.max(2, CSS * 0.026));
+    }
+  }
+  if (STATE === 'thinking' || (MORPH < 1 && prev === STATES.thinking)) {
+    const head = t * 2.4;
+    for (let k = 0; k < 18; k++) {
+      const a = head - k * 0.055;
+      arcShape(accent, r * 1.18, a - 0.10, a, (1 - k / 18) ** 1.2 * 0.95 * MORPH,
+               Math.max(2, CSS * 0.035), k === 0);
+    }
+  }
+  if (STATE === 'speaking') {
+    // six tapered flames around the ring, driven by the real level, not a fixed loop
+    for (let k = 0; k < 6; k++) {
+      const a = -Math.PI / 2 + k * (Math.PI * 2 / 6);
+      const env = 0.30 + 0.70 * Math.abs(Math.sin(t * 7 + k * 1.1)) * (0.35 + level);
+      const r0 = r * 1.02, r1 = r * (1.12 + 0.42 * env);
+      const x0 = CSS / 2 + Math.cos(a) * r0, y0 = CSS / 2 + Math.sin(a) * r0;
+      const x1 = CSS / 2 + Math.cos(a) * r1, y1 = CSS / 2 + Math.sin(a) * r1;
+      ctx.globalCompositeOperation = 'lighter';
+      const w = Math.max(3, CSS * 0.05);
+      const g = ctx.createLinearGradient(x0, y0, x1, y1);
+      g.addColorStop(0, rgba(accent, 0.75));
+      g.addColorStop(1, 'rgba(255,238,228,0.95)');
+      ctx.strokeStyle = g;
+      ctx.lineWidth = w;
+      ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
+      // a soft bloom on the tip so it reads as light, not as a line
+      const bloom = ctx.createRadialGradient(x1, y1, 0, x1, y1, w * 2.2);
+      bloom.addColorStop(0, 'rgba(255,240,232,' + (0.5 * env) + ')');
+      bloom.addColorStop(1, rgba(accent, 0));
+      ctx.fillStyle = bloom;
+      ctx.beginPath(); ctx.arc(x1, y1, w * 2.2, 0, Math.PI * 2); ctx.fill();
+      ctx.globalCompositeOperation = 'source-over';
+    }
+  }
+  if (STATE === 'acting' || (MORPH < 1 && prev === STATES.acting)) {
+    const sweep = ((t * 0.5) % 1) * Math.PI * 2;
+    arcShape(accent, r * 1.2, -Math.PI / 2, -Math.PI / 2 + sweep * MORPH,
+             0.85 * MORPH, Math.max(1.5, CSS * 0.026), true);
+  }
+  if (STATE === 'error') {
+    for (const [a0, a1] of [[-1.0, 0.7], [1.2, 2.9], [3.4, 5.0]]) {
+      arcShape(accent, r * 1.15, a0, a1, 0.5, Math.max(1, CSS * 0.02), false);
+    }
+  }
+}
+
+if (STILL) {
+  draw(T0);
+} else {
+  let level = LEVEL;
+  window.setOrbLevel = (v) => { level = Math.max(0, Math.min(1, v)); };
+  const start = performance.now();
+  function frame(now) {
+    const t = (now - start) / 1000;
+    // ease the level so a loud syllable swells instead of snapping
+    LEVEL_SMOOTH += (level - LEVEL_SMOOTH) * 0.15;
+    draw(t, LEVEL_SMOOTH);
+    requestAnimationFrame(frame);
+  }
+  let LEVEL_SMOOTH = level;
+  requestAnimationFrame(frame);
+}
+</script>
+</body>
+</html>
