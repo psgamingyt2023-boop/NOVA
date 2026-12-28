@@ -3001,6 +3001,30 @@ def pc_report(app: "UltronApp | None" = None) -> list[str]:
     except Exception as exc:  # noqa: BLE001
         add("AI key set", None, f"could not read the keys ({type(exc).__name__})")
 
+    # Which brain is answering, not only whether a key exists: "key set" and "it answers"
+    # are different facts, and the difference is what he would notice.
+    try:
+        b = httpx.get(f"{API}/v1/ultron/brain", timeout=3).json()
+        mode = str(b.get("mode") or "unknown")
+        add("brain answering", mode != "none", mode)
+    except Exception as exc:  # noqa: BLE001
+        add("brain answering", None, f"could not ask ({type(exc).__name__})")
+
+    # The voice: a key and a microphone are no use if the PC has nothing to speak with.
+    if IS_WIN:
+        try:
+            import comtypes.client
+
+            voice = comtypes.client.CreateObject("SAPI.SpVoice")
+            voices = voice.GetVoices()
+            count = int(voices.Count)
+            first = str(voices.Item(0).GetDescription()) if count else ""
+            add("voice", count > 0, first or "no voice installed")
+        except Exception as exc:  # noqa: BLE001 - a machine with no voice says so
+            add("voice", False, f"{type(exc).__name__}")
+    else:
+        add("voice", None, "only checked on Windows")
+
     # The microphone: the one he would notice as "it cannot hear me".
     try:
         mics = list_mics()

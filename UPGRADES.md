@@ -196,3 +196,5 @@ looks. Numbered in the order they landed; nothing is added to make a number.
 82. Releases no longer fight over "latest": six tags building at once made one release
     call fail (v1.2.4 uploaded its assets and never published). Nothing reads "latest" -
     the updater reads the release list and compares versions - so it is off.
+83. Check this PC also asks whether the PC can speak at all (which voice Windows has)
+    and which brain is answering - "a key is set" and "it answers" are different facts.
