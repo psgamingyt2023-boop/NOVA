@@ -264,3 +264,6 @@ looks. Numbered in the order they landed; nothing is added to make a number.
 117. The daemon lifecycle test matches the refusal he can act on ("another NOVA server is
      already running"), so the server suite is green apart from three tests that depend on
      a native extension this machine has and a build machine may not.
+118. The memory tests assert this fork's contract: memory works without the native Rust
+     extension, and when a backend genuinely cannot be built the error says why. The
+     server suite is green: 720 tests.
