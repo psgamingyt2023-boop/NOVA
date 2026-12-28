@@ -251,3 +251,5 @@ looks. Numbered in the order they landed; nothing is added to make a number.
 111. Settings can show the whole job list, not only the five most recent.
 112. The job routes have a test: start, list, stop and the refusal of an empty job, through
      the real router and a real job store.
+113. The three routes Settings fetches (the PC check, the logs, what it did) are tested
+     through the real router, because a wrong path there fails silently in the page.

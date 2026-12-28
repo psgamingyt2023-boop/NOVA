@@ -597,3 +597,36 @@ def test_the_job_routes_work_end_to_end(tmp_path, monkeypatch):
 
     assert client.post(f"/v1/ultron/jobs/{job_id}/stop", json={}).status_code == 200
     assert client.post("/v1/ultron/jobs", json={"steps": []}).status_code == 400
+
+
+def test_the_settings_routes_all_answer(tmp_path, monkeypatch):
+    """Settings fetches these three; a wrong path would fail silently in the page."""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    import ultron.server.ultron_brain as brain
+    from ultron.server import jobs
+
+    jobs.configure(tmp_path / "jobs.json")
+    jobs.JOBS.clear()
+    monkeypatch.setattr(brain, "_check", lambda *_a, **_k: None)
+    monkeypatch.setattr("ultron.core.paths.get_config_dir", lambda: tmp_path)
+
+    app = FastAPI()
+    app.include_router(brain.ultron_router)
+    client = TestClient(app)
+
+    assert client.post("/v1/ultron/pc-check", json={}).json() == {"requested": True}
+    assert (tmp_path / "pc-check.request").is_file()
+
+    empty = client.get("/v1/ultron/pc-check").json()
+    assert empty["report"] == "" and empty["at"] == 0.0
+
+    (tmp_path / "desktop.log").write_text("hello\n", encoding="utf-8")
+    logs = client.get("/v1/ultron/logs?name=desktop&lines=5").json()
+    assert logs["lines"] == ["hello"] and logs["exists"] is True
+    assert client.get("/v1/ultron/logs?name=secret").status_code == 404
+
+    did = client.get("/v1/ultron/what-i-did?hours=24").json()
+    assert set(did) == {"facts", "say"}
+    assert isinstance(did["say"], str) and did["say"]
