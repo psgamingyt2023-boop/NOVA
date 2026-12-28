@@ -3049,6 +3049,8 @@ def pc_report(app: "UltronApp | None" = None) -> list[str]:
         "window page": "Close the window and open NOVA again from the tray.",
         "tray": "Close NOVA and open it again.",
         "orb": "Run the NOVA installer again: this build is missing its orb frames.",
+        "disk space": "Free up space on this drive: an update needs room to unpack.",
+        "folder writable": "NOVA's own folder cannot be written: an update cannot land there.",
     }
 
     def add(what: str, ok: bool | None, detail: str = "") -> None:
@@ -3137,6 +3139,20 @@ def pc_report(app: "UltronApp | None" = None) -> list[str]:
     orb = Path(__file__).with_name("widget_orb")
     frames = sorted(orb.glob("*.webp")) if orb.is_dir() else []
     add("orb", bool(frames), f"{len(frames)} frames")
+
+    # Space and permission: the two ways an update fails that look like nothing happening.
+    try:
+        free = shutil.disk_usage(HOME_DIR).free / (1024**3)
+        add("disk space", free > 2.0, f"{free:.1f} GB free")
+    except Exception as exc:  # noqa: BLE001
+        add("disk space", None, f"could not ask ({type(exc).__name__})")
+    try:
+        probe = HOME_DIR / "write-test.tmp"
+        probe.write_text("ok", encoding="utf-8")
+        probe.unlink(missing_ok=True)
+        add("folder writable", True, str(HOME_DIR))
+    except Exception as exc:  # noqa: BLE001 - a read-only folder blocks every update
+        add("folder writable", False, f"{HOME_DIR}: {type(exc).__name__}")
 
     lines.append(f"desktop log: {HOME_DIR / 'desktop.log'}")
     lines.append(f"server log: {HOME_DIR / 'desktop-services.log'}")

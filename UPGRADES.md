@@ -220,3 +220,5 @@ looks. Numbered in the order they landed; nothing is added to make a number.
 93. The welcome back lands as a notification as well as speech, so it is not lost with the
     sound off.
 94. "What did you do today" also lists the PC actions it took, with the lookups left out.
+95. The PC check asks about disk space and whether NOVA's own folder can be written - the
+    two ways an update fails while looking like nothing happened.
