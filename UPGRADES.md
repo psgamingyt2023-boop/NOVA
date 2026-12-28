@@ -261,3 +261,6 @@ looks. Numbered in the order they landed; nothing is added to make a number.
 116. The About page points at the projects it is a fork of again: its credit links had all
      been rewritten to this fork, so Nitish's work and OpenJarvis were linked to a page
      that is not theirs. The whole frontend test suite is green: 465 tests.
+117. The daemon lifecycle test matches the refusal he can act on ("another NOVA server is
+     already running"), so the server suite is green apart from three tests that depend on
+     a native extension this machine has and a build machine may not.

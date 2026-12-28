@@ -74,7 +74,9 @@ def test_second_live_server_cannot_replace_registered_owner(state_dir, monkeypat
     daemon_cmd.record_server_state(999999, "127.0.0.1", 8899)
     monkeypatch.setattr(daemon_cmd, "_pid_alive", lambda pid: True)
 
-    with pytest.raises(RuntimeError, match="already registered"):
+    # NOVA: the wording is the one he can act on now ("quit it from the tray"), not the
+    # old internal phrase. The property is the same: a live owner is never replaced.
+    with pytest.raises(RuntimeError, match="already running"):
         run_server(FastAPI(), host="127.0.0.1", port=0, log_level="error")
 
     assert daemon_cmd._read_state()["pid"] == 999999
