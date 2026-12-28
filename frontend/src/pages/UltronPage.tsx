@@ -331,6 +331,7 @@ export function UltronPage() {
   // NOVA: a long job on his PC, visible in the taskbar and the window's tab, because the
   // window is often behind something else while it works.
   const [jobLine, setJobLine] = useState('');
+  const [jobId, setJobId] = useState('');
   // On a phone, Pilot works in other apps (lib/pilot.ts). It asks for support at every switch-on.
   const [flying, setFlying] = useState(false);
   const flyingRef = useRef(flying);
@@ -1387,6 +1388,7 @@ export function UltronPage() {
           if (!onPhone() && (d?.look === 'humanoid' || d?.look === 'orb')) setLookState(d.look);
           setPilot(d?.pilot_on ? d.pilot_status || 'ready' : '');
           setJobLine(typeof d?.job === 'string' ? d.job : '');
+          setJobId(typeof d?.job_id === 'string' ? d.job_id : '');
           // "learn my voice" said to the desktop app: open the voice setup here
           const at = d?.voice_setup_at ?? 0;
           if (voiceSetupSeen.current >= 0 && at > voiceSetupSeen.current) setTour(VOICE);
@@ -2262,6 +2264,45 @@ export function UltronPage() {
                   ))}
               </section>
             ))}
+          </div>
+        )}
+        {jobLine && (
+          // NOVA: a job on his PC shows here, where he is already looking, with the one
+          // control that matters while it runs.
+          <div
+            role="status"
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 8,
+              margin: '0 8px 6px',
+              padding: '4px 8px',
+              borderRadius: 8,
+              fontSize: 12,
+              color: 'var(--color-text-secondary)',
+              background: 'var(--color-bg-secondary)',
+            }}
+          >
+            <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              {jobLine}
+            </span>
+            {jobId && (
+              <button
+                type="button"
+                className="jv-icon"
+                aria-label="Stop the job"
+                title="Stop the job"
+                onClick={() => {
+                  void fetch(`${hub()}/v1/ultron/jobs/${jobId}/stop`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', ...authHeaders() },
+                    body: '{}',
+                  }).catch(() => undefined);
+                }}
+              >
+                <Square size={14} />
+              </button>
+            )}
           </div>
         )}
         <label className="sr-only" htmlFor="jv-input">Message NOVA</label>

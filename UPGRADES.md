@@ -253,3 +253,6 @@ looks. Numbered in the order they landed; nothing is added to make a number.
      the real router and a real job store.
 113. The three routes Settings fetches (the PC check, the logs, what it did) are tested
      through the real router, because a wrong path there fails silently in the page.
+114. A running job shows above the message box, in the window he is already looking at,
+     with a Stop button - and the events payload now says which job, so Stop stops that
+     one rather than guessing.

@@ -630,3 +630,38 @@ def test_the_settings_routes_all_answer(tmp_path, monkeypatch):
     did = client.get("/v1/ultron/what-i-did?hours=24").json()
     assert set(did) == {"facts", "say"}
     assert isinstance(did["say"], str) and did["say"]
+
+
+def test_the_window_is_told_which_job_is_running_so_it_can_stop_it(tmp_path, monkeypatch):
+    """A Stop button needs the id, not just the sentence."""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    import ultron.server.ultron_brain as brain
+    from ultron.server import jobs
+
+    jobs.configure(tmp_path / "jobs.json")
+    jobs.JOBS.clear()
+    monkeypatch.setattr(brain, "_check", lambda *_a, **_k: None)
+    monkeypatch.setattr(brain, "jobs", jobs, raising=False)
+
+    app = FastAPI()
+    app.include_router(brain.ultron_router)
+    client = TestClient(app)
+
+    idle = client.get("/v1/ultron/events?client=hud&listening=0").json()
+    assert idle["job"] == "" and idle["job_id"] == ""
+
+    import time as _t
+
+    def slow(_t2, _n, _total):
+        _t.sleep(0.4)
+        return True, "x"
+
+    job = jobs.create("tidy", ["one", "two"])
+    jobs.start(job, slow, speak=False)
+    _t.sleep(0.1)
+    running = client.get("/v1/ultron/events?client=hud&listening=0").json()
+    assert running["job_id"] == job.id
+    assert "step 1 of 2" in running["job"]
+    jobs.stop(job.id)

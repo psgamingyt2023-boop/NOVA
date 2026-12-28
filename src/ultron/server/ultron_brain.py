@@ -4273,8 +4273,10 @@ def ultron_events(
         "pilot_step": pilot_mode.STATE["step"],
         "pilot_since": pilot_mode.STATE["since"],
         "pilot_took": pilot_mode.STATE["took"],
-        # NOVA: what a long job is doing right now, so the window can say it.
+        # NOVA: what a long job is doing right now, so the window can say it - and which
+        # one, so the window's Stop button stops that job rather than guessing.
         "job": (jobs.active().line() if jobs.active() else ""),
+        "job_id": (jobs.active().id if jobs.active() else ""),
         # NOVA: and which job stopped, so the tray can offer to carry it on.
         "stopped_job": next(
             (
