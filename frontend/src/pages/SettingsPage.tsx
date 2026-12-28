@@ -401,6 +401,19 @@ export function SettingsPage() {
   const [pcAt, setPcAt] = useState(0);
   const [pcBusy, setPcBusy] = useState(false);
   const [pcCopied, setPcCopied] = useState(false);
+  const [didSay, setDidSay] = useState('');
+  const [didFacts, setDidFacts] = useState<{ jobs_finished?: string[]; jobs_open?: string[]; reminders_fired?: string[]; actions?: string[] } | null>(null);
+
+  const loadWhatIDid = useCallback(() => {
+    fetch('/v1/ultron/what-i-did?hours=24')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (!d) return;
+        setDidSay(d.say || '');
+        setDidFacts(d.facts || null);
+      })
+      .catch(() => {});
+  }, []);
   const [pcNoAnswer, setPcNoAnswer] = useState(false);
 
   const loadPcReport = useCallback(() => {
@@ -454,6 +467,14 @@ export function SettingsPage() {
     loadMic();
     loadJobs();
   }, [loadUpdate, loadMic, loadJobs]);
+
+  // NOVA: while a job is running the list has to move by itself; a stale "step 1 of 5"
+  // is what makes a long job look stuck.
+  useEffect(() => {
+    if (!jobList.some((j) => j.status === 'running')) return;
+    const timer = setInterval(loadJobs, 3000);
+    return () => clearInterval(timer);
+  }, [jobList, loadJobs]);
 
   useEffect(() => {
     fetch('/v1/ultron/voice')
@@ -910,6 +931,36 @@ export function SettingsPage() {
                 Refresh
               </button>
             </SettingRow>
+            <SettingRow
+              label="What has NOVA done?"
+              description={
+                didSay ||
+                'Ask here instead of asking out loud: it lists the jobs it finished, the ones still open, the reminders it fired and the actions it took in the last day.'
+              }
+            >
+              <button
+                onClick={loadWhatIDid}
+                className="text-sm px-3 py-1.5 rounded-lg"
+                style={{ background: 'var(--color-bg-secondary)', color: 'var(--color-text)', border: '1px solid var(--color-border)' }}
+              >
+                Show
+              </button>
+            </SettingRow>
+            {didFacts && (
+              <div className="px-3 pb-2 text-xs space-y-1" style={{ color: 'var(--color-text-secondary)' }}>
+                {([
+                  ['Finished', didFacts.jobs_finished],
+                  ['Still open', didFacts.jobs_open],
+                  ['Reminders fired', didFacts.reminders_fired],
+                  ['Actions taken', didFacts.actions],
+                ] as [string, string[] | undefined][]).map(([label, rows]) => (
+                  <div key={label}>
+                    <span style={{ color: 'var(--color-text)' }}>{label}: </span>
+                    {rows && rows.length ? rows.join(' · ') : 'nothing'}
+                  </div>
+                ))}
+              </div>
+            )}
             {jobList.slice(0, 5).map((j) => (
               <div key={j.id} className="px-3 pb-2 text-xs" style={{ color: 'var(--color-text-secondary)' }}>
                 <span style={{ color: 'var(--color-text)' }}>{j.title}</span>

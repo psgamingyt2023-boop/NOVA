@@ -3038,6 +3038,36 @@ def nova_mic_state(request: Request) -> dict:
     }
 
 
+def what_i_did_said(facts: dict) -> str:
+    """One spoken sentence from the records, for the tray item and for his ears."""
+    done = facts.get("jobs_finished") or []
+    open_jobs = facts.get("jobs_open") or []
+    fired = facts.get("reminders_fired") or []
+    parts: list[str] = []
+    if len(done) == 1:
+        parts.append(f"I finished {done[0].split(':')[0]}")
+    elif done:
+        parts.append(f"I finished {len(done)} jobs, the last was {done[0].split(':')[0]}")
+    if open_jobs:
+        parts.append(f"one is still open: {open_jobs[0]}")
+    if fired:
+        parts.append(f"I reminded you about {fired[0]}")
+    if not parts:
+        return "Nothing yet. Nothing has run since I came up."
+    text = ". ".join(parts[:3])
+    return text[:1].upper() + text[1:] + "."
+
+
+@ultron_router.get("/v1/ultron/what-i-did")
+def nova_what_i_did(request: Request, hours: int = 12) -> dict:
+    """What NOVA actually did, for the tray as well as for a question."""
+    _check(request)
+    from ultron.server import assistant_tools
+
+    facts = assistant_tools.run("what_i_did", {"hours": hours}, "")
+    return {"facts": facts, "say": what_i_did_said(facts)}
+
+
 @ultron_router.post("/v1/ultron/pc-check")
 def nova_pc_check(request: Request) -> dict:
     """Ask the desktop app to check this PC, from Settings as well as from the tray.

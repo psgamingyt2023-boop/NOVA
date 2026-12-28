@@ -232,3 +232,7 @@ looks. Numbered in the order they landed; nothing is added to make a number.
      load and the orb would simply be blank, which no test from source can catch.
 101. If orb.html is missing from a build, the window shows a plain dot instead of the whole
      interface shrunk into the orb's circle.
+102. Settings answers "what has NOVA done?": the sentence, the jobs it finished, the ones
+     still open, the reminders it fired and the actions it took, all from the records.
+103. The jobs list refreshes itself while a job runs, so a long job does not look stuck at
+     step 1.
