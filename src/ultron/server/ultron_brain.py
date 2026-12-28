@@ -2121,13 +2121,20 @@ def _job_runner(conv: str):
     """How one job step is executed: the fast path first, the model only if needed."""
 
     def run_step(text: str, number: int, total: int) -> tuple[bool, str]:
-        from ultron.server import desktop_control
-
         try:  # the floating cursor numbers the step he is watching
+            from ultron.server import desktop_control
+
             desktop_control.show_step(number, total, text)
-        except Exception:  # noqa: BLE001
+        except Exception:  # noqa: BLE001 - drawing must never stop a step
             pass
+        # NOVA: a step that needs his yes must stop the job and ask, never slide past.
+        # A risky PC action in a background job used to become a draft nobody saw, and
+        # the job carried on as if it had happened.
+        before = _DRAFTS.get(conv)
         answer = _instant(conv, text)
+        draft = _DRAFTS.get(conv)
+        if draft is not None and draft is not before:
+            return False, f"needs your yes first: {draft.get('say', 'a risky action')}"
         if answer is not None:
             failed = re.match(
                 r"(I couldn't|I could not|I can't|couldn't|Unknown|Nothing to|That isn't|"
@@ -2135,7 +2142,11 @@ def _job_runner(conv: str):
                 answer,
             )
             return (not failed), answer
-        return _model_step(conv, text)
+        result = _model_step(conv, text)
+        draft = _DRAFTS.get(conv)
+        if draft is not None and draft is not before:
+            return False, f"needs your yes first: {draft.get('say', 'a risky action')}"
+        return result
 
     return run_step
 

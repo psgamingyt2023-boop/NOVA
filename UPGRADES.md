@@ -176,3 +176,5 @@ looks. Numbered in the order they landed; nothing is added to make a number.
     draws into a detached canvas, and the orb follows the phase and the microphone level.
 73. A job that stopped carries on: the steps that worked stay done, the failed one and
     everything after it run again, and Settings has a "Carry on" button for it.
+74. A job step that needs his yes stops the job and says what it was about to do,
+    instead of turning into a draft nobody saw while the job carried on.

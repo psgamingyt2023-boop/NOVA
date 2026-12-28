@@ -285,3 +285,24 @@ def test_a_stopped_job_carries_on_without_repeating_what_worked(tmp_path):
     assert ran == ["step one", "step two", "step two", "step three"], "step one must not run twice"
     assert job.status == jobs.DONE
     assert all(s.status == jobs.DONE for s in job.steps)
+
+
+def test_a_job_stops_when_a_step_needs_his_yes(monkeypatch):
+    """A risky PC action inside a background job must ask, not slide past."""
+    import ultron.server.ultron_brain as brain
+
+    conv = "job-safety-test"
+    brain._DRAFTS.pop(conv, None)
+
+    def fake_instant(c: str, said: str):
+        brain._DRAFTS[c] = {"kind": "pc", "say": "Shall I delete the folder?"}
+        return "Shall I delete the folder?"
+
+    monkeypatch.setattr(brain, "_instant", fake_instant)
+    monkeypatch.setattr(brain, "_model_step", lambda c, t: (True, "did it"))
+    runner = brain._job_runner(conv)
+    ok, why = runner("delete the folder", 1, 3)
+    assert ok is False
+    assert "needs your yes" in why
+    assert "delete the folder" in why
+    brain._DRAFTS.pop(conv, None)
