@@ -162,10 +162,20 @@ function draw(t) {
   }
   if (STATE === 'thinking' || (MORPH < 1 && prev === STATES.thinking)) {
     const head = t * 2.4;
+    const hr = r * 1.10;  // the comet rides the rim, so it reads as motion, not a speck
+    const hx = CSS / 2 + Math.cos(head) * hr, hy = CSS / 2 + Math.sin(head) * hr;
+    const hg = ctx.createRadialGradient(hx, hy, 0, hx, hy, CSS * 0.075);
+    hg.addColorStop(0, 'rgba(255,244,226,0.95)');
+    hg.addColorStop(0.5, rgba(accent, 0.55));
+    hg.addColorStop(1, rgba(accent, 0));
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.fillStyle = hg;
+    ctx.beginPath(); ctx.arc(hx, hy, CSS * 0.075, 0, Math.PI * 2); ctx.fill();
+    ctx.globalCompositeOperation = 'source-over';
     for (let k = 0; k < 18; k++) {
       const a = head - k * 0.055;
-      arcShape(accent, r * 1.18, a - 0.10, a, (1 - k / 18) ** 1.2 * 0.95 * MORPH,
-               Math.max(2, CSS * 0.035), k === 0);
+      arcShape(accent, r * 1.10, a - 0.13, a, (1 - k / 18) ** 1.1 * 0.85 * MORPH,
+               Math.max(2, CSS * 0.030), false);
     }
   }
   if (STATE === 'speaking') {
@@ -179,12 +189,12 @@ function draw(t) {
     }
     // and a waveform deformation of the body's own rim
     ctx.globalCompositeOperation = 'lighter';
-    ctx.strokeStyle = rgba(accent, 0.55 + 0.35 * level);
+    ctx.strokeStyle = rgba(accent, 0.35 + 0.25 * level);
     ctx.lineWidth = Math.max(1.5, CSS * 0.022);
     ctx.beginPath();
     for (let i = 0; i <= 72; i++) {
       const a = (i / 72) * Math.PI * 2;
-      const wob = 1 + 0.06 * Math.sin(a * 6 + t * 9) * (0.4 + level);
+      const wob = 1 + 0.045 * Math.sin(a * 2 + t * 2.4) * (0.4 + level);
       const x = CSS / 2 + Math.cos(a) * r * wob;
       const y = CSS / 2 + Math.sin(a) * r * wob;
       if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
