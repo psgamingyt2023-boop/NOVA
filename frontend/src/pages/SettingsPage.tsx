@@ -400,6 +400,7 @@ export function SettingsPage() {
   const [pcReport, setPcReport] = useState('');
   const [pcAt, setPcAt] = useState(0);
   const [pcBusy, setPcBusy] = useState(false);
+  const [pcCopied, setPcCopied] = useState(false);
 
   const loadPcReport = useCallback(() => {
     fetch('/v1/ultron/pc-check')
@@ -942,14 +943,32 @@ export function SettingsPage() {
                   : 'Not run yet. It checks the server, the AI key, the microphone, the push-to-talk key, the window, the tray and the orb, and writes the answers to pc-check.txt.'
               }
             >
-              <button
-                onClick={runPcCheck}
-                disabled={pcBusy}
-                className="text-sm px-3 py-1.5 rounded-lg"
-                style={{ background: 'var(--color-bg-secondary)', color: 'var(--color-text)', border: '1px solid var(--color-border)' }}
-              >
-                {pcBusy ? 'Checking…' : 'Check now'}
-              </button>
+              <div className="flex gap-2 items-center">
+                <button
+                  onClick={runPcCheck}
+                  disabled={pcBusy}
+                  className="text-sm px-3 py-1.5 rounded-lg"
+                  style={{ background: 'var(--color-bg-secondary)', color: 'var(--color-text)', border: '1px solid var(--color-border)' }}
+                >
+                  {pcBusy ? 'Checking…' : 'Check now'}
+                </button>
+                {pcReport && (
+                  // NOVA: the point of the report is that he can send it, so copying it
+                  // is one click rather than selecting text out of a <pre>.
+                  <button
+                    onClick={() => {
+                      navigator.clipboard?.writeText(pcReport).then(
+                        () => setPcCopied(true),
+                        () => setPcCopied(false),
+                      );
+                    }}
+                    className="text-sm px-3 py-1.5 rounded-lg"
+                    style={{ background: 'var(--color-bg-secondary)', color: 'var(--color-text)', border: '1px solid var(--color-border)' }}
+                  >
+                    {pcCopied ? 'Copied' : 'Copy'}
+                  </button>
+                )}
+              </div>
             </SettingRow>
             {pcReport && (
               <pre

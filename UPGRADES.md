@@ -201,3 +201,5 @@ looks. Numbered in the order they landed; nothing is added to make a number.
 84. The thinking comet is one continuous tail: thick at a bright head on the rim, thinning
     to a hairline about 150 degrees behind it, riding the rim instead of floating beside
     it, and the tray frames are rendered again from the same canvas.
+85. The PC check report copies with one click, because the point of it is that he can
+    send it.
