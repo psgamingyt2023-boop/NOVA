@@ -3058,6 +3058,37 @@ def what_i_did_said(facts: dict) -> str:
     return text[:1].upper() + text[1:] + "."
 
 
+LOG_FILES = {
+    "desktop": "desktop.log",
+    "services": "desktop-services.log",
+    "server": "server-crash.log",
+    "update": "update.log",
+}
+
+
+@ultron_router.get("/v1/ultron/logs")
+def nova_logs(request: Request, name: str = "desktop", lines: int = 40) -> dict:
+    """The tail of one of NOVA's own logs, for Settings.
+
+    NOVA: the logs are the only place a fault is written down, and they were reachable
+    only by knowing which folder to open. The names are a fixed list: this never reads a
+    path the caller chose.
+    """
+    _check(request)
+    from ultron.core.paths import get_config_dir
+
+    filename = LOG_FILES.get(name)
+    if not filename:
+        raise HTTPException(status_code=404, detail="no such log")
+    path = get_config_dir() / filename
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return {"name": name, "path": str(path), "lines": [], "exists": False}
+    tail = text.splitlines()[-max(1, min(400, int(lines))):]
+    return {"name": name, "path": str(path), "lines": tail, "exists": True}
+
+
 @ultron_router.get("/v1/ultron/what-i-did")
 def nova_what_i_did(request: Request, hours: int = 12) -> dict:
     """What NOVA actually did, for the tray as well as for a question."""

@@ -526,3 +526,23 @@ def test_the_job_record_stays_bounded_and_keeps_the_one_he_may_carry_on(tmp_path
 
     assert len(jobs.JOBS) <= jobs.KEEP + 1, "finished jobs are trimmed to the limit"
     assert jobs.get(open_job.id) is not None, "the job he can carry on is never dropped"
+
+
+def test_the_logs_are_reachable_from_settings_and_never_a_path_of_its_own(tmp_path, monkeypatch):
+    """The logs were only reachable by knowing which folder to open."""
+    import ultron.server.ultron_brain as brain
+
+    monkeypatch.setattr("ultron.core.paths.get_config_dir", lambda: tmp_path)
+    monkeypatch.setattr(brain, "_check", lambda *_a, **_k: None)
+    (tmp_path / "desktop.log").write_text("one\ntwo\nthree\n", encoding="utf-8")
+
+    got = brain.nova_logs(request=None, name="desktop", lines=2)
+    assert got["lines"] == ["two", "three"] and got["exists"] is True
+
+    missing = brain.nova_logs(request=None, name="services", lines=5)
+    assert missing["lines"] == [] and missing["exists"] is False
+
+    import pytest
+
+    with pytest.raises(Exception):
+        brain.nova_logs(request=None, name="../../etc/passwd", lines=5)

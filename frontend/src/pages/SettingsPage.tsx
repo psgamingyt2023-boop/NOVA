@@ -401,6 +401,22 @@ export function SettingsPage() {
   const [pcAt, setPcAt] = useState(0);
   const [pcBusy, setPcBusy] = useState(false);
   const [pcCopied, setPcCopied] = useState(false);
+  const [logName, setLogName] = useState('desktop');
+  const [logLines, setLogLines] = useState<string[]>([]);
+  const [logPath, setLogPath] = useState('');
+
+  const loadLog = useCallback((which: string) => {
+    setLogName(which);
+    fetch(`/v1/ultron/logs?name=${which}&lines=40`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (!d) return;
+        setLogLines(d.lines || []);
+        setLogPath(d.path || '');
+      })
+      .catch(() => {});
+  }, []);
+
   const [didSay, setDidSay] = useState('');
   const [didFacts, setDidFacts] = useState<{ jobs_finished?: string[]; jobs_open?: string[]; reminders_fired?: string[]; actions?: string[] } | null>(null);
 
@@ -1082,6 +1098,53 @@ export function SettingsPage() {
               <p className="text-xs px-3 pb-2" style={{ color: 'var(--color-text-secondary)' }}>
                 Asking the NOVA app on this PC. If nothing comes back, the app is not running:
                 open NOVA and try again.
+              </p>
+            )}
+          </Section>
+
+          {/* NOVA: the logs are where a fault is written down; they used to need a folder */}
+          <Section title="Logs">
+            <SettingRow
+              label="NOVA's own log"
+              description={
+                logPath
+                  ? `The last lines of ${logPath.split(/[\\/]/).pop()}. Nothing leaves this PC.`
+                  : 'The last lines of the log that says what NOVA did and what went wrong.'
+              }
+            >
+              <div className="flex gap-2">
+                {[
+                  ['desktop', 'NOVA'],
+                  ['services', 'Services'],
+                  ['update', 'Updates'],
+                  ['server', 'Crashes'],
+                ].map(([key, label]) => (
+                  <button
+                    key={key}
+                    onClick={() => loadLog(key)}
+                    className="text-sm px-3 py-1.5 rounded-lg"
+                    style={{
+                      background: logName === key ? 'var(--color-accent)' : 'var(--color-bg-secondary)',
+                      color: logName === key ? '#fff' : 'var(--color-text)',
+                      border: '1px solid var(--color-border)',
+                    }}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </SettingRow>
+            {logLines.length > 0 && (
+              <pre
+                className="text-[11px] mx-3 mb-3 p-2 rounded-lg overflow-x-auto whitespace-pre-wrap"
+                style={{ background: 'var(--color-bg-tertiary)', color: 'var(--color-text-tertiary)' }}
+              >
+                {logLines.join('\n')}
+              </pre>
+            )}
+            {logPath && logLines.length === 0 && (
+              <p className="text-xs px-3 pb-2" style={{ color: 'var(--color-text-secondary)' }}>
+                That log is empty, which usually means nothing has gone wrong yet.
               </p>
             )}
           </Section>
