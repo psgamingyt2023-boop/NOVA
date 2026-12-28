@@ -546,3 +546,54 @@ def test_the_logs_are_reachable_from_settings_and_never_a_path_of_its_own(tmp_pa
 
     with pytest.raises(Exception):
         brain.nova_logs(request=None, name="../../etc/passwd", lines=5)
+
+
+def test_the_job_routes_work_end_to_end(tmp_path, monkeypatch):
+    """The window and Settings talk to these routes; nothing tested them before.
+
+    A real router, a real jobs store, and a stand-in for the model runner - the parts that
+    could break the feature he actually uses (start, list, stop, carry on).
+    """
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    import ultron.server.ultron_brain as brain
+    from ultron.server import jobs
+
+    jobs.configure(tmp_path / "jobs.json")
+    jobs.JOBS.clear()
+    monkeypatch.setattr(brain, "_check", lambda *_a, **_k: None)
+
+    ran: list[str] = []
+
+    def fake_runner(_conv):
+        def step(text, _n, _total):
+            ran.append(text)
+            return True, "did " + text
+
+        return step
+
+    monkeypatch.setattr(brain, "_job_runner", fake_runner)
+
+    app = FastAPI()
+    app.include_router(brain.ultron_router)
+    client = TestClient(app)
+
+    started = client.post(
+        "/v1/ultron/jobs", json={"title": "tidy", "steps": ["one", "two"]}
+    )
+    assert started.status_code == 200
+    job_id = started.json()["id"]
+    for _ in range(100):
+        if jobs.get(job_id).status in (jobs.DONE, jobs.FAILED):
+            break
+        import time as _t
+
+        _t.sleep(0.02)
+
+    listing = client.get("/v1/ultron/jobs").json()
+    assert any(j["id"] == job_id and j["status"] == jobs.DONE for j in listing["jobs"])
+    assert ran == ["one", "two"]
+
+    assert client.post(f"/v1/ultron/jobs/{job_id}/stop", json={}).status_code == 200
+    assert client.post("/v1/ultron/jobs", json={"steps": []}).status_code == 400
