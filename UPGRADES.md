@@ -267,3 +267,6 @@ looks. Numbered in the order they landed; nothing is added to make a number.
 118. The memory tests assert this fork's contract: memory works without the native Rust
      extension, and when a backend genuinely cannot be built the error says why. The
      server suite is green: 720 tests.
+119. The loop-guard test pins what both backends promise - a repeat is blocked and named -
+     instead of the Rust backend's exact call index, which failed on every machine without
+     the compiled extension.
