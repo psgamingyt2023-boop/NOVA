@@ -384,7 +384,7 @@ export function SettingsPage() {
   } | null>(null);
   const [updateMsg, setUpdateMsg] = useState('');
   const [jobList, setJobList] = useState<
-    { id: string; title: string; status: string; current: number; total: number; done_count: number; note: string; took?: number }[]
+    { id: string; title: string; status: string; current: number; total: number; done_count: number; note: string; took?: number; steps?: { n: number; text: string; status: string }[] }[]
   >([]);
 
   const loadJobs = useCallback(() => {
@@ -1003,6 +1003,23 @@ export function SettingsPage() {
                   >
                     Carry on
                   </button>
+                )}
+                {j.steps && j.steps.length > 0 && (
+                  // NOVA: the plan it wrote down, so a stopped job shows which step stopped
+                  // it rather than only that it stopped.
+                  <div className="ml-3 mt-0.5 space-y-0.5">
+                    {j.steps.slice(0, 8).map((st) => (
+                      <div key={st.n} className="text-[11px]" style={{ color: 'var(--color-text-tertiary)' }}>
+                        <span>{st.status === 'done' ? '✓' : st.status === 'failed' ? '✕' : st.status === 'running' ? '→' : '·'}</span>{' '}
+                        {st.n}. {st.text}
+                      </div>
+                    ))}
+                    {j.steps.length > 8 && (
+                      <div className="text-[11px]" style={{ color: 'var(--color-text-tertiary)' }}>
+                        and {j.steps.length - 8} more
+                      </div>
+                    )}
+                  </div>
                 )}
               </div>
             ))}

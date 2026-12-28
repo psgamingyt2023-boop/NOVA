@@ -241,3 +241,5 @@ looks. Numbered in the order they landed; nothing is added to make a number.
 105. Settings shows the last PC check as soon as it opens, instead of an empty box that
      read as a broken section.
 106. A finished job's one line says how long it took.
+107. Settings shows each job's plan: its steps, with the one that failed marked, so a
+     stopped job says which step stopped it rather than only that it stopped.
