@@ -213,3 +213,5 @@ looks. Numbered in the order they landed; nothing is added to make a number.
     report, and says something only when a line says no.
 90. The after-update check waits for the server to settle and asks again before calling a
     server-shaped check a failure, so a slow start is not reported as a broken update.
+91. "What did you do today" is a real tool: it reads the jobs that finished, the ones still
+    open, and the reminders it fired, and says so plainly - empty means empty.

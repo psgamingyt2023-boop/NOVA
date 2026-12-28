@@ -103,6 +103,13 @@ TOOLS = [
     ),
     _fn("list_reminders", "List upcoming reminders."),
     _fn(
+        "what_i_did",
+        "What NOVA has actually done for the user lately: jobs it finished, jobs still "
+        "open, PC actions it took and reminders it fired. Use when he asks what you did "
+        "today, while he was out, or whether anything is still running.",
+        {"hours": _I},
+    ),
+    _fn(
         "cancel_reminder",
         "Cancel a reminder by its id or words.",
         {"id_or_text": _S},
@@ -694,6 +701,30 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
                 {"id": i, "when": _nice(datetime.fromtimestamp(d)), "text": t}
                 for i, d, t in rows
             ]
+        }
+
+    if name == "what_i_did":
+        # NOVA: answered from the records, never from memory of a conversation: a job that
+        # did not run must not appear here, and one that stopped must say where.
+        from ultron.server import jobs
+
+        hours = max(1, min(72, int(args.get("hours") or 12)))
+        since = time.time() - hours * 3600
+        done = [j.line() for j in jobs.finished_since(since)]
+        open_jobs = [j.line() for j in jobs.unfinished()]
+        fired = []
+        with _lock, db() as con:
+            rows = con.execute(
+                "SELECT text FROM reminders WHERE done=1 AND due>=? ORDER BY due LIMIT 10",
+                (int(since),),
+            ).fetchall()
+            fired = [str(r[0]) for r in rows]
+        return {
+            "hours": hours,
+            "jobs_finished": done,
+            "jobs_open": open_jobs,
+            "reminders_fired": fired,
+            "note": "Empty lists mean nothing happened; say so plainly rather than padding.",
         }
 
     if name == "cancel_reminder":

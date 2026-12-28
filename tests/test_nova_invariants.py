@@ -415,3 +415,46 @@ def test_a_clean_update_says_nothing_at_all(tmp_path, monkeypatch):
 
     desktop.UltronApp._check_after_update(App())
     assert said == [], "nothing to report means no notification"
+
+
+def test_what_it_did_comes_from_the_records_and_not_from_imagination(tmp_path, monkeypatch):
+    """Asked "what did you do today", an assistant that pads is worse than one that says
+    "nothing". This tool reads jobs and fired reminders, and nothing else."""
+    from ultron.server import assistant_tools, jobs
+
+    import contextlib
+    import sqlite3
+    import time
+
+    jobs.configure(tmp_path / "jobs.json")
+    jobs.JOBS.clear()  # the store is module-wide: another test's jobs must not leak in
+
+    # A real sqlite file with the one table the reminders half reads.
+    con = sqlite3.connect(tmp_path / "nova.db")
+    con.execute(
+        "CREATE TABLE reminders (id INTEGER PRIMARY KEY, due INTEGER, text TEXT, "
+        "done INTEGER DEFAULT 0)"
+    )
+    con.execute(
+        "INSERT INTO reminders (due, text, done) VALUES (?,?,1)",
+        (int(time.time()) - 30, "call the electrician"),
+    )
+    con.commit()
+
+    @contextlib.contextmanager
+    def fake_db():
+        yield con
+
+    monkeypatch.setattr(assistant_tools, "db", fake_db)
+
+    def ok(_t, _n, _total):
+        return True, "did it"
+
+    job = jobs.create("tidy the downloads", ["one", "two"])
+    jobs.start(job, ok, speak=False).join(timeout=5)
+
+    out = assistant_tools.run("what_i_did", {"hours": 12}, "")
+    assert out["jobs_finished"] and "tidy the downloads" in out["jobs_finished"][0]
+    assert out["reminders_fired"] == ["call the electrician"]
+    assert out["jobs_open"] == []
+    assert "say so plainly" in out["note"]

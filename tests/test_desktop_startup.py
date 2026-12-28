@@ -153,6 +153,9 @@ class FakeApp:
     def _look_for_update(self):
         return None
 
+    def _check_after_update(self):  # NOVA: _boot checks this PC once per new build
+        return None
+
     def __init__(self):
         self.states, self.notes, self.spoken = [], [], []
         self.ears = type("Ears", (), {"run": lambda self: None})()
@@ -207,6 +210,7 @@ def test_boot_goes_online_when_the_server_is_up(boot):
         "ultron-events",
         "ultron-ears",
         "nova-update-check",
+        "nova-after-update",  # once per installed build, and only speaks when something is off
     ]
     assert app.spoken == ["NOVA online."]
 
