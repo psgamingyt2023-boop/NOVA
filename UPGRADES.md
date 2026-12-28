@@ -181,3 +181,4 @@ looks. Numbered in the order they landed; nothing is added to make a number.
 75. The tray has the job: a row naming the running job and its step, and a "Stop the
     job" item that works without opening anything.
 76. The window's orb shows acting while a job runs on the PC, even when the chat is idle.
+77. The welcome back also names a reminder it fired for him and a note he told it to keep.

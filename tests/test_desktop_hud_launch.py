@@ -38,6 +38,10 @@ def test_ensure_services_starts_hud_with_python_module_not_ultron_exe(
     monkeypatch.setattr(ultron_desktop, "_pick_port", lambda *_a, **_k: 5273)
     monkeypatch.setattr(ultron_desktop, "_is_hud", lambda _port: False)
     monkeypatch.setattr(ultron_desktop, "_port_open", lambda _port: True)
+    # The port is ours: otherwise ensure_services treats the answering port as his old
+    # install and picks another one, which is the right behaviour but not this test's
+    # subject (the shape of the HUD command).
+    monkeypatch.setattr(ultron_desktop, "_is_nova", lambda _port: True)
     monkeypatch.setattr(ultron_desktop.subprocess, "Popen", fake_popen)
 
     ultron_desktop.ensure_services()
