@@ -3000,6 +3000,22 @@ def pc_report(app: "UltronApp | None" = None) -> list[str]:
     from ultron import self_update
 
     lines.append(f"NOVA {self_update.current_version()} on this PC")
+    # NOVA: which build he is actually running, read from the file the installer writes.
+    # A report that does not say this cannot be acted on: "it does not work" could be any
+    # of a dozen builds.
+    here = Path(sys.executable).resolve().parent
+    for build in (here / "BUILD.txt", here / "backend" / "BUILD.txt"):
+        try:
+            tag = [
+                ln.strip()
+                for ln in build.read_text(encoding="utf-8").splitlines()
+                if ln.startswith("tag=")
+            ]
+        except OSError:
+            continue
+        if tag:
+            lines.append(f"installed build: {tag[0].split('=', 1)[1]} ({build})")
+            break
     lines.append(f"install folder: {Path(sys.executable).resolve().parent}")
     lines.append(f"NOVA's own folder: {HOME_DIR}")
 

@@ -207,3 +207,5 @@ looks. Numbered in the order they landed; nothing is added to make a number.
     is useful to him and not only to whoever reads the file.
 87. If the app does not answer the Settings check, Settings says so instead of leaving an
     old report looking like a fresh one.
+88. The PC check names the installed build, read from the BUILD.txt the installer writes,
+    so a report says which NOVA it came from.
