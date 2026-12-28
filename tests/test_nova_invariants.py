@@ -725,3 +725,11 @@ def test_the_key_can_be_tested_and_says_what_happened(monkeypatch):
     monkeypatch.setattr(brain, "_chat", broken)
     bad = client.post("/v1/ultron/keys/test", json={}).json()
     assert bad["ok"] is False and "401" in bad["error"]
+
+
+def test_the_window_does_not_call_itself_ultron_in_its_own_header():
+    """He named it NOVA. The window's header and splash still spelled U·L·T·R·O·N."""
+    page = (FRONTEND / "pages" / "UltronPage.tsx").read_text(encoding="utf-8")
+    assert "U·L·T·R·O·N" not in page, "the brand in the header must be NOVA"
+    assert page.count("N·O·V·A") >= 2, "header and splash both carry the name"
+    assert "ULTRON //" not in page

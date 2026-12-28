@@ -274,3 +274,5 @@ looks. Numbered in the order they landed; nothing is added to make a number.
      error back - "a key is set" and "it answers" are different facts.
 121. Settings shows what each job step returned, so a failed step says its error there
      instead of only in the log.
+122. The window's own header and splash say N·O·V·A. They had spelled U·L·T·R·O·N since
+     the fork, which is the first thing he sees when he opens it.
