@@ -270,3 +270,5 @@ looks. Numbered in the order they landed; nothing is added to make a number.
 119. The loop-guard test pins what both backends promise - a repeat is blocked and named -
      instead of the Rust backend's exact call index, which failed on every machine without
      the compiled extension.
+120. Settings can test the key: one tiny question to the model, and the answer or the exact
+     error back - "a key is set" and "it answers" are different facts.

@@ -363,6 +363,7 @@ export function SettingsPage() {
     active_label?: string;
     local_available?: boolean | null;
   } | null>(null);
+  const [aiTest, setAiTest] = useState<{ ok: boolean; answer: string; model: string; error: string } | null>(null);
   const [aiMsg, setAiMsg] = useState('');
   const [voice, setVoice] = useState<{ has_print: boolean; enabled: boolean; active: boolean } | null>(null);
   const [voiceMsg, setVoiceMsg] = useState('');
@@ -865,6 +866,34 @@ export function SettingsPage() {
                   Save key
                 </button>
               </div>
+            </SettingRow>
+            <SettingRow
+              label="Does it answer?"
+              description={
+                aiTest
+                  ? aiTest.ok
+                    ? `It answered "${aiTest.answer}"${aiTest.model ? ` with ${aiTest.model}` : ''}.`
+                    : `It did not answer: ${aiTest.error}`
+                  : 'Asks the model one tiny question, so "a key is set" is not the only thing we know.'
+              }
+            >
+              <button
+                onClick={async () => {
+                  setAiTest({ ok: false, answer: '', model: '', error: 'asking…' });
+                  const r = await fetch('/v1/ultron/keys/test', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: '{}',
+                  })
+                    .then((x) => (x.ok ? x.json() : null))
+                    .catch(() => null);
+                  setAiTest(r || { ok: false, answer: '', model: '', error: 'NOVA did not answer' });
+                }}
+                className="text-sm px-3 py-1.5 rounded-lg"
+                style={{ background: 'var(--color-bg-secondary)', color: 'var(--color-text)', border: '1px solid var(--color-border)' }}
+              >
+                Test
+              </button>
             </SettingRow>
             {aiMsg && (
               <p className="text-xs px-3 pb-2" style={{ color: 'var(--color-text-secondary)' }}>{aiMsg}</p>

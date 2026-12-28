@@ -699,3 +699,29 @@ def test_the_greeting_is_kept_for_the_window(tmp_path, monkeypatch):
     assert posted.json()["greeting"] == "I finished two jobs."
     kept = client.get("/v1/ultron/welcome").json()
     assert kept["text"] == "I finished two jobs." and kept["at"] > 0
+
+
+def test_the_key_can_be_tested_and_says_what_happened(monkeypatch):
+    """"A key is set" and "it answers" are different facts; Settings can now check both."""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    import ultron.server.ultron_brain as brain
+
+    monkeypatch.setattr(brain, "_check", lambda *_a, **_k: None)
+    app = FastAPI()
+    app.include_router(brain.ultron_router)
+    client = TestClient(app)
+
+    monkeypatch.setattr(
+        brain, "_chat", lambda messages, tools: {"content": "ready", "model": "test-model"}
+    )
+    ok = client.post("/v1/ultron/keys/test", json={}).json()
+    assert ok["ok"] is True and ok["answer"] == "ready" and ok["model"] == "test-model"
+
+    def broken(*_a, **_k):
+        raise RuntimeError("401 from the provider")
+
+    monkeypatch.setattr(brain, "_chat", broken)
+    bad = client.post("/v1/ultron/keys/test", json={}).json()
+    assert bad["ok"] is False and "401" in bad["error"]

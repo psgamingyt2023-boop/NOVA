@@ -2928,6 +2928,40 @@ def nova_keys(request: Request) -> dict:
         raise HTTPException(status_code=500, detail=str(exc))
 
 
+@ultron_router.post("/v1/ultron/keys/test")
+async def nova_test_key(request: Request) -> dict:
+    """Ask the configured model one tiny question, so "a key is set" is not the only claim.
+
+    NOVA: the Settings screen could say a key existed and nothing more. Whether that key
+    works is a different fact, and it is the one he cares about when replies stop coming.
+    """
+    _check(request, json_body=True)
+    import asyncio
+
+    def ask() -> dict:
+        try:
+            reply = _chat(
+                [
+                    {
+                        "role": "user",
+                        "content": "Reply with the single word: ready",
+                    }
+                ],
+                tools=False,
+            )
+            text = str((reply or {}).get("content") or "").strip()
+            return {
+                "ok": bool(text),
+                "answer": text[:80],
+                "model": str((reply or {}).get("model") or ""),
+                "error": "" if text else "the model answered with nothing",
+            }
+        except Exception as exc:  # noqa: BLE001 - the answer is the error, not a crash
+            return {"ok": False, "answer": "", "model": "", "error": f"{type(exc).__name__}: {exc}"[:300]}
+
+    return await asyncio.to_thread(ask)
+
+
 @ultron_router.post("/v1/ultron/keys")
 async def nova_set_key(request: Request) -> dict:
     """Save a provider key from the Settings screen. Same path as the chat command."""
