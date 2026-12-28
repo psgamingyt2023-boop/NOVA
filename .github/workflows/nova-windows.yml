@@ -103,6 +103,11 @@ jobs:
           du -sh backend-dist/nova-backend
           test -f backend-dist/nova-backend/_internal/ultron/server/static/index.html \
             || { echo "::error::the frozen backend cannot serve the page: static/ is not inside it"; exit 1; }
+          # NOVA: the window's orb is an iframe on this file. Without it the page loads and
+          # the orb is simply blank - a fault that looks like "the orb is broken" and is
+          # invisible to every test that runs from source.
+          test -f backend-dist/nova-backend/_internal/ultron/server/static/orb.html \
+            || { echo "::error::orb.html is not in the frozen backend: the window's orb would be blank"; exit 1; }
 
       # NOVA: the frozen binary has to say, itself, that the pieces NOVA needs are
       # inside it - Windows automation, the voice, the server, the speech backends.
