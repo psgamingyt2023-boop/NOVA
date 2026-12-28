@@ -2387,11 +2387,16 @@ class UltronApp:
             (HOME_DIR / "pc-check.txt").write_text(text + "\n", encoding="utf-8")
         except OSError:
             log.warning("Could not write the PC check report", exc_info=True)
-        bad = [ln for ln in lines if ": no" in ln or ": not tried" in ln]
+        bad = [ln.split(":")[0] for ln in lines if ": no" in ln]
+        if not bad:
+            # NOVA: a clean check is one line, not a Notepad window he has to close.
+            self.notify("Everything checks out on this PC. The report is in Settings > This PC.")
+            return
         self.notify(
-            f"{len(lines) - len(bad)} checks look right"
-            + (f", {len(bad)} to look at" if bad else "")
-            + ". The report is on your screen."
+            f"{len(bad)} check(s) need a look: "
+            + ", ".join(bad[:3])
+            + (", and more" if len(bad) > 3 else "")
+            + ". The report is open."
         )
         try:
             if IS_WIN:

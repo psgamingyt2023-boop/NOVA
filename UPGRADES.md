@@ -222,3 +222,5 @@ looks. Numbered in the order they landed; nothing is added to make a number.
 94. "What did you do today" also lists the PC actions it took, with the lookups left out.
 95. The PC check asks about disk space and whether NOVA's own folder can be written - the
     two ways an update fails while looking like nothing happened.
+96. A clean check is one line, not a Notepad window: the report opens only when a check
+    needs a look.
