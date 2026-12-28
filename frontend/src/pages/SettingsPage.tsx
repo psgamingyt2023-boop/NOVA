@@ -406,6 +406,7 @@ export function SettingsPage() {
   const [logPath, setLogPath] = useState('');
   const [logAt, setLogAt] = useState(0);
   const [logCopied, setLogCopied] = useState(false);
+  const [showAllJobs, setShowAllJobs] = useState(false);
 
   const loadLog = useCallback((which: string) => {
     setLogName(which);
@@ -959,13 +960,24 @@ export function SettingsPage() {
                   : 'Nothing yet. Ask for something with several steps and it runs as a job you can watch.'
               }
             >
-              <button
-                onClick={loadJobs}
-                className="text-sm px-3 py-1.5 rounded-lg"
-                style={{ background: 'var(--color-bg-secondary)', color: 'var(--color-text)', border: '1px solid var(--color-border)' }}
-              >
-                Refresh
-              </button>
+              <div className="flex gap-2">
+                {jobList.length > 5 && (
+                  <button
+                    onClick={() => setShowAllJobs((v) => !v)}
+                    className="text-sm px-3 py-1.5 rounded-lg"
+                    style={{ background: 'var(--color-bg-secondary)', color: 'var(--color-text)', border: '1px solid var(--color-border)' }}
+                  >
+                    {showAllJobs ? 'Show fewer' : `Show all ${jobList.length}`}
+                  </button>
+                )}
+                <button
+                  onClick={loadJobs}
+                  className="text-sm px-3 py-1.5 rounded-lg"
+                  style={{ background: 'var(--color-bg-secondary)', color: 'var(--color-text)', border: '1px solid var(--color-border)' }}
+                >
+                  Refresh
+                </button>
+              </div>
             </SettingRow>
             <SettingRow
               label="What has NOVA done?"
@@ -997,7 +1009,7 @@ export function SettingsPage() {
                 ))}
               </div>
             )}
-            {jobList.slice(0, 5).map((j) => (
+            {jobList.slice(0, showAllJobs ? 20 : 5).map((j) => (
               <div key={j.id} className="px-3 pb-2 text-xs" style={{ color: 'var(--color-text-secondary)' }}>
                 <span style={{ color: 'var(--color-text)' }}>{j.title}</span>
                 {' · '}

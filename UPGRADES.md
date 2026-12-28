@@ -248,3 +248,4 @@ looks. Numbered in the order they landed; nothing is added to make a number.
 109. Settings says when each log was last written, and can copy it in one click.
 110. The window's title shows the job while one runs ("NOVA - tidy the downloads: step 2
      of 5"), so it is visible in the taskbar when the window is behind something else.
+111. Settings can show the whole job list, not only the five most recent.
