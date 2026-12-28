@@ -187,3 +187,7 @@ looks. Numbered in the order they landed; nothing is added to make a number.
     so what is broken on his machine is a file he can send rather than a guess.
 79. The PC check is in Settings too, not only in the tray: the window asks the desktop
     app through a request file, waits for the report, and shows it in place.
+80. The floating orb grows: a taskbar icon at rest, about 110 px while it is listening,
+    thinking or talking, one step per frame so it swells rather than jumps, and back
+    down when it is done. The bigger sizes are rendered on the drawing thread and the
+    cache is bounded, so growing costs neither a freeze nor 100 MB of frames.

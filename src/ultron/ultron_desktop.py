@@ -1502,8 +1502,12 @@ class Widget:
         "failed": 0.9,
     }
     ACTIVE = ("hearing", "thinking", "speaking", "follow", "acting")
-    # NOVA: he asked for about the size of a taskbar icon, not a 96 px badge.
+    # NOVA: he asked for about the size of a taskbar icon at rest, and for it to grow
+    # to about 110 px while it is listening, thinking or talking - the orb is the thing
+    # that tells him it heard him, so it has to be big enough to read at a glance.
     SIZE = 34
+    BIG = 110
+    STEP = 8  # the sizes it is drawn at; every pixel would mean a render per frame
 
     def __init__(self, app: UltronApp):
         import tkinter as tk
@@ -1517,6 +1521,9 @@ class Widget:
             else self.root.winfo_fpixels("1i")
         )
         self.SIZE = round(self.SIZE * dpi / 96)  # same look at any display scale
+        self.BIG = round(self.BIG * dpi / 96)
+        self.size = self.SIZE  # where the growth is now
+        self.drawn = 0  # the size the canvas is currently laid out for
         self.win = tk.Toplevel(self.root)
         self.win.overrideredirect(True)
         self.win.attributes("-topmost", True, "-alpha", 0.4)
@@ -1537,10 +1544,10 @@ class Widget:
         # "NOVA" under the orb — shadow first for legibility on any wallpaper.
         font = widget_label_font(self.SIZE)
         ty = self.SIZE + self.LABEL_H // 2
-        self.canvas.create_text(
+        self.text_shadow = self.canvas.create_text(
             self.SIZE // 2 + 1, ty + 1, text="NOVA", fill="#1a0202", font=font
         )
-        self.canvas.create_text(
+        self.text_main = self.canvas.create_text(
             self.SIZE // 2, ty, text="NOVA", fill="#ff3b2e", font=font
         )
         sw, sh = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
@@ -1548,20 +1555,8 @@ class Widget:
         # the bottom edge and slides up from the middle of the taskbar when he talks
         # or NOVA listens, thinks or speaks, then slides back down.
         self.taskbar = self._taskbar_height()
-        self.SHOWN_Y = sh - self.SIZE - self.LABEL_H - self.taskbar - 8
         self.HIDDEN_Y = sh + 2  # fully off the screen
-        x, y = (sw - self.SIZE) // 2, self.HIDDEN_Y
-        # keep it on screen, counting every monitor (the virtual desktop)
-        if IS_WIN:
-            m = ctypes.windll.user32.GetSystemMetrics
-            vx, vy, vw, vh = m(76), m(77), m(78), m(79)
-        else:  # the X screen already spans every monitor
-            vx, vy, vw, vh = 0, 0, sw, sh
-        x, y = (
-            min(max(vx, x), vx + vw - self.SIZE),
-            min(max(vy, y), vy + vh - self.SIZE),
-        )
-        self.win.geometry(f"{self.SIZE}x{self.SIZE + self.LABEL_H}+{x}+{y}")
+        self._layout()
         self.frames: dict[str, list] = {}
         self.tick, self.press, self.shown = 0, None, None
         # NOVA: slide state - where the orb is, where it should be, and when it was
@@ -1572,6 +1567,8 @@ class Widget:
         self.still_for = 2.5  # seconds of quiet before it slides away
         # Rendering all looks takes a few seconds, so do it off the UI thread.
         self.pil: dict[str, list] = {}
+        self._queue: list[tuple[str, int, int]] = []
+        self._queued: set[str] = set()
 
         def render():
             try:
@@ -1589,11 +1586,25 @@ class Widget:
                     # NOVA: five voice levels per state, so the small orb swells with
                     # the microphone and the voice instead of looping one clip.
                     for bucket in range(5):
-                        self.pil[f"{st}:{bucket}"] = orb_frames(
+                        self.pil[f"{st}:{bucket}:{self.SIZE}"] = orb_frames(
                             st, self.SIZE, bucket / 4
                         )
             except Exception:
                 log.exception("Orb rendering failed")
+            # NOVA: the orb grows while it is listening or talking, so the bigger
+            # sizes are rendered here too - on this thread, never on the one drawing.
+            while True:
+                if not self._queue:
+                    time.sleep(0.05)
+                    continue
+                st, bucket, size = self._queue.pop(0)
+                key = f"{st}:{bucket}:{size}"
+                try:
+                    self.pil[key] = orb_frames(st, size, bucket / 4)
+                except Exception:  # noqa: BLE001 - one missing size must not stop the rest
+                    log.debug("Orb frames %s could not be rendered", key)
+                finally:
+                    self._queued.discard(key)
 
         threading.Thread(target=render, daemon=True, name="ultron-orb").start()
         # NOVA: convert every state's frames to Tk images while the orb is still
@@ -1614,6 +1625,77 @@ class Widget:
         ):
             self.canvas.bind(ev, fn)
         self._frame()
+
+    def _nearest_frames(self, state: str, bucket: int):
+        """The frames at the size it wants, or the closest one already rendered.
+
+        NOVA: only the size it actually wants is asked for - asking for every step in
+        between would queue dozens of animations, each about 1.5 MB of images, for a
+        swell that lasts half a second. Until that size arrives the nearest one is shown,
+        and the window is laid out for exactly the size that is drawn, so nothing is
+        stretched.
+        """
+        key = f"{state}:{bucket}:{self.size}"
+        if key in self.pil:
+            return self.size, self.pil[key]
+        if key not in self._queued:  # ask once, not once per frame
+            self._queued.add(key)
+            self._queue.append((state, bucket, self.size))
+        for d in range(self.STEP, self.BIG - self.SIZE + self.STEP, self.STEP):
+            for size in (self.size - d, self.size + d):
+                if self.SIZE <= size <= self.BIG:
+                    got = self.pil.get(f"{state}:{bucket}:{size}")
+                    if got:
+                        return size, got
+        return None, None
+
+    def _layout(self, size: int | None = None) -> None:
+        """Put the window, the canvas and the label right for *size* (what is drawn).
+
+        NOVA: the orb grows from a taskbar-icon 34 px to about 110 px while it is
+        listening, thinking or talking, so everything that used the size has to be
+        recomputed when it changes - the canvas, the label under it, where the orb
+        sits above the taskbar, and how far it has to slide to hide. The size it is
+        growing towards and the size on screen are kept apart: a step the renderer has
+        not finished yet must not pull the growth backwards.
+        """
+        size = self.size if size is None else size
+        self.LABEL_H = round(size * 0.3)
+        sw, sh = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
+        self.canvas.configure(width=size, height=size + self.LABEL_H)
+        ty = size + self.LABEL_H // 2
+        self.canvas.coords(self.text_shadow, size // 2 + 1, ty + 1)
+        self.canvas.coords(self.text_main, size // 2, ty)
+        font = widget_label_font(size)
+        self.canvas.itemconfigure(self.text_shadow, font=font)
+        self.canvas.itemconfigure(self.text_main, font=font)
+        self.SHOWN_Y = sh - size - self.LABEL_H - self.taskbar - 8
+        self._place()
+        self.drawn = size
+        # NOVA: a grown orb's frames are about 1.5 MB a state, so only the rest size and
+        # the size being drawn are kept; the renderer can always make another.
+        keep = {f":{self.SIZE}", f":{size}"}
+        for key in list(getattr(self, "frames", {})):
+            if not any(key.endswith(k) for k in keep):
+                self.frames.pop(key, None)
+        pil = getattr(self, "pil", {})
+        for key in list(pil):
+            if not any(key.endswith(k) for k in keep) and len(pil) > 12:
+                pil.pop(key, None)
+
+    def _place(self) -> None:
+        """Put the window where it belongs at the size on screen, on any monitor."""
+        size = self.drawn or self.size
+        sw, sh = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
+        # keep it on screen, counting every monitor (the virtual desktop)
+        if IS_WIN:
+            m = ctypes.windll.user32.GetSystemMetrics
+            vx, vy, vw, vh = m(76), m(77), m(78), m(79)
+        else:  # the X screen already spans every monitor
+            vx, vy, vw, vh = 0, 0, sw, sh
+        x = min(max(vx, (sw - size) // 2), vx + vw - size)
+        y = int(min(max(vy, getattr(self, "pos_y", self.HIDDEN_Y)), vy + vh - size))
+        self.win.geometry(f"{size}x{size + self.LABEL_H}+{x}+{y}")
 
     def _pill_init(self, tk, sw: int) -> None:  # noqa: ANN001
         """Pilot mode's pill (drawn by pilot_pill): top centre, see-through to clicks."""
@@ -1704,14 +1786,30 @@ class Widget:
 
             level = float(getattr(self.app, "level", 0.0) or 0.0)
             bucket = max(0, min(4, round(level * 4)))
+            # NOVA: the size follows the state - small at rest, big while it listens,
+            # thinks or talks - one step per frame so the change is a swell, not a jump.
+            want = self.BIG if state in self.ACTIVE else self.SIZE
+            if self.size != want:
+                self.size += self.STEP if want > self.size else -self.STEP
+                self.size = max(self.SIZE, min(self.BIG, self.size))
+            drawn, frames = self._nearest_frames(state, bucket)
+            if frames is None:
+                drawn, frames = self._nearest_frames(state, 0)
+            if frames is None:
+                drawn, frames = self._nearest_frames("idle", 0)
+            if drawn and drawn != self.drawn:
+                self._layout(drawn)
             for st, bk in ((state, bucket), (state, 0), ("idle", 0)):
-                key = f"{st}:{bk}"
-                if key not in self.frames and key in self.pil:
-                    self.frames[key] = [ImageTk.PhotoImage(f) for f in self.pil[key]]
+                for size in {self.drawn, self.SIZE}:
+                    key = f"{st}:{bk}:{size}"
+                    if key not in self.frames and key in self.pil:
+                        self.frames[key] = [
+                            ImageTk.PhotoImage(f) for f in self.pil[key]
+                        ]
             frames = (
-                self.frames.get(f"{state}:{bucket}")
-                or self.frames.get(f"{state}:0")
-                or self.frames.get("idle:0")
+                self.frames.get(f"{state}:{bucket}:{self.drawn}")
+                or self.frames.get(f"{state}:0:{self.drawn}")
+                or self.frames.get(f"idle:0:{self.drawn}")
             )
             if frames:
                 self.tick += 1
@@ -1725,14 +1823,14 @@ class Widget:
         """Turn rendered frames into Tk images ahead of time, off the visible path."""
         from PIL import ImageTk
 
-        for state in list(self.pil):
-            if state in self.frames:
+        for key in list(self.pil):
+            if key in self.frames:
                 continue
             try:
-                self.frames[state] = [ImageTk.PhotoImage(f) for f in self.pil[state]]
+                self.frames[key] = [ImageTk.PhotoImage(f) for f in self.pil[key]]
             except Exception:  # noqa: BLE001 - a bad frame must not stop the orb
-                log.debug("Orb frames for %s could not be prepared", state)
-        if len(self.frames) < 9:  # the renderer is still working
+                log.debug("Orb frames for %s could not be prepared", key)
+        if len(self.frames) < 45:  # the renderer is still working: nine states, five levels
             self.root.after(400, self._preconvert)
 
     def _taskbar_height(self) -> int:
@@ -1758,11 +1856,7 @@ class Widget:
             self.pos_y = float(y)
         else:
             self.pos_y += gap * 0.28  # quick at first, settling at the end
-        sw = self.root.winfo_screenwidth()
-        self.win.geometry(
-            f"{self.SIZE}x{self.SIZE + self.LABEL_H}"
-            f"+{(sw - self.SIZE) // 2}+{int(self.pos_y)}"
-        )
+        self._place()
 
     def run(self):
         self.root.mainloop()
