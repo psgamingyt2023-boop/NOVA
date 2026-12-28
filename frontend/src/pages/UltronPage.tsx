@@ -34,6 +34,7 @@ import { lessons, parseTask, runTask } from '../lib/teach';
 import { facts, HANDS_NOTE, HANDS_SAID, memoryCommand, memoryNote, recitesHands } from '../lib/skills';
 import { PhoneVision } from '../components/PhoneVision';
 import { IN_APP, VisionMode, visionFrame } from '../components/VisionMode';
+import { LiveOrb } from '../components/LiveOrb';
 import { OrbParams, demoFrame, resolveOrbState, splitStatusFrames, type BrainErrorDetail, type Effort, type OrbEvent, type OrbState } from '../lib/orbStates';
 import { ErrorReportPanel } from '../components/ErrorReportPanel';
 import type { ErrorReportInput } from '../lib/errorReport';
@@ -382,6 +383,15 @@ export function UltronPage() {
   }, []);
 
   const [phase, setPhase] = useState<Phase>('idle');
+  // NOVA: the six orb states, from the phase the window already tracks.
+  const liveOrbState =
+    phase === 'listening'
+      ? 'hearing'
+      : phase === 'thinking'
+        ? 'thinking'
+        : phase === 'speaking'
+          ? 'speaking'
+          : 'idle';
   useEffect(() => {
     if (!flying || phase !== 'idle') return;
     const quiet = setTimeout(() => setFlying(false), 5 * 60_000);
@@ -1661,7 +1671,10 @@ export function UltronPage() {
 
   // ------------------------------------------------------- VAD + spectrum loop
   useEffect(() => {
-    const canvas = canvasRef.current!;
+    // NOVA: the visible orb is public/orb.html now (LiveOrb). This loop still runs,
+    // because it also drives the recorder and the levels the rest of the page reads;
+    // it draws into a detached canvas instead of the one that used to be on screen.
+    const canvas = canvasRef.current ?? document.createElement('canvas');
     // The v3 neural orb needs WebGL2; without it (or if chosen in Settings) the classic web is drawn.
     const orb = settingsRef.current.orb === 'neural' ? NeuralOrb.create(canvas) : null;
     const g = orb ? null : canvas.getContext('2d');
@@ -1863,7 +1876,7 @@ export function UltronPage() {
           onCore={onCore}
           onDraft={setDraft}
           onAsk={ask}
-          orb={<canvas key={`${settings.orb}${orbRun}`} ref={canvasRef} className="jv-canvas" />}
+          orb={<LiveOrb state={liveOrbState} size={160} />}
           activity={
             stats?.actions?.length ? (
               <ol className="jv-feed">
@@ -2014,8 +2027,8 @@ export function UltronPage() {
               <circle cx="200" cy="200" r="112" strokeWidth="1" opacity=".5" />
               <g className="jv-spin"><circle cx="200" cy="200" r="132" strokeWidth="4" strokeDasharray="90 740" /></g>
             </svg>
-            {/* remounted when the orb style changes: a canvas keeps its first context type */}
-            <canvas key={`${settings.orb}${orbRun}`} ref={canvasRef} className="jv-canvas" />
+            {/* NOVA: the same canvas the tray orb uses, drawn live, following his voice */}
+            <LiveOrb state={liveOrbState} size={180} />
           </button>
           <div className="jv-status" role="status">
             <span className="jv-dot" />
