@@ -665,3 +665,37 @@ def test_the_window_is_told_which_job_is_running_so_it_can_stop_it(tmp_path, mon
     assert running["job_id"] == job.id
     assert "step 1 of 2" in running["job"]
     jobs.stop(job.id)
+
+
+def test_the_greeting_is_kept_for_the_window(tmp_path, monkeypatch):
+    """Spoken only, the welcome back was lost with the sound off. It is kept once."""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    import ultron.server.ultron_brain as brain
+    from ultron.server import assistant_tools, welcome_back
+
+    monkeypatch.setattr(brain, "_check", lambda *_a, **_k: None)
+    store: dict[str, str] = {}
+
+    def fake_kv(key, value=None):
+        if value is None:
+            return store.get(key)
+        store[key] = value
+        return value
+
+    monkeypatch.setattr(assistant_tools, "_kv", fake_kv)
+    monkeypatch.setattr(welcome_back, "compose", lambda since: "I finished two jobs.")
+
+    app = FastAPI()
+    app.include_router(brain.ultron_router)
+    client = TestClient(app)
+
+    assert client.get("/v1/ultron/welcome").json()["text"] == ""
+
+    import time as _t
+
+    posted = client.post("/v1/ultron/welcome", json={"since": _t.time() - 3 * 3600})
+    assert posted.json()["greeting"] == "I finished two jobs."
+    kept = client.get("/v1/ultron/welcome").json()
+    assert kept["text"] == "I finished two jobs." and kept["at"] > 0

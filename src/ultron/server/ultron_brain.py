@@ -3248,7 +3248,34 @@ async def nova_welcome(request: Request) -> dict:
     except Exception:  # noqa: BLE001 - a greeting must never break a start
         logger.warning("Welcome-back greeting failed", exc_info=True)
         text = ""
+    if text:
+        # NOVA: the greeting is spoken by the desktop app, which is no use to him with the
+        # sound off. Kept here so the window can show the same words once.
+        try:
+            from ultron.server import assistant_tools as _at
+
+            _at._kv("last_greeting", f"{_time.time():.0f}|{text}")  # noqa: SLF001
+        except Exception:  # noqa: BLE001
+            logger.debug("Could not keep the greeting for the window", exc_info=True)
     return {"greeting": text, "away": round(away)}
+
+
+@ultron_router.get("/v1/ultron/welcome")
+def nova_welcome_last(request: Request) -> dict:
+    """The last greeting, so the window can show what the app said out loud."""
+    _check(request)
+    from ultron.server import assistant_tools
+
+    try:
+        raw = assistant_tools._kv("last_greeting") or ""  # noqa: SLF001
+    except Exception:  # noqa: BLE001
+        raw = ""
+    at, _, text = raw.partition("|")
+    try:
+        when = float(at)
+    except ValueError:
+        when = 0.0
+    return {"text": text, "at": when}
 
 
 _ORB_LEVEL: dict[str, float] = {"level": 0.0, "at": 0.0}

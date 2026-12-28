@@ -1369,6 +1369,27 @@ export function UltronPage() {
     [go, playBrowser, playKokoro, resume, say],
   );
 
+  // NOVA: the greeting the app says out loud also appears here, once, so it is not lost
+  // with the sound off.
+  const greetingSeen = useRef(0);
+  useEffect(() => {
+    const tick = () => {
+      fetch(`${hub()}/v1/ultron/welcome`, { headers: authHeaders() })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => {
+          if (!d?.text || !d.at) return;
+          if (greetingSeen.current >= 0 && d.at > greetingSeen.current && Date.now() / 1000 - d.at < 600) {
+            say({ role: 'system', text: d.text });
+          }
+          greetingSeen.current = d.at;
+        })
+        .catch(() => undefined);
+    };
+    tick();
+    const timer = setInterval(tick, 60000);
+    return () => clearInterval(timer);
+  }, [say]);
+
   useEffect(() => {
     document.title = jobLine ? `NOVA - ${jobLine}` : 'NOVA';
     return () => {
