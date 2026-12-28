@@ -236,3 +236,5 @@ looks. Numbered in the order they landed; nothing is added to make a number.
      still open, the reminders it fired and the actions it took, all from the records.
 103. The jobs list refreshes itself while a job runs, so a long job does not look stuck at
      step 1.
+104. The job record is bounded: finished jobs are trimmed to the last fifty, and a job he
+     can still carry on is never dropped.

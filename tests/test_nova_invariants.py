@@ -502,3 +502,27 @@ def test_the_tray_and_settings_can_say_what_it_did_in_one_sentence():
         {"jobs_finished": [], "jobs_open": ["a job: step 2 of 5"], "reminders_fired": []}
     )
     assert "still open" in open_job and "step 2 of 5" in open_job
+
+
+def test_the_job_record_stays_bounded_and_keeps_the_one_he_may_carry_on(tmp_path):
+    """Written in full on every step and never trimmed, the record grew for no reason.
+
+    What it must never drop is the job he can still carry on.
+    """
+    from ultron.server import jobs
+
+    jobs.configure(tmp_path / "jobs.json")
+    jobs.JOBS.clear()
+
+    def ok(_t, _n, _total):
+        return True, "x"
+
+    for i in range(jobs.KEEP + 10):
+        job = jobs.create(f"job {i}", ["one"])
+        jobs.start(job, ok, speak=False).join(timeout=5)
+    open_job = jobs.create("still open", ["a", "b"])
+    jobs.stop(open_job.id)
+    jobs._persist()
+
+    assert len(jobs.JOBS) <= jobs.KEEP + 1, "finished jobs are trimmed to the limit"
+    assert jobs.get(open_job.id) is not None, "the job he can carry on is never dropped"

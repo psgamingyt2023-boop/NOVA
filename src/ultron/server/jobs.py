@@ -105,6 +105,26 @@ def configure(path) -> None:
     load()
 
 
+KEEP = 50  # finished jobs kept on disk; unfinished ones are never dropped
+
+
+def _trim() -> None:
+    """Keep the record bounded. Called under the lock, before every save.
+
+    NOVA: the file was written in full on every step of every job and nothing was ever
+    removed, so after weeks of use the record grows without limit for no one's benefit.
+    A job that is still running, failed or interrupted is always kept: that is the one he
+    may want to carry on.
+    """
+    if len(JOBS) <= KEEP:
+        return
+    finished = sorted(
+        (j for j in JOBS.values() if j.status == DONE), key=lambda j: j.updated
+    )
+    for job in finished[: max(0, len(JOBS) - KEEP)]:
+        JOBS.pop(job.id, None)
+
+
 def _persist() -> None:
     if _FILE is None:
         return
@@ -112,6 +132,7 @@ def _persist() -> None:
         _FILE.parent.mkdir(parents=True, exist_ok=True)
         tmp = _FILE.with_suffix(".tmp")
         with _LOCK:
+            _trim()
             payload = {"jobs": [j.as_dict() for j in JOBS.values()]}
         tmp.write_text(json.dumps(payload, indent=1), encoding="utf-8")
         tmp.replace(_FILE)
