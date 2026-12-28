@@ -2976,10 +2976,26 @@ def pc_report(app: "UltronApp | None" = None) -> list[str]:
     noticing something missing. So this asks each one and writes down the answer.
     """
     lines: list[str] = []
+    # NOVA: a report full of "no" is a puzzle. Each one carries the thing to do about it,
+    # in the same line, so it is useful to him and not only to whoever reads the file.
+    FIX = {
+        "server answering": "Close NOVA and open it again; Settings > Updates has the log.",
+        "AI key set": "Settings > AI provider puts a key in.",
+        "brain answering": "Settings > AI provider: it has no model it can reach.",
+        "voice": "Settings > Speech: Windows has no voice to speak with.",
+        "microphone": "Settings > Your voice > Test microphone, or plug a microphone in.",
+        "push to talk": "Settings > Your voice; the wake word still works without it.",
+        "window page": "Close the window and open NOVA again from the tray.",
+        "tray": "Close NOVA and open it again.",
+        "orb": "Run the NOVA installer again: this build is missing its orb frames.",
+    }
 
     def add(what: str, ok: bool | None, detail: str = "") -> None:
         word = "yes" if ok else ("no" if ok is False else "not tried")
-        lines.append(f"{what}: {word}" + (f" - {detail}" if detail else ""))
+        line = f"{what}: {word}" + (f" - {detail}" if detail else "")
+        if ok is False and what in FIX:
+            line += f"\n  what to do: {FIX[what]}"
+        lines.append(line)
 
     from ultron import self_update
 

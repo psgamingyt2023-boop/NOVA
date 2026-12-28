@@ -203,3 +203,5 @@ looks. Numbered in the order they landed; nothing is added to make a number.
     it, and the tray frames are rendered again from the same canvas.
 85. The PC check report copies with one click, because the point of it is that he can
     send it.
+86. Every "no" in the PC check carries what to do about it on the next line, so the report
+    is useful to him and not only to whoever reads the file.
