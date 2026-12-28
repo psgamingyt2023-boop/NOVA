@@ -178,3 +178,6 @@ looks. Numbered in the order they landed; nothing is added to make a number.
     everything after it run again, and Settings has a "Carry on" button for it.
 74. A job step that needs his yes stops the job and says what it was about to do,
     instead of turning into a draft nobody saw while the job carried on.
+75. The tray has the job: a row naming the running job and its step, and a "Stop the
+    job" item that works without opening anything.
+76. The window's orb shows acting while a job runs on the PC, even when the chat is idle.

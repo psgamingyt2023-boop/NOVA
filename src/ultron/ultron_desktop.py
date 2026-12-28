@@ -2215,6 +2215,21 @@ class UltronApp:
         log.warning("Welcome back: %s", text)
         self.mouth.say(_persona(text))
 
+    def _stop_job(self) -> None:
+        """Stop the running job from the tray."""
+        try:
+            jobs = httpx.get(f"{API}/v1/ultron/jobs", timeout=5).json().get("jobs") or []
+            active = next((j for j in jobs if j.get("status") == "running"), None)
+            if not active:
+                self.notify("No job is running.")
+                return
+            httpx.post(
+                f"{API}/v1/ultron/jobs/{active['id']}/stop", json={}, timeout=5
+            )
+            self.notify(f"Stopping {active.get('title', 'the job')}.")
+        except Exception:  # noqa: BLE001 - a tray click must never raise
+            log.warning("Could not stop the job", exc_info=True)
+
     def _read_mode(self) -> None:
         try:
             d = httpx.get(f"{API}/v1/ultron/brain", timeout=5).json()
@@ -2414,6 +2429,16 @@ class UltronApp:
                 # build this is and answers when clicked.
                 lambda _i: f"NOVA {self.version} (this build)",
                 lambda *_: self.notify(f"You are on NOVA {self.version}."),
+            ),
+            Item(
+                # NOVA: the long job, and the way to stop it, without opening anything.
+                lambda _i: (f"Job: {getattr(self, 'job_line', '')}" if getattr(self, "job_line", "") else "No job running"),
+                lambda *_: self.notify(getattr(self, "job_line", "") or "No job is running."),
+            ),
+            Item(
+                "Stop the job",
+                lambda *_: self._stop_job(),
+                enabled=lambda _i: bool(getattr(self, "job_line", "")),
             ),
             Item(
                 lambda _i: (
