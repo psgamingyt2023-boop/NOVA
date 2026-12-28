@@ -11,24 +11,34 @@
 <body>
 <canvas id="orb"></canvas>
 <script>
-/* NOVA's orb: one live canvas, drawn every frame.
+/* NOVA's orb: a gyroscope of light.
  *
- * It is an emitter, not an icon: a bright core with a soft falloff, turbulence inside
- * the body that moves on its own, a rim brighter than the middle, and light that spills
- * past the icon's own bounds. States morph into each other instead of swapping, and the
- * size follows the voice: 34 px at rest, up to 110 px while he talks or NOVA answers.
+ * Eleven rings of light, each on its own axis, its own speed, its own radius and its own
+ * brightness: tight and bright near the core, wide and faint at the edge. Every ring is
+ * drawn in 3D and every segment knows its own depth, so rings pass over and under each
+ * other and behind the core instead of reading as flat circles. Light adds up where they
+ * cross, which is what makes the crossings glow.
  *
- * Query parameters let the build render stills from the same code, so the checked-in
- * art and the live thing can never drift apart:
+ * It is not decoration: the rings are the reaction. Voice level drives their speed and
+ * their brightness, a peak sends a wave travelling out through them, listening pulls them
+ * inward and spins them up, thinking accelerates them and sends one ring out of formation,
+ * working sweeps them in sequence, an error snaps them apart. Idle is a slow drift and
+ * never freezes.
+ *
+ * Query parameters let the build render stills, sheets and the motion capture from this
+ * same code, so the checked-in art and the live thing can never drift apart:
  *   ?state=speaking&level=0.6&size=110&t=0.3&still=1
+ *   ?state=idle&level=0&size=192&sheet=12&loop=1      (one screenshot, N frames)
+ *   ?demo=1&size=110&sheet=24&fps=20&t=2.4            (the motion capture timeline)
  */
 const params = new URLSearchParams(location.search);
 let STATE = params.get('state') || 'idle';
 const LEVEL = parseFloat(params.get('level') || '0');   // 0..1 voice/mic level
 const SIZE = parseInt(params.get('size') || '110', 10);
 const STILL = params.get('still') === '1';
+const DEMO = params.get('demo') === '1';
+const FPS = parseFloat(params.get('fps') || '20');
 const T0 = parseFloat(params.get('t') || '0');
-const MORPH = parseFloat(params.get('morph') || '1');   // 0 = previous state, 1 = this one
 
 const canvas = document.getElementById('orb');
 const dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -40,253 +50,286 @@ canvas.style.height = CSS + 'px';
 let ctx = canvas.getContext('2d');
 ctx.scale(dpr, dpr);
 
-const RED = [255, 70, 40];        // speaking: warm, the only warm red
-const TEAL = [40, 170, 200];      // idle: cool and calm
-const CYAN = [40, 225, 235];      // hearing: unmistakable
-const GOLD = [255, 178, 40];      // thinking: amber gold
-const GREEN = [60, 210, 120];     // acting
-const PINK = [210, 40, 210];      // error
-const AMBER = [255, 150, 30];
-const MAGENTA = [176, 8, 196];
+const CYAN = [120, 225, 255];
+const VIOLET = [170, 130, 255];
+const MINT = [110, 255, 215];
+const PINK = [255, 90, 190];      // error only: the one colour outside the family
 
-// One hue family per state, so the state is readable across a room at 34 px.
-const STATES = {
-  idle:     { accent: TEAL,  breathe: 0.06 },
-  hearing:  { accent: CYAN,  breathe: 0.03 },
-  thinking: { accent: GOLD,  breathe: 0.02 },
-  speaking: { accent: RED,   breathe: 0.10 },
-  acting:   { accent: GREEN, breathe: 0.02 },
-  error:    { accent: PINK,  breathe: 0.02 },
+/* Eleven rings: [tilt about x, tilt about y, radius, speed, direction, colour,
+ * weight, brightness]. Outer rings are wide, slow and faint; inner rings are tight,
+ * fast and bright. Between them the axes cover the sphere, so every frame shows rings
+ * at every angle. */
+const RINGS = [
+  { ax: 0.30, ay: 0.90, r: 1.00, sp: 0.30, dir: 1, col: CYAN, w: 0.85, b: 0.50 },
+  { ax: -0.62, ay: 0.40, r: 0.94, sp: 0.22, dir: -1, col: VIOLET, w: 0.85, b: 0.42 },
+  { ax: 1.10, ay: -0.30, r: 0.88, sp: 0.26, dir: 1, col: MINT, w: 0.85, b: 0.46 },
+  { ax: 0.20, ay: 0.30, r: 0.72, sp: 0.55, dir: -1, col: MINT, w: 0.95, b: 0.66 },
+  { ax: 0.95, ay: 0.60, r: 0.66, sp: 0.62, dir: 1, col: CYAN, w: 0.95, b: 0.72 },
+  { ax: -0.45, ay: -0.75, r: 0.60, sp: 0.70, dir: -1, col: VIOLET, w: 0.95, b: 0.66 },
+  { ax: 1.35, ay: 0.20, r: 0.54, sp: 0.80, dir: 1, col: CYAN, w: 1.00, b: 0.78 },
+  { ax: 0.55, ay: -0.15, r: 0.44, sp: 1.10, dir: -1, col: MINT, w: 1.05, b: 0.88 },
+  { ax: -0.85, ay: 0.50, r: 0.38, sp: 1.35, dir: 1, col: CYAN, w: 1.10, b: 0.94 },
+  { ax: 0.10, ay: 0.65, r: 0.33, sp: -1.55, dir: -1, col: VIOLET, w: 1.10, b: 0.84 },
+  { ax: 1.05, ay: -0.55, r: 0.29, sp: 1.75, dir: 1, col: CYAN, w: 1.15, b: 1.00 },
+];
+
+/* How each state moves. spin scales every ring's own speed, glow every ring's
+ * brightness, tight pulls the whole set inward (negative pushes it out), wob is how much
+ * the waveform deforms the radii. */
+const MODES = {
+  idle:     { spin: 0.50, glow: 0.62, tight: 0.00, wob: 0.000, look: 'drift' },
+  hearing:  { spin: 1.45, glow: 0.82, tight: 0.24, wob: 0.010, look: 'inward' },
+  speaking: { spin: 1.15, glow: 0.98, tight: -0.08, wob: 0.032, look: 'flare' },
+  thinking: { spin: 2.30, glow: 0.86, tight: 0.04, wob: 0.008, look: 'breaker' },
+  acting:   { spin: 0.85, glow: 0.82, tight: 0.00, wob: 0.004, look: 'sweep' },
+  error:    { spin: 0.40, glow: 1.00, tight: -0.28, wob: 0.050, look: 'break' },
 };
 
-/* Cheap value noise: smooth in time, cheap enough for every frame. */
-function noise(x, y, t) {
-  const s = Math.sin(x * 12.9898 + y * 78.233 + t * 3.7) * 43758.5453;
-  return s - Math.floor(s);
-}
-function smoothNoise(x, y, t) {
-  const n = noise(Math.floor(x), Math.floor(y), t);
-  return n;
+function clamp(v) { return Math.max(0, Math.min(1, v)); }
+function rgba(c, a) { return `rgba(${c[0] | 0},${c[1] | 0},${c[2] | 0},${a})`; }
+function mix(a, b, f) {
+  return [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f];
 }
 
-function rgba(c, a) { return `rgba(${c[0]},${c[1]},${c[2]},${a})`; }
-
-function drawBody(accent, r, level, t, heat) {
-  const cx = CSS / 2, cy = CSS / 2;
-  // 1. the spill: additive light past the icon's bounds
-  ctx.globalCompositeOperation = 'lighter';
-  const spill = ctx.createRadialGradient(cx, cy, r * 0.2, cx, cy, r * 1.45);
-  spill.addColorStop(0, rgba(accent, 0.42 * heat));
-  spill.addColorStop(0.45, rgba(accent, 0.16 * heat));
-  spill.addColorStop(1, rgba(accent, 0));
-  ctx.fillStyle = spill;
-  ctx.beginPath(); ctx.arc(cx, cy, r * 1.45, 0, Math.PI * 2); ctx.fill();
-
-  // 2. the body: saturated throughout, brightest at the rim, never blown to white
-  const body = ctx.createRadialGradient(cx, cy, 0, cx, cy, r);
-  body.addColorStop(0.00, rgba(accent, 0.85 * heat));
-  body.addColorStop(0.42, rgba(accent, 0.62 * heat));
-  body.addColorStop(0.80, rgba(accent, 0.92 * heat));
-  body.addColorStop(1.00, rgba(accent, 0.10 * heat));
-  ctx.fillStyle = body;
-  ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.fill();
-
-  // 3. fluid inside the body: few, large, soft cells - motion, not noise
-  const cells = 9;
-  for (let i = 0; i < cells; i++) {
-    const a = (i / cells) * Math.PI * 2 + t * 0.5;
-    const rad = r * (0.10 + 0.55 * smoothNoise(i * 1.7, t * 0.9, t * 0.5));
-    const x = cx + Math.cos(a) * rad;
-    const y = cy + Math.sin(a) * rad;
-    const rr = r * (0.34 + 0.20 * level);
-    const g = ctx.createRadialGradient(x, y, 0, x, y, rr);
-    g.addColorStop(0, rgba(accent, 0.30 * heat));
-    g.addColorStop(1, rgba(accent, 0));
-    ctx.fillStyle = g;
-    ctx.beginPath(); ctx.arc(x, y, rr, 0, Math.PI * 2); ctx.fill();
+/* The motion capture's script: idle, then listening with the level climbing, then
+ * speaking in syllables. Pure in t, so a frame rendered at any offset is identical to
+ * the same moment in the live loop. */
+function demoAt(t) {
+  if (t < 2.0) {
+    return { state: 'idle', level: 0.04 + 0.02 * Math.sin(t * 1.7) };
   }
-  ctx.globalCompositeOperation = 'source-over';
-}
-
-function ringShape(accent, r, alpha, width) {
-  const cx = CSS / 2, cy = CSS / 2;
-  r = Math.min(r, CSS / 2 - width);  // a ring that leaves the canvas reads as a square
-  ctx.globalCompositeOperation = 'lighter';
-  ctx.strokeStyle = rgba(accent, alpha);
-  ctx.lineWidth = width;
-  ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.stroke();
-  ctx.globalCompositeOperation = 'source-over';
-}
-
-function arcShape(accent, r, from, to, alpha, width, head) {
-  const cx = CSS / 2, cy = CSS / 2;
-  ctx.globalCompositeOperation = 'lighter';
-  ctx.strokeStyle = rgba(accent, alpha);
-  ctx.lineWidth = width;
-  ctx.lineCap = 'round';
-  ctx.beginPath(); ctx.arc(cx, cy, r, from, to); ctx.stroke();
-  if (head) {
-    const x = cx + Math.cos(to) * r, y = cy + Math.sin(to) * r;
-    const g = ctx.createRadialGradient(x, y, 0, x, y, width * 3);
-    g.addColorStop(0, 'rgba(255,250,244,0.95)');
-    g.addColorStop(1, rgba(accent, 0));
-    ctx.fillStyle = g;
-    ctx.beginPath(); ctx.arc(x, y, width * 3, 0, Math.PI * 2); ctx.fill();
+  if (t < 4.4) {
+    const u = (t - 2.0) / 2.4;
+    const syl = Math.max(0, Math.sin((t - 2.0) * 7.4));
+    return { state: 'hearing', level: clamp(0.10 + u * 0.70 + syl * 0.18 * u) };
   }
-  ctx.globalCompositeOperation = 'source-over';
+  const s = t - 4.4;
+  const syl = Math.abs(Math.sin(s * 3.1)) * (0.65 + 0.35 * Math.sin(s * 1.7));
+  return { state: 'speaking', level: clamp(0.30 + 0.70 * syl) };
 }
 
-function draw(t) {
+/* Peaks in the level send a wave outward through the rings. In the capture they are
+ * found by sampling the script, so the wave lands on the same frames every time; live,
+ * they are found from the incoming level in the frame loop. */
+function demoPulses(t) {
+  const out = [];
+  const step = 1 / 30;
+  let prev = demoAt(Math.max(0, t - 0.9)).level;
+  for (let s = Math.max(0, t - 0.9) + step; s <= t; s += step) {
+    const now = demoAt(s).level;
+    if (now - prev > 0.085 && now > 0.22) out.push({ age: t - s, power: clamp((now - prev) * 4) });
+    prev = now;
+  }
+  return out;
+}
+
+let LIVE_PULSES = [];
+
+function project(ring, a, R, scale) {
+  const x0 = Math.cos(a) * ring.r * scale;
+  const y0 = Math.sin(a) * ring.r * scale;
+  const z0 = 0;
+  const cy = Math.cos(ring.ay), sy = Math.sin(ring.ay);
+  const x1 = x0 * cy + z0 * sy, z1 = -x0 * sy + z0 * cy;
+  const cx = Math.cos(ring.ax), sx = Math.sin(ring.ax);
+  const y1 = y0 * cx - z1 * sx, z2 = y0 * sx + z1 * cx;
+  return { x: CSS / 2 + x1 * R, y: CSS / 2 + y1 * R, z: z2 };
+}
+
+function draw(t, level, state) {
   ctx.clearRect(0, 0, CSS, CSS);
-  const S = STATES[STATE] || STATES.idle;
-  const prev = STATES[params.get('from') || STATE] || S;
-  const accent = [
-    prev.accent[0] + (S.accent[0] - prev.accent[0]) * MORPH,
-    prev.accent[1] + (S.accent[1] - prev.accent[1]) * MORPH,
-    prev.accent[2] + (S.accent[2] - prev.accent[2]) * MORPH,
-  ];
-  const level = Math.max(0, Math.min(1, LEVEL));
-  const breathe = 1 + S.breathe * Math.sin(t * (STATE === 'idle' ? 1.6 : 5.0));
-  const r = CSS * 0.26 * breathe * (1 + 0.18 * level);
+  const S = MODES[state] || MODES.idle;
+  const L = clamp(level);
+  const R = CSS * 0.40;
+  const spinMul = 0.65 + 1.15 * L;              // level drives speed
+  const glow = S.glow * (0.52 + 0.58 * L);      // and brightness
+  const scale = 1 - S.tight * L;                // listening tightens, speaking opens
+  const pulses = DEMO ? demoPulses(t) : LIVE_PULSES;
+  const small = CSS < 60;
+  const SEGS = small ? 12 : 24;
+  const isError = state === 'error';
 
-  drawBody(accent, r, level, t, 0.75 + 0.45 * level);
+  ctx.globalCompositeOperation = 'lighter';
 
-  if (STATE === 'hearing' || (MORPH < 1 && prev === STATES.hearing)) {
-    // rings grow out of the core, twice per loop, and fade as they go
-    for (const k of [0, 0.5]) {
-      const phase = ((t * 0.9 + k) % 1);
-      const grow = MORPH < 1 ? MORPH : 1;
-      ringShape(accent, r * (1.05 + 1.35 * phase * grow), 0.95 * (1 - phase) ** 0.5 * grow,
-                Math.max(2.5, CSS * 0.045));
+  // the light around everything, so the orb sits in its own glow
+  const halo = ctx.createRadialGradient(CSS / 2, CSS / 2, R * 0.1, CSS / 2, CSS / 2, R * 1.65);
+  halo.addColorStop(0, rgba(CYAN, 0.16 * glow));
+  halo.addColorStop(0.45, rgba(VIOLET, 0.07 * glow));
+  halo.addColorStop(1, rgba(CYAN, 0));
+  ctx.fillStyle = halo;
+  ctx.beginPath(); ctx.arc(CSS / 2, CSS / 2, R * 1.65, 0, Math.PI * 2); ctx.fill();
+
+  const far = [];
+  const near = [];
+
+  for (let i = 0; i < RINGS.length; i++) {
+    const ring = RINGS[i];
+    let col = isError ? mix(ring.col, PINK, 0.75) : ring.col;
+
+    // per-ring radius: the waveform, the listening squeeze, the error's snap outward
+    let wob = 1 + S.wob * L * Math.sin(t * (7.5 + i * 0.4) + i * 1.7);
+    if (S.look === 'inward') wob *= 1 + 0.03 * L * Math.sin(t * 3.2 - ring.r * 6.0);
+    let ringScale = scale * wob;
+
+    // thinking: one ring leaves the formation and sweeps around fast, wide and alone
+    const breaker = S.look === 'breaker' && i === RINGS.length - 1;
+    if (breaker) ringScale = 1.25 + 0.12 * Math.sin(t * 2.4);
+
+    // working: a steady highlight walks the rings in sequence
+    let sweepBoost = 0;
+    if (S.look === 'sweep') {
+      const phase = (t * 0.75 - i * 0.11) % 1;
+      sweepBoost = phase < 0.22 ? Math.sin((phase / 0.22) * Math.PI) * 0.85 : 0;
+    }
+
+    // a pulse from a voice peak lights whichever rings its wavefront is passing
+    let pulseBoost = 0;
+    const ringR = ring.r * ringScale * R;
+    for (const p of pulses) {
+      const wave = R * (0.12 + p.age * 2.1);
+      const d = Math.abs(ringR - wave) / (0.13 * R);
+      pulseBoost += Math.exp(-d * d) * clamp(1 - p.age / 0.95) * (0.55 + 0.75 * p.power);
+    }
+
+    const bright = ring.b * glow * (1 + sweepBoost + pulseBoost);
+    const baseA = breaker ? 0.0 : (isError ? 0.0 : 0.0);
+    const spin = t * ring.sp * spinMul * ring.dir * (breaker ? 3.2 : 1);
+    const arcSpan = breaker ? Math.PI * 1.15 : (isError ? Math.PI * 2 : Math.PI * 2);
+
+    for (let b = 0; b < SEGS; b++) {
+      // error breaks every ring into arcs with gaps, as if it snapped apart
+      if (isError) {
+        const seg = (b / SEGS) * Math.PI * 2;
+        const gap = (i * 0.9 + b * 2.7) % 1;
+        if (gap < 0.34) continue;
+      }
+      const a0 = spin + (b / SEGS) * arcSpan;
+      const a1 = spin + ((b + 1) / SEGS) * arcSpan;
+      const p = project(ring, a0, R, ringScale);
+      const q = project(ring, a1, R, ringScale);
+      const z = (p.z + q.z) / 2;
+      const depth = clamp((z + 1) / 2);                 // 0 behind, 1 in front
+      const nearK = Math.pow(depth, 1.5);
+      const alpha = clamp(bright * (0.16 + 0.92 * nearK));
+      if (alpha < 0.012) continue;
+      const width = Math.max(0.35, CSS * (0.005 + 0.016 * nearK)) * ring.w;
+      const seg = { x0: p.x, y0: p.y, x1: q.x, y1: q.y, z, alpha, width, col };
+      (z < 0 ? far : near).push(seg);
+    }
+    if (breaker) {
+      // the ring that left formation carries a bright head
+      const headA = spin + arcSpan;
+      const hp = project(ring, headA, R, ringScale);
+      const hg = ctx.createRadialGradient(hp.x, hp.y, 0, hp.x, hp.y, CSS * 0.075);
+      hg.addColorStop(0, rgba([255, 255, 255], 0.95));
+      hg.addColorStop(0.4, rgba(col, 0.7));
+      hg.addColorStop(1, rgba(col, 0));
+      ctx.fillStyle = hg;
+      ctx.beginPath(); ctx.arc(hp.x, hp.y, CSS * 0.075, 0, Math.PI * 2); ctx.fill();
     }
   }
-  if (STATE === 'thinking' || (MORPH < 1 && prev === STATES.thinking)) {
-    // NOVA: he said the old comet was "a disconnected white smudge" and asked for a tail
-    // that clearly orbits and comes off the rim. So it is one continuous tail, thick at
-    // the head and thinning to a hairline about 150 degrees behind it, riding the rim
-    // rather than floating beside it - the eye reads a thing in motion, not a speck.
-    const head = t * 1.7;
-    const rim = r * 1.10;
-    const TAIL = 2.6;      // radians of tail behind the head
-    const SEG = 96;
-    ctx.globalCompositeOperation = 'lighter';
-    for (let k = 0; k < SEG; k++) {
-      const f = k / SEG;                      // 0 at the head, 1 at the far end
-      const a = head - f * TAIL;
-      const w = Math.max(0.9, CSS * 0.050 * (1 - f) ** 0.6);
-      const alpha = 0.80 * (1 - f) ** 1.7 * MORPH;
-      arcShape(accent, rim, a - (TAIL / SEG) * 1.5, a, alpha, w, false);
-    }
-    // the head itself: a small, bright, slightly stretched core on the rim
-    const hx = CSS / 2 + Math.cos(head) * rim, hy = CSS / 2 + Math.sin(head) * rim;
-    const hg = ctx.createRadialGradient(hx, hy, 0, hx, hy, CSS * 0.055);
-    hg.addColorStop(0, 'rgba(255,248,232,0.95)');
-    hg.addColorStop(0.45, rgba(accent, 0.75));
-    hg.addColorStop(1, rgba(accent, 0));
-    ctx.fillStyle = hg;
-    ctx.beginPath(); ctx.arc(hx, hy, CSS * 0.055, 0, Math.PI * 2); ctx.fill();
-    ctx.globalCompositeOperation = 'source-over';
+
+  // behind the core first, dimmed by depth: this is what makes the core read as in front
+  for (const s of far) {
+    ctx.strokeStyle = rgba(s.col, s.alpha * 0.72);
+    ctx.lineWidth = s.width;
+    ctx.beginPath(); ctx.moveTo(s.x0, s.y0); ctx.lineTo(s.x1, s.y1); ctx.stroke();
   }
-  if (STATE === 'speaking') {
-    // sound leaving the body: three rings pushing outward, driven by the real level
-    for (let k = 0; k < 3; k++) {
-      const phase = ((t * (0.9 + 0.5 * level) + k / 3) % 1);
-      const rr = r * (1.02 + 0.85 * phase);
-      const alpha = 0.85 * (1 - phase) * (0.55 + 0.45 * level);
-      const w = Math.max(2, CSS * 0.030) * (1 - 0.4 * phase);
-      ringShape(accent, rr, alpha, w);
-    }
-    // and a waveform deformation of the body's own rim
-    ctx.globalCompositeOperation = 'lighter';
-    ctx.strokeStyle = rgba(accent, 0.35 + 0.25 * level);
-    ctx.lineWidth = Math.max(1.5, CSS * 0.022);
-    ctx.beginPath();
-    for (let i = 0; i <= 72; i++) {
-      const a = (i / 72) * Math.PI * 2;
-      const wob = 1 + 0.045 * Math.sin(a * 2 + t * 2.4) * (0.4 + level);
-      const x = CSS / 2 + Math.cos(a) * r * wob;
-      const y = CSS / 2 + Math.sin(a) * r * wob;
-      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
-    }
-    ctx.closePath();
-    ctx.stroke();
-    ctx.globalCompositeOperation = 'source-over';
+
+  // the core: white hot, and hotter as he talks
+  const coreR = R * (0.30 + 0.05 * L);
+  const core = ctx.createRadialGradient(CSS / 2, CSS / 2, 0, CSS / 2, CSS / 2, coreR * 1.9);
+  core.addColorStop(0, `rgba(255,255,255,${clamp(0.85 + 0.15 * L)})`);
+  core.addColorStop(0.28, rgba([205, 240, 255], 0.55 * glow));
+  core.addColorStop(0.62, rgba(CYAN, 0.22 * glow));
+  core.addColorStop(1, rgba(CYAN, 0));
+  ctx.fillStyle = core;
+  ctx.beginPath(); ctx.arc(CSS / 2, CSS / 2, coreR * 1.9, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = `rgba(255,255,255,${clamp(0.9 + 0.1 * L)})`;
+  ctx.beginPath(); ctx.arc(CSS / 2, CSS / 2, Math.max(0.8, coreR * 0.30), 0, Math.PI * 2); ctx.fill();
+
+  // then everything in front of it
+  for (const s of near) {
+    ctx.strokeStyle = rgba(s.col, s.alpha);
+    ctx.lineWidth = s.width;
+    ctx.beginPath(); ctx.moveTo(s.x0, s.y0); ctx.lineTo(s.x1, s.y1); ctx.stroke();
   }
-  if (STATE === 'acting' || (MORPH < 1 && prev === STATES.acting)) {
-    const sweep = ((t * 0.5) % 1) * Math.PI * 2;
-    arcShape(accent, r * 1.2, -Math.PI / 2, -Math.PI / 2 + sweep * MORPH,
-             0.85 * MORPH, Math.max(1.5, CSS * 0.026), true);
+
+  // the wavefront itself: a faint ring of light leaving the core on each peak
+  for (const p of pulses) {
+    const wave = R * (0.12 + p.age * 2.1);
+    const a = clamp(1 - p.age / 0.95) * 0.5 * (0.5 + p.power);
+    if (a <= 0.01) continue;
+    ctx.strokeStyle = rgba(CYAN, a);
+    ctx.lineWidth = Math.max(0.5, CSS * 0.010);
+    ctx.beginPath(); ctx.arc(CSS / 2, CSS / 2, wave, 0, Math.PI * 2); ctx.stroke();
   }
-  if (STATE === 'error') {
-    for (const [a0, a1] of [[-1.0, 0.7], [1.2, 2.9], [3.4, 5.0]]) {
-      arcShape(accent, r * 1.15, a0, a1, 0.5, Math.max(1, CSS * 0.02), false);
-    }
-  }
+
+  ctx.globalCompositeOperation = 'source-over';
 }
 
+/* ---------- capture paths: still, sheet, motion capture, live ---------- */
 const SHEET = parseInt(params.get('sheet') || '0', 10);
 if (SHEET > 0) {
-  // One screenshot, N frames: the build captures a whole loop at once.
-  const frames = SHEET;
-  const sheetCanvas = document.createElement('canvas');
-  sheetCanvas.width = CSS * frames;
-  sheetCanvas.height = CSS;
-  const sheetCtx = sheetCanvas.getContext('2d');
+  // One screenshot, N frames: the build captures a whole loop, or a slice of the
+  // motion capture, at once.
+  const sheet = document.createElement('canvas');
+  sheet.width = Math.round(CSS * SHEET * dpr);
+  sheet.height = Math.round(CSS * dpr);
+  sheet.style.width = CSS * SHEET + 'px';
+  sheet.style.height = CSS + 'px';
+  const sctx = sheet.getContext('2d');
   const off = document.createElement('canvas');
   off.width = canvas.width;
   off.height = canvas.height;
   const offCtx = off.getContext('2d');
   offCtx.scale(dpr, dpr);
-  // swap the module's context while each frame is drawn
   const realCtx = ctx;
-  for (let f = 0; f < frames; f++) {
-    const t = (f / frames) * (parseFloat(params.get('loop') || '1')) + T0;
+  const loop = parseFloat(params.get('loop') || '1');
+  for (let f = 0; f < SHEET; f++) {
+    const t = T0 + (DEMO ? f / FPS : (f / SHEET) * loop);
+    let st = STATE, lv = LEVEL;
+    if (DEMO) { const d = demoAt(t); st = d.state; lv = d.level; }
     ctx = offCtx;
     offCtx.clearRect(0, 0, CSS, CSS);
-    draw(t);
+    draw(t, lv, st);
     ctx = realCtx;
-    sheetCtx.drawImage(off, 0, 0, CSS, CSS, f * CSS, 0, CSS, CSS);
+    sctx.drawImage(off, 0, 0, off.width, off.height,
+                   Math.round(f * CSS * dpr), 0, off.width, off.height);
   }
-  document.body.style.width = CSS * frames + 'px';
+  canvas.replaceWith(sheet);
+  document.body.style.width = CSS * SHEET + 'px';
   document.body.style.height = CSS + 'px';
-  const out = document.createElement('canvas');
-  out.width = CSS * frames * dpr;
-  out.height = CSS * dpr;
-  out.style.width = CSS * frames + 'px';
-  out.style.height = CSS + 'px';
-  out.getContext('2d').drawImage(off, 0, 0);
-  canvas.replaceWith(out);
-  const octx = out.getContext('2d');
-  octx.drawImage(off, 0, 0);
-  // draw each frame from the offscreen buffer at its true resolution
-  for (let f = 0; f < frames; f++) {
-    const t = (f / frames) * (parseFloat(params.get('loop') || '1')) + T0;
-    offCtx.clearRect(0, 0, CSS, CSS);
-    ctx = offCtx;
-    draw(t);
-    ctx = realCtx;
-    octx.drawImage(off, 0, 0, off.width, off.height, f * CSS * dpr, 0, CSS * dpr, CSS * dpr);
-  }
 } else if (STILL) {
-  draw(T0);
+  draw(T0, LEVEL, STATE);
 } else {
+  // live: the window posts state and level into this frame, the tray plays the frames
+  let target = LEVEL;
   let level = LEVEL;
-  window.setOrbLevel = (v) => { level = Math.max(0, Math.min(1, v)); };
-  window.setOrbState = (v) => { if (STATES[v]) { STATE = v; } };
+  let lastLevel = LEVEL;
+  let last = performance.now();
+  window.setOrbLevel = (v) => { target = clamp(v); };
+  window.setOrbState = (v) => { if (MODES[v]) STATE = v; };
   window.addEventListener('message', (e) => {
     const d = e.data || {};
-    if (typeof d.level === 'number') window.setOrbLevel(d.level);
-    if (typeof d.state === 'string') window.setOrbState(d.state);
+    if (typeof d.level === 'number') target = clamp(d.level);
+    if (typeof d.state === 'string' && MODES[d.state]) STATE = d.state;
   });
   const start = performance.now();
   function frame(now) {
+    const dt = Math.min(0.1, (now - last) / 1000);
+    last = now;
     const t = (now - start) / 1000;
     // ease the level so a loud syllable swells instead of snapping
-    LEVEL_SMOOTH += (level - LEVEL_SMOOTH) * 0.15;
-    draw(t, LEVEL_SMOOTH);
+    level += (target - level) * 0.18;
+    if (level - lastLevel > 0.055 && level > 0.2) {
+      LIVE_PULSES.push({ age: 0, power: clamp((level - lastLevel) * 4) });
+    }
+    lastLevel = level;
+    LIVE_PULSES = LIVE_PULSES.filter((p) => (p.age += dt) < 0.95);
+    draw(t, level, STATE);
     requestAnimationFrame(frame);
   }
-  let LEVEL_SMOOTH = level;
   requestAnimationFrame(frame);
 }
 </script>
