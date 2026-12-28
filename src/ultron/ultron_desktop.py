@@ -1107,6 +1107,12 @@ class Ears:
             # mic, so only a much louder voice counts.
             echoing = mouth.speaking or time.time() - mouth.last_spoke < 0.6
             loud = level > max(noise * (6 if echoing else 3), 500)
+            # NOVA: the orb follows this. Room noise sits near 0, speech peaks in the
+            # thousands, so a square-root curve gives a usable 0..1 without a tuner.
+            try:
+                self.app.level = max(0.0, min(1.0, (level / 2500.0) ** 0.5))
+            except Exception:  # noqa: BLE001 - a drawing value must never stop the ears
+                pass
             if follow and loud:
                 self.app.set_state("hearing")
                 self._hear(stream, stt, [*pre, chunk], noise, wake_word=False)
@@ -1433,8 +1439,12 @@ def float_hud(on: bool) -> None:
         _HUD_RECT.clear()
 
 
-def orb_frames(state: str, size: int):
-    """The floating orb: loops rendered from the HUD's v3 neural orb (scripts/make_widget_orb.py)."""
+def orb_frames(state: str, size: int, level: float = 0.0):
+    """The floating orb: the same canvas the window draws, rendered by scripts/make_orb_frames.py.
+
+    NOVA: five voice-level buckets per state, so the tray orb reacts to what the
+    microphone is hearing instead of looping the same clip whatever he says.
+    """
     from PIL import Image, ImageOps, ImageSequence
 
     look = {
@@ -1443,8 +1453,13 @@ def orb_frames(state: str, size: int):
         "paused": "idle",
         "failed": "error",
     }.get(state, state)
+    bucket = max(0, min(4, round(float(level or 0.0) * 4)))
+    folder = Path(__file__).with_name("widget_orb")
+    path = folder / f"{look}_l{bucket}.webp"
+    if not path.is_file():
+        path = folder / f"{look}.webp"
     frames = []
-    with Image.open(Path(__file__).with_name("widget_orb") / f"{look}.webp") as im:
+    with Image.open(path) as im:
         for f in ImageSequence.Iterator(im):
             f = f.convert("RGBA").resize((size, size), Image.LANCZOS)
             if state in (
@@ -1571,7 +1586,12 @@ class Widget:
                     "error",
                     "failed",
                 ):
-                    self.pil[st] = orb_frames(st, self.SIZE)
+                    # NOVA: five voice levels per state, so the small orb swells with
+                    # the microphone and the voice instead of looping one clip.
+                    for bucket in range(5):
+                        self.pil[f"{st}:{bucket}"] = orb_frames(
+                            st, self.SIZE, bucket / 4
+                        )
             except Exception:
                 log.exception("Orb rendering failed")
 
@@ -1682,13 +1702,17 @@ class Widget:
             self.win.attributes("-topmost", True, "-alpha", self.ALPHA[state])
             from PIL import ImageTk
 
-            for st in (
-                state,
-                "idle",
-            ):  # the idle look stands in until this state's frames are drawn
-                if st not in self.frames and st in self.pil:
-                    self.frames[st] = [ImageTk.PhotoImage(f) for f in self.pil[st]]
-            frames = self.frames.get(state) or self.frames.get("idle")
+            level = float(getattr(self.app, "level", 0.0) or 0.0)
+            bucket = max(0, min(4, round(level * 4)))
+            for st, bk in ((state, bucket), (state, 0), ("idle", 0)):
+                key = f"{st}:{bk}"
+                if key not in self.frames and key in self.pil:
+                    self.frames[key] = [ImageTk.PhotoImage(f) for f in self.pil[key]]
+            frames = (
+                self.frames.get(f"{state}:{bucket}")
+                or self.frames.get(f"{state}:0")
+                or self.frames.get("idle:0")
+            )
             if frames:
                 self.tick += 1
                 i = (
@@ -2051,6 +2075,7 @@ class UltronApp:
 
     def __init__(self):
         self.started = time.time()
+        self.level = 0.0  # NOVA: the microphone level the orb draws
         self.s = load_settings()
         self.mouth = Mouth(self.s)
         self.brain = Brain(self.mouth)

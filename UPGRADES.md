@@ -168,3 +168,6 @@ looks. Numbered in the order they landed; nothing is added to make a number.
 69. The cost comparison panel is gone from the side panel too, and the interface no
     longer calls itself Ultron.
 70. A test suite for the classes of fault we have shipped.
+71. The tray orb is the same canvas as the window's: rendered by scripts/make_orb_frames.py
+    in five voice-level buckets per state, so the small orb swells with the microphone
+    instead of looping one clip. Six hues, so the state reads at a glance.

@@ -23,7 +23,7 @@
  *   ?state=speaking&level=0.6&size=110&t=0.3&still=1
  */
 const params = new URLSearchParams(location.search);
-const STATE = params.get('state') || 'idle';
+let STATE = params.get('state') || 'idle';
 const LEVEL = parseFloat(params.get('level') || '0');   // 0..1 voice/mic level
 const SIZE = parseInt(params.get('size') || '110', 10);
 const STILL = params.get('still') === '1';
@@ -37,7 +37,7 @@ canvas.width = Math.round(CSS * dpr);
 canvas.height = Math.round(CSS * dpr);
 canvas.style.width = CSS + 'px';
 canvas.style.height = CSS + 'px';
-const ctx = canvas.getContext('2d');
+let ctx = canvas.getContext('2d');
 ctx.scale(dpr, dpr);
 
 const RED = [255, 70, 40];        // speaking: warm, the only warm red
@@ -215,11 +215,60 @@ function draw(t) {
   }
 }
 
-if (STILL) {
+const SHEET = parseInt(params.get('sheet') || '0', 10);
+if (SHEET > 0) {
+  // One screenshot, N frames: the build captures a whole loop at once.
+  const frames = SHEET;
+  const sheetCanvas = document.createElement('canvas');
+  sheetCanvas.width = CSS * frames;
+  sheetCanvas.height = CSS;
+  const sheetCtx = sheetCanvas.getContext('2d');
+  const off = document.createElement('canvas');
+  off.width = canvas.width;
+  off.height = canvas.height;
+  const offCtx = off.getContext('2d');
+  offCtx.scale(dpr, dpr);
+  // swap the module's context while each frame is drawn
+  const realCtx = ctx;
+  for (let f = 0; f < frames; f++) {
+    const t = (f / frames) * (parseFloat(params.get('loop') || '1')) + T0;
+    ctx = offCtx;
+    offCtx.clearRect(0, 0, CSS, CSS);
+    draw(t);
+    ctx = realCtx;
+    sheetCtx.drawImage(off, 0, 0, CSS, CSS, f * CSS, 0, CSS, CSS);
+  }
+  document.body.style.width = CSS * frames + 'px';
+  document.body.style.height = CSS + 'px';
+  const out = document.createElement('canvas');
+  out.width = CSS * frames * dpr;
+  out.height = CSS * dpr;
+  out.style.width = CSS * frames + 'px';
+  out.style.height = CSS + 'px';
+  out.getContext('2d').drawImage(off, 0, 0);
+  canvas.replaceWith(out);
+  const octx = out.getContext('2d');
+  octx.drawImage(off, 0, 0);
+  // draw each frame from the offscreen buffer at its true resolution
+  for (let f = 0; f < frames; f++) {
+    const t = (f / frames) * (parseFloat(params.get('loop') || '1')) + T0;
+    offCtx.clearRect(0, 0, CSS, CSS);
+    ctx = offCtx;
+    draw(t);
+    ctx = realCtx;
+    octx.drawImage(off, 0, 0, off.width, off.height, f * CSS * dpr, 0, CSS * dpr, CSS * dpr);
+  }
+} else if (STILL) {
   draw(T0);
 } else {
   let level = LEVEL;
   window.setOrbLevel = (v) => { level = Math.max(0, Math.min(1, v)); };
+  window.setOrbState = (v) => { if (STATES[v]) { STATE = v; } };
+  window.addEventListener('message', (e) => {
+    const d = e.data || {};
+    if (typeof d.level === 'number') window.setOrbLevel(d.level);
+    if (typeof d.state === 'string') window.setOrbState(d.state);
+  });
   const start = performance.now();
   function frame(now) {
     const t = (now - start) / 1000;
