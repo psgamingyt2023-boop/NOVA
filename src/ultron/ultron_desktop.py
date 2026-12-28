@@ -2314,6 +2314,38 @@ class UltronApp:
         log.warning("Welcome back: %s", text)
         self.mouth.say(_persona(text))
 
+    def _check_after_update(self) -> None:
+        """Check this PC once for each new build, and only interrupt him if it is off.
+
+        NOVA: an update that half-lands is the fault we have shipped most often, and the
+        only sign was something quietly not working. This runs the same check the tray
+        runs, once per installed build, and says nothing at all when everything passes.
+        """
+        try:
+            tag, _ = installed_build()
+            if not tag or tag == str(self.s.get("checked_build") or ""):
+                return
+            lines = pc_report(self)
+            try:
+                (HOME_DIR / "pc-check.txt").write_text(
+                    "\n".join(lines) + "\n", encoding="utf-8"
+                )
+            except OSError:
+                log.debug("Could not write the after-update report", exc_info=True)
+            bad = [ln.split(":")[0] for ln in lines if ": no" in ln]
+            self.s["checked_build"] = tag
+            save_settings(self.s)
+            if bad:
+                self.notify(
+                    f"After this update, {len(bad)} check(s) need a look: "
+                    + ", ".join(bad[:3])
+                    + ". The report is in Settings > This PC."
+                )
+            else:
+                log.info("After-update check on %s: everything passed", tag)
+        except Exception:  # noqa: BLE001 - a check must never stop NOVA starting
+            log.debug("The after-update check failed", exc_info=True)
+
     def _carry_on_job(self) -> None:
         """Resume the job that stopped, from the tray, without opening Settings."""
         job_id = getattr(self, "stopped_job", "")
@@ -2774,6 +2806,11 @@ class UltronApp:
         threading.Thread(target=self.ears.run, daemon=True, name="ultron-ears").start()
         PushToTalk(self).start()
         threading.Thread(target=self._look_for_update, daemon=True, name="nova-update-check").start()
+        # NOVA: once per installed build, check this PC by itself - after the services are
+        # up, so the check has something to ask. It speaks only if something is wrong.
+        threading.Thread(
+            target=self._check_after_update, daemon=True, name="nova-after-update"
+        ).start()
         self.mouth.say("NOVA online.")
 
     def run(self) -> None:
@@ -2968,6 +3005,20 @@ def _main() -> None:
         raise
 
 
+def installed_build() -> tuple[str, str]:
+    """The tag this copy was installed from, and the file that says so."""
+    here = Path(sys.executable).resolve().parent
+    for build in (here / "BUILD.txt", here / "backend" / "BUILD.txt"):
+        try:
+            text = build.read_text(encoding="utf-8")
+        except OSError:
+            continue
+        for line in text.splitlines():
+            if line.startswith("tag="):
+                return line.split("=", 1)[1].strip(), str(build)
+    return "", ""
+
+
 def pc_report(app: "UltronApp | None" = None) -> list[str]:
     """What works on this PC, in plain lines, from things actually tried here.
 
@@ -3003,19 +3054,9 @@ def pc_report(app: "UltronApp | None" = None) -> list[str]:
     # NOVA: which build he is actually running, read from the file the installer writes.
     # A report that does not say this cannot be acted on: "it does not work" could be any
     # of a dozen builds.
-    here = Path(sys.executable).resolve().parent
-    for build in (here / "BUILD.txt", here / "backend" / "BUILD.txt"):
-        try:
-            tag = [
-                ln.strip()
-                for ln in build.read_text(encoding="utf-8").splitlines()
-                if ln.startswith("tag=")
-            ]
-        except OSError:
-            continue
-        if tag:
-            lines.append(f"installed build: {tag[0].split('=', 1)[1]} ({build})")
-            break
+    tag, where = installed_build()
+    if tag:
+        lines.append(f"installed build: {tag} ({where})")
     lines.append(f"install folder: {Path(sys.executable).resolve().parent}")
     lines.append(f"NOVA's own folder: {HOME_DIR}")
 

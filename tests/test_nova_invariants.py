@@ -357,3 +357,58 @@ def test_the_pc_check_asks_the_things_that_only_his_machine_can_answer():
         assert asked in body, f"the check never asks about the {asked}"
     assert "pc-check.txt" in source, "the answer has to land in a file he can send"
     assert callable(fake_add) and seen == []
+
+
+def test_an_update_checks_itself_once_and_speaks_only_when_something_is_off(tmp_path, monkeypatch):
+    """A half-landed update was our most-shipped fault, and its only sign was silence.
+
+    The check runs once per installed build, writes the report, and interrupts him only
+    when a line says no. A check that nagged on every start would be turned off.
+    """
+    import ultron.ultron_desktop as desktop
+
+    monkeypatch.setattr(desktop, "HOME_DIR", tmp_path)
+    monkeypatch.setattr(desktop, "installed_build", lambda: ("v9.9.9", "/x/BUILD.txt"))
+    monkeypatch.setattr(
+        desktop,
+        "pc_report",
+        lambda app=None: ["server answering: yes", "microphone: no - OSError"],
+    )
+    monkeypatch.setattr(desktop, "save_settings", lambda _s: None)
+
+    said: list[str] = []
+
+    class App:
+        s: dict = {"checked_build": ""}
+
+        def notify(self, text: str) -> None:
+            said.append(text)
+
+    app = App()
+    desktop.UltronApp._check_after_update(app)
+    assert len(said) == 1 and "microphone" in said[0], "it must say which check is off"
+    assert (tmp_path / "pc-check.txt").is_file(), "and leave the report where Settings reads it"
+    assert app.s["checked_build"] == "v9.9.9"
+
+    desktop.UltronApp._check_after_update(app)  # same build, second start
+    assert len(said) == 1, "the same build must not be checked twice"
+
+
+def test_a_clean_update_says_nothing_at_all(tmp_path, monkeypatch):
+    import ultron.ultron_desktop as desktop
+
+    monkeypatch.setattr(desktop, "HOME_DIR", tmp_path)
+    monkeypatch.setattr(desktop, "installed_build", lambda: ("v9.9.9", "/x/BUILD.txt"))
+    monkeypatch.setattr(desktop, "pc_report", lambda app=None: ["server answering: yes"])
+    monkeypatch.setattr(desktop, "save_settings", lambda _s: None)
+
+    said: list[str] = []
+
+    class App:
+        s: dict = {"checked_build": ""}
+
+        def notify(self, text: str) -> None:
+            said.append(text)
+
+    desktop.UltronApp._check_after_update(App())
+    assert said == [], "nothing to report means no notification"

@@ -209,3 +209,5 @@ looks. Numbered in the order they landed; nothing is added to make a number.
     old report looking like a fresh one.
 88. The PC check names the installed build, read from the BUILD.txt the installer writes,
     so a report says which NOVA it came from.
+89. After an update NOVA checks this PC by itself, once per installed build, writes the
+    report, and says something only when a line says no.
