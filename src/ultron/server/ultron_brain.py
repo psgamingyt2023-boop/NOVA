@@ -3132,6 +3132,24 @@ async def nova_welcome(request: Request) -> dict:
     return {"greeting": text, "away": round(away)}
 
 
+_ORB_LEVEL: dict[str, float] = {"level": 0.0, "at": 0.0}
+
+
+@ultron_router.post("/v1/ultron/orb")
+async def nova_orb_level(request: Request) -> dict:
+    """The desktop app's microphone level, so the window's orb reacts to his voice too."""
+    _check(request, json_body=True)
+    import time as _time
+
+    body = await request.json()
+    try:
+        _ORB_LEVEL["level"] = max(0.0, min(1.0, float(body.get("level") or 0.0)))
+    except (TypeError, ValueError):
+        pass
+    _ORB_LEVEL["at"] = _time.time()
+    return {"ok": True}
+
+
 @ultron_router.get("/v1/ultron/jobs")
 def nova_jobs(request: Request) -> dict:
     """The plan of every recent job and where each one is. The window shows this."""
@@ -4128,6 +4146,9 @@ def ultron_events(
         "pilot_took": pilot_mode.STATE["took"],
         # NOVA: what a long job is doing right now, so the window can say it.
         "job": (jobs.active().line() if jobs.active() else ""),
+        "level": (
+            _ORB_LEVEL["level"] if _time.time() - _ORB_LEVEL["at"] < 2.0 else 0.0
+        ),
         "owner_lock": owner_lock.locked(),
     }
 

@@ -2247,6 +2247,14 @@ class UltronApp:
                 # NOVA: a background job shows on the orb as acting, and the tray says
                 # which step, so a long job is visible without opening anything.
                 job = str(d.get("job") or "")
+                try:  # NOVA: the window's orb follows the same microphone level
+                    client.post(
+                        f"{API}/v1/ultron/orb",
+                        json={"level": float(getattr(self, "level", 0.0) or 0.0)},
+                        timeout=2,
+                    )
+                except Exception:  # noqa: BLE001 - a drawing value is never worth a retry
+                    pass
                 if job != getattr(self, "job_line", ""):
                     self.job_line = job
                     log.info("Job: %s", job or "none")
