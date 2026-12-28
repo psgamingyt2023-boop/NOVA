@@ -230,3 +230,5 @@ looks. Numbered in the order they landed; nothing is added to make a number.
 99. Settings can stop a running job, not only carry on a stopped one.
 100. The Windows build refuses to ship a frozen backend without orb.html: the page would
      load and the orb would simply be blank, which no test from source can catch.
+101. If orb.html is missing from a build, the window shows a plain dot instead of the whole
+     interface shrunk into the orb's circle.

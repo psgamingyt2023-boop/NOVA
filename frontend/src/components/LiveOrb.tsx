@@ -36,6 +36,22 @@ export function LiveOrb({
     };
   }, []);
   const shownState = jobActive && state === 'idle' ? 'acting' : state;
+  // NOVA: if orb.html is missing, the server answers with the app's own index page, and
+  // the frame would show the whole interface shrunk into a 110 px circle. Ask once, and
+  // fall back to a plain dot rather than that.
+  const [orbOk, setOrbOk] = useState(true);
+  useEffect(() => {
+    let alive = true;
+    fetch('/orb.html', { method: 'HEAD' })
+      .then((r) => {
+        const type = r.headers.get('content-type') || '';
+        if (alive) setOrbOk(r.ok && type.includes('html'));
+      })
+      .catch(() => alive && setOrbOk(false));
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   useEffect(() => {
     levelRef.current = level ?? 0;
@@ -48,6 +64,21 @@ export function LiveOrb({
     const timer = setInterval(send, 120); // the level changes with his voice
     return () => clearInterval(timer);
   }, [shownState, state, level]);
+
+  if (!orbOk) {
+    return (
+      <div
+        title="NOVA"
+        style={{
+          width: size,
+          height: size,
+          borderRadius: '50%',
+          background:
+            'radial-gradient(circle at 50% 45%, rgba(255,120,90,0.95), rgba(200,40,30,0.55) 55%, rgba(120,0,0,0) 72%)',
+        }}
+      />
+    );
+  }
 
   return (
     <iframe
