@@ -3083,10 +3083,20 @@ def nova_logs(request: Request, name: str = "desktop", lines: int = 40) -> dict:
     path = get_config_dir() / filename
     try:
         text = path.read_text(encoding="utf-8", errors="replace")
+        stat = path.stat()
     except OSError:
         return {"name": name, "path": str(path), "lines": [], "exists": False}
     tail = text.splitlines()[-max(1, min(400, int(lines))):]
-    return {"name": name, "path": str(path), "lines": tail, "exists": True}
+    # NOVA: when it was last written says more than the lines do - a log that has not been
+    # touched since this morning means NOVA is not logging at all.
+    return {
+        "name": name,
+        "path": str(path),
+        "lines": tail,
+        "exists": True,
+        "size": stat.st_size,
+        "modified": stat.st_mtime,
+    }
 
 
 @ultron_router.get("/v1/ultron/what-i-did")

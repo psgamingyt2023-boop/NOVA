@@ -245,3 +245,4 @@ looks. Numbered in the order they landed; nothing is added to make a number.
      stopped job says which step stopped it rather than only that it stopped.
 108. Settings has the logs: NOVA, services, updates and crashes, the last forty lines
      each, from a fixed list of files - never a path the page chooses.
+109. Settings says when each log was last written, and can copy it in one click.

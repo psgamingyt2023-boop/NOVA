@@ -404,6 +404,8 @@ export function SettingsPage() {
   const [logName, setLogName] = useState('desktop');
   const [logLines, setLogLines] = useState<string[]>([]);
   const [logPath, setLogPath] = useState('');
+  const [logAt, setLogAt] = useState(0);
+  const [logCopied, setLogCopied] = useState(false);
 
   const loadLog = useCallback((which: string) => {
     setLogName(which);
@@ -413,6 +415,7 @@ export function SettingsPage() {
         if (!d) return;
         setLogLines(d.lines || []);
         setLogPath(d.path || '');
+        setLogAt(d.modified || 0);
       })
       .catch(() => {});
   }, []);
@@ -695,6 +698,20 @@ export function SettingsPage() {
                     {label}
                   </button>
                 ))}
+                {logLines.length > 0 && (
+                  <button
+                    onClick={() => {
+                      navigator.clipboard?.writeText(logLines.join('\n')).then(
+                        () => setLogCopied(true),
+                        () => setLogCopied(false),
+                      );
+                    }}
+                    className="text-sm px-3 py-1.5 rounded-lg"
+                    style={{ background: 'var(--color-bg-secondary)', color: 'var(--color-text)', border: '1px solid var(--color-border)' }}
+                  >
+                    {logCopied ? 'Copied' : 'Copy'}
+                  </button>
+                )}
               </div>
             </SettingRow>
             <SettingRow label="Theme" description="Choose how NOVA looks">
@@ -1108,7 +1125,7 @@ export function SettingsPage() {
               label="NOVA's own log"
               description={
                 logPath
-                  ? `The last lines of ${logPath.split(/[\\/]/).pop()}. Nothing leaves this PC.`
+                  ? `The last lines of ${logPath.split(/[\\/]/).pop()}${logAt ? `, last written ${new Date(logAt * 1000).toLocaleTimeString()}` : ''}. Nothing leaves this PC.`
                   : 'The last lines of the log that says what NOVA did and what went wrong.'
               }
             >
