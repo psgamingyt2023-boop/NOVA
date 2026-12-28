@@ -7,6 +7,9 @@ export const UPSTREAM = {
   product: 'Open Ultron',
   author: 'Nitish',
   base: 'OpenJarvis',
-  repo: 'https://github.com/psgamingyt2023-boop/NOVA',
-  docs: 'https://github.com/psgamingyt2023-boop/NOVA#readme',
+  // NOVA: these are the upstream projects, not this fork. They pointed at the fork, which
+  // credited Nitish with a link to his own fork's page and told nobody where OpenJarvis is.
+  repo: 'https://github.com/codeWithNitish01/OpenUltron',
+  docs: 'https://github.com/codeWithNitish01/OpenUltron#readme',
+  base_repo: 'https://github.com/open-jarvis/OpenJarvis',
 } as const;

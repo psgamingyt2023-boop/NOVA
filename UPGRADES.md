@@ -258,3 +258,6 @@ looks. Numbered in the order they landed; nothing is added to make a number.
      one rather than guessing.
 115. The welcome back also appears in the window, once, so it is not lost with the sound
      off: the server keeps the last greeting and the page shows it if it is fresh.
+116. The About page points at the projects it is a fork of again: its credit links had all
+     been rewritten to this fork, so Nitish's work and OpenJarvis were linked to a page
+     that is not theirs. The whole frontend test suite is green: 465 tests.
