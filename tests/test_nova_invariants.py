@@ -817,3 +817,61 @@ def test_a_model_this_key_cannot_call_falls_back_instead_of_failing(monkeypatch)
     assert calls == ["bigcode/starcoder2-15b", "nvidia/nemotron-3.5-lightning-30b-a3b"]
     assert "hello" in reply["content"]
     assert "doesn't offer bigcode/starcoder2-15b" in reply["content"]
+
+
+def test_the_orb_lives_in_the_taskbar_and_is_never_topmost():
+    """He said it twice: the orb covers his applications, it belongs in the taskbar.
+
+    A topmost window is the mechanism of that fault, so the orb may not be topmost at
+    all - docked or not. Docking is attempted, and a refusal withdraws the orb and
+    leaves the tray icon, never a floating window.
+    """
+    import ultron.ultron_desktop as desktop
+    import ultron.taskbar_dock as dock
+
+    source = Path(desktop.__file__).read_text(encoding="utf-8")
+    assert 'self.win.attributes("-topmost"' not in source, (
+        "the orb window is topmost again: that is what put it over his apps"
+    )
+    assert "taskbar_dock.dock(" in source, "nothing tries to dock the orb"
+    assert "taskbar_dock.still_docked(" in source, "nothing notices an explorer restart"
+    assert "self.fallback_tray = True" in source, "docking cannot fall back"
+    assert "self.win.withdraw()" in source, "the fallback does not take the orb away"
+    # the taskbar's own windows are never touched
+    dsource = Path(dock.__file__).read_text(encoding="utf-8")
+    # no call shape that could act on the taskbar's own windows
+    for forbidden in ("DestroyWindow(", "PostMessageW(", "SendMessageW(",
+                      "SetWindowLongW(taskbar", "SetWindowPos(taskbar"):
+        assert forbidden not in dsource, f"the docking code calls {forbidden}"""
+
+
+def test_a_taskbar_slot_never_covers_the_clock_or_leaves_the_bar():
+    """The geometry that keeps the orb inside the bar, computed rather than hardcoded."""
+    from ultron.taskbar_dock import slot_rect
+
+    bar = (0, 1040, 1920, 1080)          # bottom taskbar, 40 px tall
+    notify = (1700, 1040, 1920, 1080)    # clock and tray icons
+    x, y, size = slot_rect(bar, notify, 34)
+    assert size <= 40 - 12, "the orb is taller than the bar: it would have to leave it"
+    assert x >= bar[0] and x + size <= bar[2], "the orb left the taskbar"
+    assert y >= bar[1] and y + size <= bar[3], "the orb left the taskbar"
+    assert x + size <= notify[0], "the orb covers the clock and the tray icons"
+    # a taskbar on another monitor, or with the notification area unknown
+    x2, y2, size2 = slot_rect((1920, 0, 3840, 44), None, 34)
+    assert 1920 <= x2 and x2 + size2 <= 3840 and 0 <= y2 and y2 + size2 <= 44
+    # a notification rect that is not inside this bar must not be trusted
+    x3, _, _ = slot_rect(bar, (4000, 0, 4100, 40), 34)
+    assert x3 + 34 <= bar[2]
+
+
+def test_docking_that_cannot_work_falls_back_to_the_tray_icon():
+    """No taskbar, no handle, not Windows: every one of them answers the tray icon."""
+    from ultron import taskbar_dock
+
+    ok, note = taskbar_dock.dock(0, 34)
+    assert ok is False and "tray icon" in note
+    assert taskbar_dock.still_docked(0) is False
+    assert taskbar_dock.undock(0) is False
+    ok2, note2 = taskbar_dock.dock(1234, 34) if not taskbar_dock.IS_WIN else (False, "tray icon")
+    if not taskbar_dock.IS_WIN:
+        assert ok2 is False and "tray icon" in note2

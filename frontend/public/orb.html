@@ -11,19 +11,23 @@
 <body>
 <canvas id="orb"></canvas>
 <script>
-/* NOVA's orb: a gyroscope of light.
+/* NOVA's orb: an atom, not a spinner.
  *
- * Eleven rings of light, each on its own axis, its own speed, its own radius and its own
- * brightness: tight and bright near the core, wide and faint at the edge. Every ring is
- * drawn in 3D and every segment knows its own depth, so rings pass over and under each
- * other and behind the core instead of reading as flat circles. Light adds up where they
- * cross, which is what makes the crossings glow.
+ * A hot nucleus and five orbits tilted on different axes. Each orbit carries a small
+ * bright ball with a trail that fades out behind it, so the eye follows something moving
+ * around something. The orbit lines themselves stay faint: they are the path, the balls
+ * are the motion.
  *
- * It is not decoration: the rings are the reaction. Voice level drives their speed and
- * their brightness, a peak sends a wave travelling out through them, listening pulls them
- * inward and spins them up, thinking accelerates them and sends one ring out of formation,
- * working sweeps them in sequence, an error snaps them apart. Idle is a slow drift and
- * never freezes.
+ * The motion is orbital, never tumbling: each orbit has its own radius and its own
+ * speed, chosen so the five never fall into a repeating pattern. A ball flares as it
+ * crosses in front of the nucleus and dims as it goes behind, which is what makes the
+ * depth read as circling rather than as flat rings.
+ *
+ * It is also the reaction: voice level drives the balls' speed and their trail length, a
+ * peak throws an extra ball off the nucleus onto an orbit, listening pulls the orbits in
+ * and speeds them up, speaking flares them, thinking sends one ball wide out of
+ * formation, working walks a highlight round the orbits in sequence, an error breaks
+ * them into pink arcs. Idle still moves, just slowly.
  *
  * Query parameters let the build render stills, sheets and the motion capture from this
  * same code, so the checked-in art and the live thing can never drift apart:
@@ -55,34 +59,27 @@ const VIOLET = [170, 130, 255];
 const MINT = [110, 255, 215];
 const PINK = [255, 90, 190];      // error only: the one colour outside the family
 
-/* Eleven rings: [tilt about x, tilt about y, radius, speed, direction, colour,
- * weight, brightness]. Outer rings are wide, slow and faint; inner rings are tight,
- * fast and bright. Between them the axes cover the sphere, so every frame shows rings
- * at every angle. */
-const RINGS = [
-  { ax: 0.30, ay: 0.90, r: 1.00, sp: 0.30, dir: 1, col: CYAN, w: 0.85, b: 0.50 },
-  { ax: -0.62, ay: 0.40, r: 0.94, sp: 0.22, dir: -1, col: VIOLET, w: 0.85, b: 0.42 },
-  { ax: 1.10, ay: -0.30, r: 0.88, sp: 0.26, dir: 1, col: MINT, w: 0.85, b: 0.46 },
-  { ax: 0.20, ay: 0.30, r: 0.72, sp: 0.55, dir: -1, col: MINT, w: 0.95, b: 0.66 },
-  { ax: 0.95, ay: 0.60, r: 0.66, sp: 0.62, dir: 1, col: CYAN, w: 0.95, b: 0.72 },
-  { ax: -0.45, ay: -0.75, r: 0.60, sp: 0.70, dir: -1, col: VIOLET, w: 0.95, b: 0.66 },
-  { ax: 1.35, ay: 0.20, r: 0.54, sp: 0.80, dir: 1, col: CYAN, w: 1.00, b: 0.78 },
-  { ax: 0.55, ay: -0.15, r: 0.44, sp: 1.10, dir: -1, col: MINT, w: 1.05, b: 0.88 },
-  { ax: -0.85, ay: 0.50, r: 0.38, sp: 1.35, dir: 1, col: CYAN, w: 1.10, b: 0.94 },
-  { ax: 0.10, ay: 0.65, r: 0.33, sp: -1.55, dir: -1, col: VIOLET, w: 1.10, b: 0.84 },
-  { ax: 1.05, ay: -0.55, r: 0.29, sp: 1.75, dir: 1, col: CYAN, w: 1.15, b: 1.00 },
+/* Five orbits: [tilt about x, tilt about y, radius, speed, direction, colour, ball size].
+ * The speeds are deliberately incommensurate (no two share a simple ratio), so the balls
+ * never line up the same way twice. */
+const ORBITS = [
+  { ax: 0.30, ay: 0.90, r: 0.92, sp: 0.62, dir: 1, col: CYAN, ball: 1.00 },
+  { ax: 1.15, ay: -0.35, r: 0.76, sp: 0.87, dir: -1, col: VIOLET, ball: 0.92 },
+  { ax: -0.55, ay: 0.45, r: 0.60, sp: 1.13, dir: 1, col: MINT, ball: 0.86 },
+  { ax: 0.85, ay: 0.15, r: 0.44, sp: 1.41, dir: -1, col: CYAN, ball: 0.80 },
+  { ax: -0.95, ay: -0.60, r: 0.32, sp: 1.73, dir: 1, col: VIOLET, ball: 0.74 },
 ];
 
-/* How each state moves. spin scales every ring's own speed, glow every ring's
- * brightness, tight pulls the whole set inward (negative pushes it out), wob is how much
- * the waveform deforms the radii. */
+/* How each state moves. spin scales every orbit's speed, glow every brightness, tight
+ * pulls the orbits in (negative pushes them out), trail lengthens the tails, wob
+ * deforms the radii with the waveform. */
 const MODES = {
-  idle:     { spin: 0.50, glow: 0.62, tight: 0.00, wob: 0.000, look: 'drift' },
-  hearing:  { spin: 1.45, glow: 0.82, tight: 0.24, wob: 0.010, look: 'inward' },
-  speaking: { spin: 1.15, glow: 0.98, tight: -0.08, wob: 0.032, look: 'flare' },
-  thinking: { spin: 2.30, glow: 0.86, tight: 0.04, wob: 0.008, look: 'breaker' },
-  acting:   { spin: 0.85, glow: 0.82, tight: 0.00, wob: 0.004, look: 'sweep' },
-  error:    { spin: 0.40, glow: 1.00, tight: -0.28, wob: 0.050, look: 'break' },
+  idle:     { spin: 0.55, glow: 0.66, tight: 0.00, trail: 0.75, wob: 0.000, look: 'drift' },
+  hearing:  { spin: 1.55, glow: 0.86, tight: 0.22, trail: 1.25, wob: 0.010, look: 'inward' },
+  speaking: { spin: 1.20, glow: 1.00, tight: -0.06, trail: 1.55, wob: 0.028, look: 'flare' },
+  thinking: { spin: 2.40, glow: 0.88, tight: 0.04, trail: 1.40, wob: 0.008, look: 'breaker' },
+  acting:   { spin: 0.90, glow: 0.84, tight: 0.00, trail: 1.00, wob: 0.004, look: 'sweep' },
+  error:    { spin: 0.45, glow: 1.00, tight: -0.24, trail: 0.45, wob: 0.045, look: 'break' },
 };
 
 function clamp(v) { return Math.max(0, Math.min(1, v)); }
@@ -108,9 +105,9 @@ function demoAt(t) {
   return { state: 'speaking', level: clamp(0.30 + 0.70 * syl) };
 }
 
-/* Peaks in the level send a wave outward through the rings. In the capture they are
- * found by sampling the script, so the wave lands on the same frames every time; live,
- * they are found from the incoming level in the frame loop. */
+/* A voice peak throws an extra ball off the nucleus onto an orbit. In the capture the
+ * peaks are found by sampling the script, so the same frames always carry the same
+ * balls; live, they come from the incoming level in the frame loop. */
 function demoPulses(t) {
   const out = [];
   const step = 1 / 30;
@@ -125,15 +122,27 @@ function demoPulses(t) {
 
 let LIVE_PULSES = [];
 
-function project(ring, a, R, scale) {
-  const x0 = Math.cos(a) * ring.r * scale;
-  const y0 = Math.sin(a) * ring.r * scale;
+function project(orbit, a, R, scale) {
+  const x0 = Math.cos(a) * orbit.r * scale;
+  const y0 = Math.sin(a) * orbit.r * scale;
   const z0 = 0;
-  const cy = Math.cos(ring.ay), sy = Math.sin(ring.ay);
+  const cy = Math.cos(orbit.ay), sy = Math.sin(orbit.ay);
   const x1 = x0 * cy + z0 * sy, z1 = -x0 * sy + z0 * cy;
-  const cx = Math.cos(ring.ax), sx = Math.sin(ring.ax);
+  const cx = Math.cos(orbit.ax), sx = Math.sin(orbit.ax);
   const y1 = y0 * cx - z1 * sx, z2 = y0 * sx + z1 * cx;
   return { x: CSS / 2 + x1 * R, y: CSS / 2 + y1 * R, z: z2 };
+}
+
+function ball(x, y, r, col, alpha) {
+  if (alpha <= 0.01 || r <= 0) return;
+  const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+  g.addColorStop(0, `rgba(255,255,255,${clamp(alpha)})`);
+  g.addColorStop(0.35, rgba(col, alpha * 0.9));
+  g.addColorStop(1, rgba(col, 0));
+  ctx.fillStyle = g;
+  ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = `rgba(255,255,255,${clamp(alpha * 0.95)})`;
+  ctx.beginPath(); ctx.arc(x, y, Math.max(0.4, r * 0.30), 0, Math.PI * 2); ctx.fill();
 }
 
 function draw(t, level, state) {
@@ -141,128 +150,127 @@ function draw(t, level, state) {
   const S = MODES[state] || MODES.idle;
   const L = clamp(level);
   const R = CSS * 0.40;
-  const spinMul = 0.65 + 1.15 * L;              // level drives speed
-  const glow = S.glow * (0.52 + 0.58 * L);      // and brightness
-  const scale = 1 - S.tight * L;                // listening tightens, speaking opens
+  const spinMul = 0.62 + 1.20 * L;             // level drives the balls' speed
+  const glow = Math.min(0.92, S.glow * (0.50 + 0.45 * L));  // and their brightness
+  const scale = 1 - S.tight * L;               // listening pulls in, speaking opens
+  const trailLen = S.trail * (0.70 + 0.7 * L); // and the tails get longer as he talks
   const pulses = DEMO ? demoPulses(t) : LIVE_PULSES;
   const small = CSS < 60;
-  const SEGS = small ? 12 : 24;
   const isError = state === 'error';
+  const cx = CSS / 2, cy = CSS / 2;
+  const coreR = R * 0.19;
 
   ctx.globalCompositeOperation = 'lighter';
 
-  // the light around everything, so the orb sits in its own glow
-  const halo = ctx.createRadialGradient(CSS / 2, CSS / 2, R * 0.1, CSS / 2, CSS / 2, R * 1.65);
-  halo.addColorStop(0, rgba(CYAN, 0.16 * glow));
+  // the light the whole atom sits in
+  const halo = ctx.createRadialGradient(cx, cy, coreR * 0.4, cx, cy, R * 1.5);
+  halo.addColorStop(0, rgba(CYAN, 0.13 * glow));
   halo.addColorStop(0.45, rgba(VIOLET, 0.07 * glow));
   halo.addColorStop(1, rgba(CYAN, 0));
   ctx.fillStyle = halo;
-  ctx.beginPath(); ctx.arc(CSS / 2, CSS / 2, R * 1.65, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.arc(cx, cy, R * 1.5, 0, Math.PI * 2); ctx.fill();
 
-  const far = [];
-  const near = [];
+  for (let i = 0; i < ORBITS.length; i++) {
+    const orbit = ORBITS[i];
+    const col = isError ? mix(orbit.col, PINK, 0.8) : orbit.col;
+    let wob = 1 + S.wob * L * Math.sin(t * (7.5 + i * 0.5) + i * 1.7);
+    if (S.look === 'inward') wob *= 1 + 0.03 * L * Math.sin(t * 3.2 - orbit.r * 6);
+    const orbitScale = scale * wob;
+    const orbitR = orbit.r * orbitScale * R;
+    const spin = t * orbit.sp * spinMul * orbit.dir;
 
-  for (let i = 0; i < RINGS.length; i++) {
-    const ring = RINGS[i];
-    let col = isError ? mix(ring.col, PINK, 0.75) : ring.col;
-
-    // per-ring radius: the waveform, the listening squeeze, the error's snap outward
-    let wob = 1 + S.wob * L * Math.sin(t * (7.5 + i * 0.4) + i * 1.7);
-    if (S.look === 'inward') wob *= 1 + 0.03 * L * Math.sin(t * 3.2 - ring.r * 6.0);
-    let ringScale = scale * wob;
-
-    // thinking: one ring leaves the formation and sweeps around fast, wide and alone
-    const breaker = S.look === 'breaker' && i === RINGS.length - 1;
-    if (breaker) ringScale = 1.25 + 0.12 * Math.sin(t * 2.4);
-
-    // working: a steady highlight walks the rings in sequence
-    let sweepBoost = 0;
+    // working: a highlight walks the orbits in sequence
+    let sweep = 0;
     if (S.look === 'sweep') {
-      const phase = (t * 0.75 - i * 0.11) % 1;
-      sweepBoost = phase < 0.22 ? Math.sin((phase / 0.22) * Math.PI) * 0.85 : 0;
+      const phase = (t * 0.75 - i * 0.16) % 1;
+      sweep = phase < 0.26 ? Math.sin((phase / 0.26) * Math.PI) * 0.9 : 0;
     }
 
-    // a pulse from a voice peak lights whichever rings its wavefront is passing
-    let pulseBoost = 0;
-    const ringR = ring.r * ringScale * R;
-    for (const p of pulses) {
-      const wave = R * (0.12 + p.age * 2.1);
-      const d = Math.abs(ringR - wave) / (0.13 * R);
-      pulseBoost += Math.exp(-d * d) * clamp(1 - p.age / 0.95) * (0.55 + 0.75 * p.power);
-    }
-
-    const bright = ring.b * glow * (1 + sweepBoost + pulseBoost);
-    const baseA = breaker ? 0.0 : (isError ? 0.0 : 0.0);
-    const spin = t * ring.sp * spinMul * ring.dir * (breaker ? 3.2 : 1);
-    const arcSpan = breaker ? Math.PI * 1.15 : (isError ? Math.PI * 2 : Math.PI * 2);
-
+    // the faint path: what the ball is travelling along
+    const SEGS = small ? 20 : 40;
     for (let b = 0; b < SEGS; b++) {
-      // error breaks every ring into arcs with gaps, as if it snapped apart
-      if (isError) {
-        const seg = (b / SEGS) * Math.PI * 2;
-        const gap = (i * 0.9 + b * 2.7) % 1;
-        if (gap < 0.34) continue;
-      }
-      const a0 = spin + (b / SEGS) * arcSpan;
-      const a1 = spin + ((b + 1) / SEGS) * arcSpan;
-      const p = project(ring, a0, R, ringScale);
-      const q = project(ring, a1, R, ringScale);
+      const a0 = spin + (b / SEGS) * Math.PI * 2;
+      const a1 = spin + ((b + 1) / SEGS) * Math.PI * 2;
+      const p = project(orbit, a0, R, orbitScale);
+      const q = project(orbit, a1, R, orbitScale);
       const z = (p.z + q.z) / 2;
-      const depth = clamp((z + 1) / 2);                 // 0 behind, 1 in front
-      const nearK = Math.pow(depth, 1.5);
-      const alpha = clamp(bright * (0.16 + 0.92 * nearK));
-      if (alpha < 0.012) continue;
-      const width = Math.max(0.35, CSS * (0.005 + 0.016 * nearK)) * ring.w;
-      const seg = { x0: p.x, y0: p.y, x1: q.x, y1: q.y, z, alpha, width, col };
-      (z < 0 ? far : near).push(seg);
+      const depth = clamp((z + 1) / 2);
+      // behind the nucleus it fades out, in front of it it is a little brighter
+      const behind = z < 0 && Math.hypot((p.x - cx), (p.y - cy)) < coreR * 2.2 ? 0.35 : 1;
+      const alpha = (isError ? 0.11 : 0.16) * glow * (0.35 + 0.65 * depth) * behind;
+      if (alpha < 0.008) continue;
+      ctx.strokeStyle = rgba(col, alpha);
+      ctx.lineWidth = Math.max(0.3, CSS * 0.006);
+      ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(q.x, q.y); ctx.stroke();
     }
-    if (breaker) {
-      // the ring that left formation carries a bright head
-      const headA = spin + arcSpan;
-      const hp = project(ring, headA, R, ringScale);
-      const hg = ctx.createRadialGradient(hp.x, hp.y, 0, hp.x, hp.y, CSS * 0.075);
-      hg.addColorStop(0, rgba([255, 255, 255], 0.95));
-      hg.addColorStop(0.4, rgba(col, 0.7));
-      hg.addColorStop(1, rgba(col, 0));
-      ctx.fillStyle = hg;
-      ctx.beginPath(); ctx.arc(hp.x, hp.y, CSS * 0.075, 0, Math.PI * 2); ctx.fill();
+
+    // the ball, and the trail fading out behind it
+    const head = spin;
+    const tailSteps = small ? 8 : 16;
+    const tail = trailLen * (0.9 + 0.5 * (1 - L));
+    for (let k = tailSteps; k >= 1; k--) {
+      const f = k / tailSteps;                    // 1 at the far end of the tail
+      const a0 = head - tail * f;
+      const a1 = head - tail * (f - 1 / tailSteps);
+      const p = project(orbit, a0, R, orbitScale);
+      const q = project(orbit, a1, R, orbitScale);
+      const z = (q.z + p.z) / 2;
+      const depth = clamp((z + 1) / 2);
+      const a = (1 - f) * (1 - f) * 0.85 * glow * (0.35 + 0.75 * depth) * (0.55 + 0.45 * L);
+      if (a < 0.01) continue;
+      ctx.strokeStyle = rgba(col, a);
+      ctx.lineWidth = Math.max(0.4, CSS * 0.013 * (1 - f) * (0.55 + 0.45 * L));
+      ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(q.x, q.y); ctx.stroke();
+    }
+
+    // the ball itself: a small sphere of light, flaring in front of the nucleus
+    const hp = project(orbit, head, R, orbitScale);
+    const inFront = hp.z > 0;
+    const crosses = Math.hypot(hp.x - cx, hp.y - cy) < coreR * 1.9;
+    let flare = 1;
+    if (inFront && crosses) flare = 1.55;          // passing in front of the nucleus
+    else if (!inFront && crosses) flare = 0.55;   // passing behind it
+    if (S.look === 'breaker' && i === 0) flare *= 1.5;  // the one that leaves formation
+    const br = Math.max(small ? 1.1 : 1.4, CSS * 0.030 * orbit.ball * (0.85 + 0.5 * L)) * flare;
+    ball(hp.x, hp.y, br * 2.4, col, clamp(0.20 * glow * flare + sweep));
+    ball(hp.x, hp.y, br, col, clamp(0.85 * glow * (inFront ? 1 : 0.72)));
+    if (sweep > 0.05) ball(hp.x, hp.y, br * 1.6, [255, 255, 255], sweep * 0.5);
+
+    // thinking: this orbit's ball rides wide, out of formation
+    if (S.look === 'breaker' && i === 0) {
+      const wide = project(orbit, head + 0.5, R, orbitScale * 1.30);
+      ball(wide.x, wide.y, Math.max(1.2, CSS * 0.026), col, 0.75 * glow);
     }
   }
 
-  // behind the core first, dimmed by depth: this is what makes the core read as in front
-  for (const s of far) {
-    ctx.strokeStyle = rgba(s.col, s.alpha * 0.72);
-    ctx.lineWidth = s.width;
-    ctx.beginPath(); ctx.moveTo(s.x0, s.y0); ctx.lineTo(s.x1, s.y1); ctx.stroke();
-  }
-
-  // the core: white hot, and hotter as he talks
-  const coreR = R * (0.30 + 0.05 * L);
-  const core = ctx.createRadialGradient(CSS / 2, CSS / 2, 0, CSS / 2, CSS / 2, coreR * 1.9);
-  core.addColorStop(0, `rgba(255,255,255,${clamp(0.85 + 0.15 * L)})`);
-  core.addColorStop(0.28, rgba([205, 240, 255], 0.55 * glow));
-  core.addColorStop(0.62, rgba(CYAN, 0.22 * glow));
+  // the nucleus: hot white, pulsing on its own rhythm, brighter when he talks
+  const pulse = 1 + 0.07 * Math.sin(t * 2.3) + 0.06 * L;
+  const nr = coreR * pulse;
+  const core = ctx.createRadialGradient(cx, cy, 0, cx, cy, nr * 2.1);
+  core.addColorStop(0, `rgba(255,255,255,${clamp(0.84 + 0.08 * L)})`);
+  core.addColorStop(0.30, rgba([210, 242, 255], 0.34 * glow));
+  core.addColorStop(0.62, rgba(CYAN, 0.13 * glow));
   core.addColorStop(1, rgba(CYAN, 0));
   ctx.fillStyle = core;
-  ctx.beginPath(); ctx.arc(CSS / 2, CSS / 2, coreR * 1.9, 0, Math.PI * 2); ctx.fill();
-  ctx.fillStyle = `rgba(255,255,255,${clamp(0.9 + 0.1 * L)})`;
-  ctx.beginPath(); ctx.arc(CSS / 2, CSS / 2, Math.max(0.8, coreR * 0.30), 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.arc(cx, cy, nr * 2.1, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = `rgba(255,255,255,${clamp(0.88 + 0.06 * L)})`;
+  ctx.beginPath(); ctx.arc(cx, cy, Math.max(0.8, nr * 0.40), 0, Math.PI * 2); ctx.fill();
 
-  // then everything in front of it
-  for (const s of near) {
-    ctx.strokeStyle = rgba(s.col, s.alpha);
-    ctx.lineWidth = s.width;
-    ctx.beginPath(); ctx.moveTo(s.x0, s.y0); ctx.lineTo(s.x1, s.y1); ctx.stroke();
-  }
-
-  // the wavefront itself: a faint ring of light leaving the core on each peak
-  for (const p of pulses) {
-    const wave = R * (0.12 + p.age * 2.1);
-    const a = clamp(1 - p.age / 0.95) * 0.5 * (0.5 + p.power);
-    if (a <= 0.01) continue;
-    ctx.strokeStyle = rgba(CYAN, a);
-    ctx.lineWidth = Math.max(0.5, CSS * 0.010);
-    ctx.beginPath(); ctx.arc(CSS / 2, CSS / 2, wave, 0, Math.PI * 2); ctx.stroke();
+  // a peak throws an extra ball off the nucleus onto an orbit; it joins the circulation
+  // and fades as it goes
+  const newest = pulses.slice(-2);   // only the last two peaks throw a ball
+  for (let k = 0; k < newest.length; k++) {
+    const p = newest[k];
+    const life = 1.35;
+    if (p.age > life) continue;
+    const orbit = ORBITS[(k + 1) % ORBITS.length];
+    const fade = clamp(1 - p.age / life);
+    const grow = clamp(p.age / 0.25);                    // it leaves the nucleus, not pops
+    const rr = orbit.r * scale * (0.15 + 0.85 * grow);
+    const a = t * orbit.sp * spinMul * orbit.dir * 0.6 + k;
+    const q = project({ ...orbit, r: orbit.r * (0.15 + 0.85 * grow) }, a, R, scale);
+    ball(q.x, q.y, Math.max(1.3, CSS * 0.032) * (0.6 + 0.6 * fade), CYAN, 0.9 * fade * (0.5 + 0.5 * p.power));
+    void rr;
   }
 
   ctx.globalCompositeOperation = 'source-over';
@@ -320,13 +328,12 @@ if (SHEET > 0) {
     const dt = Math.min(0.1, (now - last) / 1000);
     last = now;
     const t = (now - start) / 1000;
-    // ease the level so a loud syllable swells instead of snapping
-    level += (target - level) * 0.18;
+    level += (target - level) * 0.18;   // a loud syllable swells instead of snapping
     if (level - lastLevel > 0.055 && level > 0.2) {
       LIVE_PULSES.push({ age: 0, power: clamp((level - lastLevel) * 4) });
     }
     lastLevel = level;
-    LIVE_PULSES = LIVE_PULSES.filter((p) => (p.age += dt) < 0.95);
+    LIVE_PULSES = LIVE_PULSES.filter((p) => (p.age += dt) < 1.4);
     draw(t, level, STATE);
     requestAnimationFrame(frame);
   }

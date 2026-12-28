@@ -1526,7 +1526,8 @@ class Widget:
         self.drawn = 0  # the size the canvas is currently laid out for
         self.win = tk.Toplevel(self.root)
         self.win.overrideredirect(True)
-        self.win.attributes("-topmost", True, "-alpha", 0.4)
+        # NOVA: never topmost. A floating orb over his apps was the fault.
+        self.win.attributes("-alpha", 0.4)
         if IS_WIN:  # Tk has no see-through colour on X11
             self.win.attributes("-transparentcolor", self.KEY)
         self.win.configure(bg=self.KEY)
@@ -1617,6 +1618,16 @@ class Widget:
         self.menu = tk.Menu(self.win, tearoff=0)
         self.menu.add_command(label="Open NOVA", command=open_hud)
         self.menu.add_command(label="Hide this widget", command=app.toggle_widget)
+        if IS_WIN:
+            self.menu.add_command(label="Dock in taskbar", command=self._redock)
+            self.menu.add_command(label="Undock", command=self._undock)
+        # NOVA: live in the taskbar, or fall back to the tray icon - never float over an
+        # application. Both flags start false and are settled by the first dock attempt.
+        self.docked = False
+        self.fallback_tray = False
+        self.dock_tries = 0
+        self.dock_checked = 0.0
+        self.root.after(150, self._dock_init)
         for ev, fn in (
             ("<ButtonPress-1>", self._down),
             ("<B1-Motion>", self._drag),
@@ -1685,6 +1696,8 @@ class Widget:
 
     def _place(self) -> None:
         """Put the window where it belongs at the size on screen, on any monitor."""
+        if getattr(self, "docked", False):
+            return  # the taskbar holds it; its position is the taskbar's business
         size = self.drawn or self.size
         sw, sh = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
         # keep it on screen, counting every monitor (the virtual desktop)
@@ -1743,6 +1756,104 @@ class Widget:
         self.pill_img = ImageTk.PhotoImage(img)  # kept: Tk drops unreferenced images
         self.pill_label.configure(image=self.pill_img)
 
+    # -- living in the taskbar ------------------------------------------------------
+    def _orb_hwnd(self) -> int:
+        """The real top-level window handle behind the Tk window, or 0."""
+        if not IS_WIN:
+            return 0
+        try:
+            self.win.update_idletasks()
+            return int(ctypes.windll.user32.GetParent(self.win.winfo_id()) or 0)
+        except Exception:  # noqa: BLE001 - no handle means the tray icon
+            return 0
+
+    def _dock_init(self) -> None:
+        """Try to live inside the taskbar. On any doubt: the tray icon, never a floater."""
+        global ORB_DOCK_NOTE
+        from ultron import taskbar_dock
+
+        if not IS_WIN:  # no taskbar to live in: the old floating widget, as before
+            ORB_DOCK_NOTE = "not Windows: floating window"
+            return
+        ok, note = taskbar_dock.dock(self._orb_hwnd(), self.SIZE)
+        ORB_DOCK_NOTE = note
+        self.docked = bool(ok)
+        self.fallback_tray = not ok
+        log.warning("Orb: %s", note)
+        if not ok:
+            self.win.withdraw()
+            self.shown = False
+
+    def _watch_dock(self) -> None:
+        """Keep it in the taskbar through an explorer restart, then fall back once.
+
+        Explorer restarting destroys Shell_TrayWnd and drops the orb's parent, so this
+        asks every few seconds whether it is still a child of the live taskbar. It tries
+        a bounded number of times and then gives up to the tray icon rather than
+        retrying forever or leaving the orb parented to nothing.
+        """
+        global ORB_DOCK_NOTE
+        now = time.time()
+        if now - self.dock_checked < 3.0:
+            return
+        self.dock_checked = now
+        from ultron import taskbar_dock
+
+        hwnd = self._orb_hwnd()
+        if taskbar_dock.still_docked(hwnd):
+            self.dock_tries = 0
+            return
+        self.dock_tries += 1
+        if self.dock_tries <= 3:
+            ok, note = taskbar_dock.dock(hwnd, self.SIZE)
+        else:
+            ok, note = False, "the taskbar kept dropping the orb: the tray icon"
+        ORB_DOCK_NOTE = note if ok else f"{note} (after {self.dock_tries} tries)"
+        log.warning("Orb: %s", ORB_DOCK_NOTE)
+        if ok:
+            return
+        self.docked = False
+        self.fallback_tray = True
+        self.win.withdraw()
+        self.shown = False
+
+    def _undock(self) -> None:
+        """Pull it out of the taskbar: an ordinary window he can move, never topmost."""
+        global ORB_DOCK_NOTE
+        from ultron import taskbar_dock
+
+        taskbar_dock.undock(self._orb_hwnd())
+        self.docked = False
+        self.fallback_tray = False
+        ORB_DOCK_NOTE = "undocked: an ordinary window, not topmost"
+        log.warning("Orb: %s", ORB_DOCK_NOTE)
+        self.size = self.SIZE
+        self._layout(self.SIZE)
+        self.win.deiconify()
+        self.shown = True
+        self._slide_to(self.SHOWN_Y)
+
+    def _redock(self) -> None:
+        """Put it back in the taskbar. A refusal falls back to the tray icon."""
+        global ORB_DOCK_NOTE
+        from ultron import taskbar_dock
+
+        if not IS_WIN:  # no taskbar to live in: the old floating widget, as before
+            ORB_DOCK_NOTE = "not Windows: floating window"
+            return
+        ok, note = taskbar_dock.dock(self._orb_hwnd(), self.SIZE)
+        ORB_DOCK_NOTE = note
+        self.docked = bool(ok)
+        self.fallback_tray = not ok
+        self.dock_tries = 0
+        log.warning("Orb: %s", note)
+        if ok:
+            self.win.deiconify()
+            self.shown = True
+        else:
+            self.win.withdraw()
+            self.shown = False
+
     def _down(self, e):
         self.press = [e.x_root, e.y_root, self.win.winfo_x(), self.win.winfo_y(), False]
 
@@ -1767,6 +1878,14 @@ class Widget:
             return
         if IS_WIN:
             self._pill_frame()
+        if self.fallback_tray:
+            # NOVA: docking was refused. The tray icon is the orb; a floating window
+            # over his applications is exactly what he asked us to stop doing.
+            if self.shown is not False:
+                self.win.withdraw()
+                self.shown = False
+            self.root.after(200, self._frame)
+            return
         state = self.app.state or "starting"
         visible = self.app.s.get("widget", True)
         if visible != self.shown:
@@ -1779,16 +1898,24 @@ class Widget:
             active = state in self.ACTIVE
             if active:
                 self.last_active = time.time()
-            self.up = active or (time.time() - self.last_active < self.still_for)
-            self._slide_to(self.SHOWN_Y if self.up else self.HIDDEN_Y)
-            self.win.attributes("-topmost", True, "-alpha", self.ALPHA[state])
+            self.win.attributes("-alpha", self.ALPHA[state])
+            if self.docked:
+                # NOVA: docked, it stays put inside the bar at the bar's own height. It
+                # cannot grow to 110 px here without leaving the taskbar, and leaving
+                # the taskbar means over his apps.
+                self.up = True
+                want = self.SIZE
+                self._watch_dock()
+            else:
+                self.up = active or (time.time() - self.last_active < self.still_for)
+                self._slide_to(self.SHOWN_Y if self.up else self.HIDDEN_Y)
+                want = self.BIG if active else self.SIZE
             from PIL import ImageTk
 
             level = float(getattr(self.app, "level", 0.0) or 0.0)
             bucket = max(0, min(4, round(level * 4)))
             # NOVA: the size follows the state - small at rest, big while it listens,
             # thinks or talks - one step per frame so the change is a swell, not a jump.
-            want = self.BIG if state in self.ACTIVE else self.SIZE
             if self.size != want:
                 self.size += self.STEP if want > self.size else -self.STEP
                 self.size = max(self.SIZE, min(self.BIG, self.size))
@@ -1865,6 +1992,11 @@ class Widget:
 # -- updates ------------------------------------------------------------------------------------
 
 SAFE_MODE = False  # --safe: the steps added after v1.1.36 are off
+
+# NOVA: where the orb ended up, in plain words, so Check this PC can report it. He does
+# not want an orb floating over his applications, so this says either "in the taskbar"
+# or "the tray icon" - never a third thing.
+ORB_DOCK_NOTE = "not tried yet"
 UPDATE: dict = {}  # the release found by the last check, if any
 _UPDATE_RESULT = ""  # what the last update left behind, said once the tray exists
 
@@ -3145,6 +3277,13 @@ def pc_report(app: "UltronApp | None" = None) -> list[str]:
     orb = Path(__file__).with_name("widget_orb")
     frames = sorted(orb.glob("*.webp")) if orb.is_dir() else []
     add("orb", bool(frames), f"{len(frames)} frames")
+    # NOVA: where the orb actually lives. "in the taskbar" is the wanted answer; the
+    # tray icon is the safe fallback; anything else means docking was never decided.
+    add(
+        "orb in taskbar",
+        ORB_DOCK_NOTE.startswith("in the taskbar") or ORB_DOCK_NOTE.startswith("undocked"),
+        ORB_DOCK_NOTE,
+    )
 
     # Space and permission: the two ways an update fails that look like nothing happening.
     try:
