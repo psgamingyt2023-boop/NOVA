@@ -129,6 +129,124 @@ def chat_models_for(provider: str) -> list[dict[str, str]]:
     return out
 
 
+# NOVA: what the provider says this key can call right now, chat models only. A name
+# compiled into the build is a guess about a list that changes without telling us, and
+# that guess is what has cost two rounds: the name was fine both times the model was
+# blamed. Ask the provider instead, and cache the answer briefly.
+_LIVE_MODELS: dict[str, tuple[float, list[str]]] = {}
+_LIVE_TTL = 300.0
+
+# Names that answer on /models and not on /chat/completions: embeddings, rerankers,
+# vision and safety classifiers, speech and translation. Asking one of those for a chat
+# is the 404 this file has already been bitten by.
+_NOT_CHAT = (
+    "embed",
+    "rerank",
+    "clip",
+    "detector",
+    "guard",
+    "translate",
+    "tts",
+    "asr",
+    "whisper",
+    "parse",
+    "safety",
+    "retriever",
+    "moderation",
+    "calibration",
+    "pii",
+)
+
+
+def _chat_capable(model_id: str) -> bool:
+    """Whether a model id from a provider's own list can hold a conversation."""
+    leaf = model_id.rsplit("/", 1)[-1].lower().split(":")[0]
+    return bool(leaf) and not any(word in leaf for word in _NOT_CHAT)
+
+
+def live_chat_models(url: str, headers: dict[str, str]) -> list[str]:
+    """The ids this key can chat with, from the provider's own list.
+
+    Empty when the provider will not say (no key, no route, an odd host): no list is a
+    fact about what we know, never a reason to fail the answer.
+    """
+    if not headers:
+        return []
+    base = url.removesuffix("/chat/completions").rstrip("/")
+    now = time.monotonic()
+    hit = _LIVE_MODELS.get(base)
+    if hit and now - hit[0] < _LIVE_TTL:
+        return hit[1]
+    try:
+        r = httpx.get(
+            f"{base}/models", headers=headers, timeout=httpx.Timeout(8.0, connect=2.0)
+        )
+        r.raise_for_status()
+        data = r.json().get("data") or []
+    except Exception:  # noqa: BLE001 - no list is not a failure of the answer
+        logger.info("could not read the model list at %s", base, exc_info=True)
+        return []
+    ids = [str(m.get("id") or "") for m in data if isinstance(m, dict)]
+    good = [i for i in ids if i and _chat_capable(i)]
+    _LIVE_MODELS[base] = (now, good)
+    return good
+
+
+def _base_variants(url: str) -> list[str]:
+    """The same chat endpoint with its /v1 the other way round.
+
+    A base URL saved by an older build, or edited by hand, reads as a 404 on every
+    model. One retry against the other spelling tells a wrong address apart from a
+    wrong model.
+    """
+    if "/chat/completions" not in url:
+        return []
+    if "/v1/" in url:
+        return [url.replace("/v1/", "/", 1)]
+    head, _, tail = url.partition("/chat/completions")
+    return [f"{head}/v1{tail or '/chat/completions'}"]
+
+
+def chat_candidates(
+    url: str, model: str, headers: dict[str, str], limit: int = 3
+) -> list[tuple[str, str]]:
+    """(url, model) pairs to try after the configured one 404s, nearest first.
+
+    The provider's live chat list first, its models we already trust first among those,
+    then the other spelling of the address with the model we were asked for.
+    """
+    provider = _named_provider()
+    live = live_chat_models(url, headers)
+    trusted = [m for m, _ in CHAT_MODELS.get(provider, [])]
+    ordered = [m for m in trusted if m in live] + [m for m in live if m not in trusted]
+    out = [(url, m) for m in ordered if m != model]
+    if not out:
+        default = (PROVIDERS.get(provider) or ("", "", ""))[2]
+        if default and default != model:
+            out.append((url, default))
+    out.extend((alt, model) for alt in _base_variants(url))
+    return out[:limit]
+
+
+def _all_failed_note(exc: BaseException, model: str, url: str) -> str:
+    """The one sentence he sees when every candidate failed.
+
+    It names the model and the address that failed, so the next report is a fact
+    instead of a guess. A rejected key is said as a rejected key, never as a missing
+    model.
+    """
+    label = _brain_label()
+    if _error_status(exc) in (401, 403):
+        return (
+            f"{label} didn't answer: the key was rejected. "
+            "Check the key in Settings > AI provider."
+        )
+    return (
+        f"{label} didn't answer: {_plain_reason(exc)}. "
+        f"I tried {model} at {url}. Check the key and the model in Settings > AI provider."
+    )
+
+
 # NOVA: what the Settings screen offers, in the order he expects to see it.
 _PROVIDER_CHOICES = [
     ("nvidia", "NVIDIA Nemotron (free)", ("", "NVIDIA_API_KEY", "")),
@@ -1170,6 +1288,38 @@ def _local_stream(messages: list[dict[str, Any]]):
     return {"role": "assistant", "content": content}
 
 
+def _chat_once(
+    messages: list[dict[str, Any]],
+    tools: bool,
+    url: str,
+    model: str,
+    headers: dict[str, str],
+) -> dict[str, Any] | None:
+    """One non-streamed try at a named model. None when it does not answer."""
+    body: dict[str, Any] = {
+        "model": model,
+        "messages": _signed(url, _unsigned(messages)),
+        "max_tokens": 700,
+    }
+    if _accepts_reasoning_effort(url, headers):
+        body["reasoning_effort"] = "none"
+    if tools:
+        body["tools"] = _tools()
+    try:
+        r = httpx.post(
+            url, json=body, headers=headers, timeout=httpx.Timeout(60, connect=2.0)
+        )
+        r.raise_for_status()
+        data = r.json()
+        reply = data["choices"][0]["message"]
+    except Exception:  # noqa: BLE001 - a candidate that fails is not the answer
+        logger.info("model %s at %s did not answer", model, url, exc_info=True)
+        return None
+    _say_route("cloud")
+    _BRAIN.update(model=data.get("model") or model)
+    return reply
+
+
 def _chat_with_default_model(
     messages: list[dict[str, Any]],
     tools: bool,
@@ -1247,12 +1397,26 @@ def _chat(messages: list[dict[str, Any]], tools: bool) -> dict[str, Any]:
         # NOVA: a model that this key cannot call used to end the answer outright. Ask
         # once with the provider's chat default before giving up: a stale model name in
         # cloud-keys.env should cost one request, not the whole assistant.
+        # NOVA: a 404 means the model or the address, never the key. Ask the provider
+        # what it has right now and try the nearest candidate before he ever sees a
+        # failure. Only an exhausted list reaches his screen, and then it names both
+        # the model and the address that failed.
         if _error_status(exc) == 404 and headers:
+            for alt_url, alt_model in chat_candidates(url, model, headers):
+                retry = _chat_once(messages, tools, alt_url, alt_model, headers)
+                if retry is not None:
+                    if alt_model != model:
+                        note = (
+                            f"{_brain_label()} doesn't offer {model}, so I used {alt_model}. "
+                            "Pick a model in Settings > AI provider to stop this."
+                        )
+                        retry = {**retry, "content": f"{note}\n\n{retry.get('content') or ''}"}
+                    return retry
             retry = _chat_with_default_model(messages, tools, url, headers, model)
             if retry is not None:
                 return retry
         _say_route("local", f"cloud failed ({_plain_reason(exc)}); {LOCAL_MODEL} without tools")
-        note = _fallback_note(exc, model)
+        note = _all_failed_note(exc, model, url)
         reply = _local(messages)
         if note and isinstance(reply, dict):
             reply = {**reply, "content": f"{note}\n\n{reply.get('content') or ''}"}
@@ -1348,6 +1512,7 @@ def _chat_stream(  # -> Generator[str, None, dict]
     effort: str | None = None,
     waits: tuple[int, ...] = (1, 2),
     local_down: bool = False,
+    tried: tuple[str, ...] = (),
 ):
     """Streamed completion with tools: yields text deltas, returns the full
     message (content + tool_calls). The combo, then the local model, if it fails first.
@@ -1438,9 +1603,37 @@ def _chat_stream(  # -> Generator[str, None, dict]
             _say_route("cloud", f"{model} failed ({exc}); asking {CLOUD_MODEL}")
             return (
                 yield from _chat_stream(
-                    _unsigned(messages), own_browser, CLOUD_MODEL, effort
+                    _unsigned(messages),
+                    own_browser,
+                    CLOUD_MODEL,
+                    effort,
+                    waits,
+                    local_down,
+                    (*tried, model),
                 )
             )
+        # NOVA: a 404 means this model or this address, never the key. Ask the provider
+        # what it offers right now and try the nearest chat model before a failure is
+        # ever spoken. `tried` stops two candidates handing to each other.
+        if _error_status(exc) == 404 and headers:
+            for alt_url, alt_model in chat_candidates(url, model, headers):
+                if alt_url != url or alt_model == model or alt_model in tried:
+                    continue
+                _say_route("cloud", f"{model} isn't offered here; trying {alt_model}")
+                try:
+                    return (
+                        yield from _chat_stream(
+                            _unsigned(messages),
+                            own_browser,
+                            alt_model,
+                            effort,
+                            waits,
+                            local_down,
+                            (*tried, model),
+                        )
+                    )
+                except Exception:  # noqa: BLE001 - the next candidate is the answer
+                    continue
         if (
             not headers
             and url == f"{OMNIROUTE}/v1/chat/completions"
@@ -1482,7 +1675,9 @@ def _chat_stream(  # -> Generator[str, None, dict]
                     messages, own_browser, model, effort, waits[1:], local_down=True
                 )
             )
-        raise _NoBrain(_why_no_brain(exc, headers)) from exc
+        raise _NoBrain(
+            _all_failed_note(exc, model, url) if headers else _why_no_brain(exc, headers)
+        ) from exc
     return {
         "role": "assistant",
         "content": content,
