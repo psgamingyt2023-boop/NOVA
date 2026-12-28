@@ -217,3 +217,5 @@ looks. Numbered in the order they landed; nothing is added to make a number.
     open, and the reminders it fired, and says so plainly - empty means empty.
 92. A finished job says how long it took, in one message, and Settings shows that time in
     the jobs list.
+93. The welcome back lands as a notification as well as speech, so it is not lost with the
+    sound off.

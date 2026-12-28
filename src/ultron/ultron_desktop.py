@@ -2313,6 +2313,9 @@ class UltronApp:
             return
         log.warning("Welcome back: %s", text)
         self.mouth.say(_persona(text))
+        # NOVA: spoken only, it was invisible to him with the sound off or the headphones
+        # still in a bag. The same two sentences also land as a notification.
+        self.notify(text if len(text) <= 250 else text[:247] + "…")
 
     def _check_after_update(self) -> None:
         """Check this PC once for each new build, and only interrupt him if it is off.
