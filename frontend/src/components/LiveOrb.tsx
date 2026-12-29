@@ -90,6 +90,7 @@ export function LiveOrb({
         height: size,
         border: 'none',
         background: 'transparent',
+        colorScheme: 'dark',
         pointerEvents: 'none',
       }}
     />

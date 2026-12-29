@@ -1,5 +1,6 @@
 import { useRef, useEffect, useState, useCallback } from 'react';
 import { useNavigate } from 'react-router';
+import { LiveOrb } from '../LiveOrb';
 import { MessageBubble } from './MessageBubble';
 import { InputArea } from './InputArea';
 import { StreamingDots } from './StreamingDots';
@@ -130,12 +131,18 @@ export function ChatArea() {
 
   // NOVA: which brain answers, in one line at the top of the window.
   const [brain, setBrain] = useState<{ active_label: string; has_key: boolean; label: string; local_available: boolean | null } | null>(null);
+  // NOVA: "checking…" must resolve to something true. If the server does not answer, the
+  // line says so once instead of sitting there for the life of the window.
+  const [brainDown, setBrainDown] = useState(false);
   const [build, setBuild] = useState<{ version: string; desktop: string }>({ version: '', desktop: '' });
   useEffect(() => {
     fetch('/v1/ultron/keys')
       .then((r) => (r.ok ? r.json() : null))
-      .then((d) => d && setBrain(d))
-      .catch(() => {});
+      .then((d) => {
+        if (d) setBrain(d);
+        else setBrainDown(true);
+      })
+      .catch(() => setBrainDown(true));
     fetch('/v1/version')
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => d && setBuild({ version: String(d.version ?? ''), desktop: String(d.desktop ?? '') }))
@@ -167,6 +174,9 @@ export function ChatArea() {
   const isEmpty = messages.length === 0 && !isCurrentChatStreaming;
 
   const PanelIcon = systemPanelOpen ? PanelRightClose : PanelRightOpen;
+  // NOVA: with nothing to talk about yet, four zeroed metrics are noise. The panel is
+  // there when there is a conversation to look at, and the toggle still opens it.
+  const showSystemPanel = systemPanelOpen && !isEmpty;
 
   return (
     <div className="flex flex-col h-full">
@@ -177,7 +187,7 @@ export function ChatArea() {
           style={{ color: brain && !brain.has_key ? 'var(--color-accent)' : 'var(--color-text-tertiary)' }}
           title="The AI answering you. Change it in Settings > AI provider."
         >
-          {brain ? `Brain: ${brain.active_label}` : 'Brain: checking…'}
+          {brain ? `Brain: ${brain.active_label}` : brainDown ? 'Brain: not connected' : 'Brain: checking…'}
           {build.desktop ? ` · NOVA ${build.desktop}` : ''}
           {buildStale ? ` (window on ${build.version}, reopen NOVA)` : ''}
         </span>
@@ -268,11 +278,10 @@ export function ChatArea() {
       >
         {isEmpty ? (
           <div className="flex flex-col items-center justify-center h-full px-4">
-            <div
-              className="w-12 h-12 rounded-2xl flex items-center justify-center mb-4"
-              style={{ background: 'var(--color-accent-subtle)', color: 'var(--color-accent)' }}
-            >
-              <Sparkles size={24} />
+            {/* NOVA's face on NOVA's home screen: the same live orb the window and the
+                tray use, not a generic sparkle glyph */}
+            <div className="mb-4">
+              <LiveOrb state="idle" size={216} />
             </div>
             <h2 className="text-xl font-semibold mb-2" style={{ color: 'var(--color-text)' }}>
               {getGreeting()}

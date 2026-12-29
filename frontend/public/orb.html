@@ -4,7 +4,7 @@
 <meta charset="utf-8" />
 <title>NOVA orb</title>
 <style>
-  html, body { margin: 0; background: transparent; overflow: hidden; }
+  html, body { margin: 0; background: transparent; overflow: hidden; color-scheme: dark; }
   canvas { display: block; }
 </style>
 </head>
@@ -54,10 +54,13 @@ canvas.style.height = CSS + 'px';
 let ctx = canvas.getContext('2d');
 ctx.scale(dpr, dpr);
 
-const CYAN = [120, 225, 255];
-const VIOLET = [170, 130, 255];
-const MINT = [110, 255, 215];
-const PINK = [255, 90, 190];      // error only: the one colour outside the family
+/* NOVA's colour is its own: an electric cyan that is the only hue on the face, with a
+ * violet second voice for depth and a hot white core. Mint is gone - it diluted the
+ * signature - and pink stays reserved for error alone. */
+const CYAN = [86, 232, 255];
+const VIOLET = [150, 120, 255];
+const MINT = [86, 232, 255];
+const PINK = [255, 74, 120];      // error only: the one colour outside the family
 
 /* Five orbits: [tilt about x, tilt about y, radius, speed, direction, colour, ball size].
  * The speeds are deliberately incommensurate (no two share a simple ratio), so the balls
@@ -70,16 +73,31 @@ const ORBITS = [
   { ax: -0.95, ay: -0.60, r: 0.32, sp: 1.73, dir: 1, col: VIOLET, ball: 0.74 },
 ];
 
+const INNER_RINGS = [
+  { ax: 0.40, ay: -0.70, r: 0.26, sp: 2.40, dir: 1, col: CYAN, ball: 0.55 },
+  { ax: 0.90, ay: -0.30, r: 0.20, sp: 2.75, dir: -1, col: VIOLET, ball: 0.50 },
+  { ax: -0.30, ay: 0.60, r: 0.32, sp: 3.10, dir: 1, col: CYAN, ball: 0.45 },
+];
+
 /* How each state moves. spin scales every orbit's speed, glow every brightness, tight
  * pulls the orbits in (negative pushes them out), trail lengthens the tails, wob
  * deforms the radii with the waveform. */
+/* Each state is a different animal, not a different brightness:
+ *   idle      - a slow wide atom, core small, rings open, almost no trail
+ *   hearing   - rings pulled in tight and bright, core held still, dust drawn inward
+ *   speaking  - core swollen and pulsing with his voice, rings pushed out, long tails
+ *   thinking  - fast spin, a second inner ring set, one satellite thrown wide
+ *   acting    - a highlight walks the rings, the whole atom tilts toward the viewer
+ *   error     - rings break and offset, core pink and shaking
+ * tight is how far the rings are pulled in (negative = pushed out), open adds a second
+ * ring set, tilt turns the whole atom toward the camera. */
 const MODES = {
-  idle:     { spin: 0.55, glow: 0.66, tight: 0.00, trail: 0.75, wob: 0.000, look: 'drift' },
-  hearing:  { spin: 1.55, glow: 0.86, tight: 0.22, trail: 1.25, wob: 0.010, look: 'inward' },
-  speaking: { spin: 1.20, glow: 1.00, tight: -0.06, trail: 1.55, wob: 0.028, look: 'flare' },
-  thinking: { spin: 2.40, glow: 0.88, tight: 0.04, trail: 1.40, wob: 0.008, look: 'breaker' },
-  acting:   { spin: 0.90, glow: 0.84, tight: 0.00, trail: 1.00, wob: 0.004, look: 'sweep' },
-  error:    { spin: 0.45, glow: 1.00, tight: -0.24, trail: 0.45, wob: 0.045, look: 'break' },
+  idle:     { spin: 0.55, glow: 0.72, tight: 0.00,  trail: 0.55, wob: 0.000, open: 0,    tilt: 0,    core: 1.00, look: 'drift' },
+  hearing:  { spin: 1.70, glow: 1.00, tight: 0.30,  trail: 1.00, wob: 0.010, open: 0,    tilt: 0.10, core: 0.86, look: 'inward' },
+  speaking: { spin: 1.15, glow: 1.10, tight: -0.14, trail: 1.90, wob: 0.030, open: 0,    tilt: -0.06, core: 1.45, look: 'flare' },
+  thinking: { spin: 2.90, glow: 0.95, tight: 0.06,  trail: 1.30, wob: 0.008, open: 0.34, tilt: 0.18, core: 0.90, look: 'breaker' },
+  acting:   { spin: 0.95, glow: 0.95, tight: 0.00,  trail: 1.05, wob: 0.004, open: 0,    tilt: 0.30, core: 1.05, look: 'sweep' },
+  error:    { spin: 0.40, glow: 1.00, tight: -0.30, trail: 0.35, wob: 0.055, open: 0.16, tilt: 0,    core: 1.15, look: 'break' },
 };
 
 /* ---------- springs ----------
@@ -88,15 +106,15 @@ const MODES = {
  * slightly and settles, and an error shakes itself out. The spring is integrated with the
  * frame time, so it behaves the same at 30 and 144 frames a second. */
 const SPRING = { k: 120, d: 21 };     // stiffness, damping: settles in ~0.4 s, one small overshoot
-const SPR = { spin: 0.55, glow: 0.66, tight: 0, trail: 0.75, wob: 0 };
-const SPRV = { spin: 0, glow: 0, tight: 0, trail: 0, wob: 0 };
+const SPR = { spin: 0.55, glow: 0.72, tight: 0, trail: 0.55, wob: 0, open: 0, tilt: 0, core: 1 };
+const SPRV = { spin: 0, glow: 0, tight: 0, trail: 0, wob: 0, open: 0, tilt: 0, core: 0 };
 let IMPULSE = 0;                       // a scale kick, decays on the same spring
 let IMPULSE_V = 0;
 let SHAKE = 0, SHAKE_V = 0;            // error only
 
 function springStep(dt, state) {
   const target = MODES[state] || MODES.idle;
-  const keys = ['spin', 'glow', 'tight', 'trail', 'wob'];
+  const keys = ['spin', 'glow', 'tight', 'trail', 'wob', 'open', 'tilt', 'core'];
   for (let i = 0; i < keys.length; i++) {
     const k = keys[i];
     const a = (target[k] - SPR[k]) * SPRING.k - SPRV[k] * SPRING.d;
@@ -154,10 +172,10 @@ function drawDust(t, glow, cx, cy) {
     const ang = t * d.sp * 0.35 + d.ph;
     const px = cx + Math.cos(ang) * (d.x - 0.5) * CSS * 0.92;
     const py = cy + Math.sin(ang * 0.8 + d.ph) * (d.y - 0.5) * CSS * 0.92;
-    const a = d.a * (0.55 + 0.75 * glow);
+    const a = d.a * 1.7 * (0.55 + 0.75 * glow);
     if (a < 0.01) continue;
     ctx.fillStyle = rgba(CYAN, a);
-    ctx.beginPath(); ctx.arc(px, py, d.r * (CSS / 110) * 0.8, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(px, py, d.r * (CSS / 110) * 1.05, 0, Math.PI * 2); ctx.fill();
   }
 }
 
@@ -227,10 +245,11 @@ function ball(x, y, r, col, alpha) {
 function draw(t, level, state) {
   ctx.clearRect(0, 0, CSS, CSS);
   const S = { spin: SPR.spin, glow: SPR.glow, tight: SPR.tight, trail: SPR.trail, wob: SPR.wob,
+              open: SPR.open, tilt: SPR.tilt, core: SPR.core,
               look: (MODES[state] || MODES.idle).look };
   const kick = 1 + IMPULSE * 0.035;
   const L = clamp(level);
-  const R = CSS * 0.40;
+  const R = CSS * 0.445;
   const spinMul = 0.62 + 1.20 * L;             // level drives the balls' speed
   const glow = Math.min(0.92, S.glow * (0.50 + 0.45 * L));  // and their brightness
   const scale = 1 - S.tight * L;               // listening pulls in, speaking opens
@@ -241,7 +260,7 @@ function draw(t, level, state) {
   const shakeX = SHAKE * Math.sin(t * 47) * 0.6;
   const shakeY = SHAKE * Math.cos(t * 41) * 0.6;
   const cx = CSS / 2 + shakeX, cy = CSS / 2 + shakeY;
-  const coreR = R * 0.19 * kick;
+  const coreR = R * 0.19 * kick * (0.75 + 0.45 * (S.core || 1));
 
   ctx.globalCompositeOperation = 'lighter';
   drawDust(t, glow, CSS / 2, CSS / 2);
@@ -254,8 +273,13 @@ function draw(t, level, state) {
   ctx.fillStyle = halo;
   ctx.beginPath(); ctx.arc(cx, cy, R * 1.5, 0, Math.PI * 2); ctx.fill();
 
-  for (let i = 0; i < ORBITS.length; i++) {
-    const orbit = ORBITS[i];
+  const tilt = S.tilt || 0;
+  const OPEN = S.open || 0;
+  // the inner set: tighter, faster, fainter - it reads as more machinery working
+  const rings = OPEN > 0.08 ? ORBITS.concat(INNER_RINGS) : ORBITS;
+  for (let i = 0; i < rings.length; i++) {
+    const base = rings[i];
+    const orbit = tilt ? { ...base, ax: base.ax + tilt, ay: base.ay + tilt * 0.6 } : base;
     const col = isError ? mix(orbit.col, PINK, 0.8) : orbit.col;
     let wob = 1 + S.wob * L * Math.sin(t * (7.5 + i * 0.5) + i * 1.7);
     if (S.look === 'inward') wob *= 1 + 0.03 * L * Math.sin(t * 3.2 - orbit.r * 6);
@@ -281,10 +305,14 @@ function draw(t, level, state) {
       const depth = clamp((z + 1) / 2);
       // behind the nucleus it fades out, in front of it it is a little brighter
       const behind = z < 0 && Math.hypot((p.x - cx), (p.y - cy)) < coreR * 2.2 ? 0.35 : 1;
-      const alpha = (isError ? 0.15 : 0.22) * glow * (0.35 + 0.65 * depth) * behind;
+      const alpha = (isError ? 0.20 : 0.30) * glow * (0.35 + 0.65 * depth) * behind;
       if (alpha < 0.008) continue;
-      ctx.strokeStyle = rgba(col, alpha);
-      ctx.lineWidth = Math.max(0.3, CSS * 0.006);
+      // the bloom under the line: what makes a ring look like it is made of light
+      ctx.strokeStyle = rgba(col, alpha * 0.30);
+      ctx.lineWidth = Math.max(1.2, CSS * 0.028);
+      ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(q.x, q.y); ctx.stroke();
+      ctx.strokeStyle = rgba(mix(col, [255, 255, 255], 0.35), Math.min(1, alpha * 1.5));
+      ctx.lineWidth = Math.max(0.45, CSS * 0.008);
       ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(q.x, q.y); ctx.stroke();
     }
 

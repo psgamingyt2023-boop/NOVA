@@ -30,27 +30,27 @@ export function Layout() {
       <SystemPulse apiReachable={apiReachable} />
       <ApprovalBell />
 
-      {/* Health check banner */}
+      {/* NOVA: the backend being down is not an alarm across the window - he reads a red
+          bar as "it is broken again". It is a quiet status pill in the corner, and the
+          app stays usable around it. */}
       {apiReachable === false && (
-        <div
-          className="flex items-center gap-3 px-4 py-2 text-sm shrink-0"
+        <div className="absolute top-3 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 rounded-full px-3 py-1.5 text-xs"
           style={{
-            background: 'color-mix(in srgb, var(--color-error) 8%, transparent)',
-            borderBottom: '1px solid color-mix(in srgb, var(--color-error) 15%, transparent)',
-            color: 'var(--color-text)',
+            background: 'color-mix(in srgb, var(--color-bg) 82%, transparent)',
+            border: '1px solid var(--color-border)',
+            color: 'var(--color-text-secondary)',
+            backdropFilter: 'blur(8px)',
           }}
         >
-          <span
-            className="w-1.5 h-1.5 rounded-full shrink-0"
-            style={{ background: 'var(--color-error)' }}
-          />
-          <span>Cannot reach NOVA backend</span>
+          <span className="w-1.5 h-1.5 rounded-full shrink-0"
+            style={{ background: 'var(--color-warning)', boxShadow: '0 0 6px var(--color-warning)' }} />
+          <span>Backend not running</span>
           <button
             onClick={() => navigate('/settings')}
-            className="text-sm underline cursor-pointer ml-auto shrink-0"
+            className="cursor-pointer underline underline-offset-2"
             style={{ color: 'var(--color-accent)' }}
           >
-            Change URL
+            Fix
           </button>
         </div>
       )}
