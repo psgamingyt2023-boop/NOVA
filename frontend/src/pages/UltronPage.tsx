@@ -48,8 +48,6 @@ import type { ErrorReportInput } from '../lib/errorReport';
  */
 
 const REPO = 'github.com/psgamingyt2023-boop/NOVA';
-// Tips: UPI in India, USDT (ERC-20) everywhere else. No link that opens a UPI app: PhonePe declines payments to a person that start from one.
-const UPI = 'openultron@ybl';
 const USDT = '0x0FCC9898c5b9a3AC2961a05bAcd983405F3Bc584';
 const CUPS = ['coffee', 'chai', 'tea', 'café', 'Kaffee', 'té', 'चाय']; // one cup, every language
 
@@ -307,22 +305,9 @@ export function UltronPage() {
   );
   const [local, setLocal] = useState(false); // Gemma, on this phone, is answering
   const closeSetup = () => (localStorage.setItem('ultron.setup', '1'), setSetup(null));
-  // A thank-you note each time NOVA starts (a new window); one click closes it.
-  const [upiSaid, setUpiSaid] = useState('');
-  const [support, setSupport] = useState(() => !onPhone() && !sessionStorage.getItem('ultron.support'));
-  const closeSupport = () => (sessionStorage.setItem('ultron.support', '1'), setSupport(false));
-  const [month, setMonth] = useState({ done: 0, days: 0 });
-  const [cup, setCup] = useState(0);
-  useEffect(() => {
-    if (!support) return;
-    // ponytail: the newest 500 actions (the route's cap); a heavy user's days count only those
-    fetch(hub() + '/v1/ultron/actions?limit=500', { headers: authHeaders() })
-      .then((r) => (r.ok ? r.json() : { actions: [] }))
-      .then((d) => setMonth(monthStats(d.actions)))
-      .catch(() => undefined);
-    const id = window.setInterval(() => setCup((c) => c + 1), 1600);
-    return () => clearInterval(id);
-  }, [support]);
+  // NOVA: no support panel. The app used to open one on every start with a stranger's
+  // UPI address and a QR code in it. A rebrand must not collect for someone else, so the
+  // whole block is gone. If a support link is ever wanted, he names the address first.
   const voiceSetupSeen = useRef(-1); // -1: not polled yet
   // Vision mode: the webcam fills the screen and each question carries one frame.
   const [vision, setVision] = useState(false);
@@ -1601,7 +1586,7 @@ export function UltronPage() {
     window.addEventListener('offline', warm);
     return () => window.removeEventListener('offline', warm);
   }, [link, setup]);
-  const quiet = phase === 'idle' && !flying && !(pilotCard || support || vision || sheet || showSettings || scan || setup);
+  const quiet = phase === 'idle' && !flying && !(pilotCard || vision || sheet || showSettings || scan || setup);
   const [news, setNews] = useState<Notes | null>(null); // once after an update
   const updates = useUpdate(quiet && !news);
   useEffect(() => {
@@ -1610,8 +1595,8 @@ export function UltronPage() {
   const showNews = !!news && quiet && !updates.open;
   const closeNews = () => (notesSeen(updates.mine), setNews(null));
   const goSettings = (page: SettingsPage | null) => (page ? setSettingsPage(page) : setShowSettings(false));
-  useBack(onPhone() && (updates.open || showNews || !!pilotCard || support || vision || !!sheet || showSettings || scan || !!setup), () =>
-    updates.open ? updates.close() : showNews ? closeNews() : support ? closeSupport() : pilotCard ? setPilotCard(null) : scan ? setScan(false) : setup === 'start' ? closeSetup() : setup ? setSetup('start') : showSettings ? goSettings(pageBefore(settingsPage)) : sheet ? setSheet(null) : setVision(false),
+  useBack(onPhone() && (updates.open || showNews || !!pilotCard || vision || !!sheet || showSettings || scan || !!setup), () =>
+    updates.open ? updates.close() : showNews ? closeNews() : pilotCard ? setPilotCard(null) : scan ? setScan(false) : setup === 'start' ? closeSetup() : setup ? setSetup('start') : showSettings ? goSettings(pageBefore(settingsPage)) : sheet ? setSheet(null) : setVision(false),
   );
 
   useEffect(() => {
@@ -1897,7 +1882,6 @@ export function UltronPage() {
           onPilotCard={(next) => {
             setPilotCard(null);
             if (next === 'start') setFlying(true);
-            if (next === 'coffee') setSupport(true);
           }}
           draft={draft}
           sheet={sheet}
@@ -2365,83 +2349,6 @@ export function UltronPage() {
       )}
 
       {tour !== null && <UltronTour key={tour} start={tour} onClose={closeTour} />}
-      {support && tour === null && (
-        <div className="jv-scrim jv-tour-scrim" onClick={closeSupport}>
-          <section className="jv-panel jv-support" role="dialog" aria-label="Support NOVA" onClick={(e) => e.stopPropagation()}>
-            <header className="jv-support-top">
-              <small>{month.done ? 'NOVA // YOUR MONTH, WRAPPED' : 'NOVA // HELLO, HUMAN'}</small>
-              <button className="jv-icon" onClick={closeSupport} aria-label="Close" autoFocus>
-                <X size={18} />
-              </button>
-            </header>
-            {month.done > 0 && (
-              <div className="jv-wrapped">
-                <div>
-                  <big>{month.done >= 500 ? '500+' : month.done}</big>
-                  <small>things I did for you</small>
-                </div>
-                <div>
-                  <big>{month.days}</big>
-                  <small>{month.days === 1 ? 'day' : 'days'} we worked together</small>
-                </div>
-                <div>
-                  <big>0</big>
-                  <small>ads, trackers or paywalls</small>
-                </div>
-              </div>
-            )}
-            <h2 className="jv-punch">
-              {month.done ? "If I've been useful, is that worth one " : 'Free, private, no ads. If you like me, buy my human a '}
-              <span className="jv-cuppa" key={cup}>
-                {CUPS[cup % CUPS.length]}
-              </span>
-              ? ☕
-            </h2>
-            <div className="jv-support-cards">
-              <article>
-                <small>Free</small>
-                <h3>⭐ Star on GitHub</h3>
-                <p>Costs nothing. Helps others find me.</p>
-                <a className="jv-reset jv-go" href={`https://${REPO}`} target="_blank" rel="noopener noreferrer">
-                  Give a star
-                </a>
-              </article>
-              <article>
-                <small>From India · UPI</small>
-                <h3>A chai or coffee ☕</h3>
-                <img src="/support/upi.png" alt="UPI QR code" />
-                <p role="status">{upiSaid || (onPhone() ? 'On this phone: save the QR code, then pick it from the gallery in your UPI app. Or pay to the ID.' : 'Scan with any UPI app')}</p>
-                {onPhone() && (
-                  <button className="jv-reset jv-go" onClick={() => void saveQr().then(() => setUpiSaid('Saved to your gallery.')).catch((e) => setUpiSaid(errorText(e)))}>
-                    Download QR
-                  </button>
-                )}
-                <button className="jv-reset" onClick={() => void navigator.clipboard.writeText(UPI).then(() => setUpiSaid(`Copied: ${UPI}`)).catch(() => setUpiSaid(UPI))}>
-                  Copy UPI ID
-                </button>
-              </article>
-              <article>
-                <small>Outside India · crypto</small>
-                <h3>USDT (ERC-20)</h3>
-                <img src="/support/usdt-erc20.png" alt="QR code for the USDT (ERC-20) address" />
-                <button className="jv-reset" onClick={() => void navigator.clipboard.writeText(USDT)}>
-                  Copy address
-                </button>
-              </article>
-            </div>
-            <p className="jv-support-foot">
-              Supporters join the{' '}
-              <a href={`https://${REPO}#hall-of-fame`} target="_blank" rel="noopener noreferrer">
-                Hall of fame ♥
-              </a>
-              . Built by one human, mostly at 3 AM; NOVA stays free either way.{' '}
-              <button className="jv-later" onClick={closeSupport}>
-                Maybe later
-              </button>
-            </p>
-          </section>
-        </div>
-      )}
       {setup && <PhoneSetup step={setup} onStep={setSetup} link={phoneLink} onSave={savePhoneLink} onScan={() => (setVision(false), setScan(true))} onClose={closeSetup} />}
       {scan && (
         <PhoneScan
@@ -2474,7 +2381,6 @@ export function UltronPage() {
           onAdhd={toggleAdhd}
           supporter={supporter}
           onKey={addKey}
-          onSupport={() => (setShowSettings(false), setSupport(true))}
           updates={updates}
         />
       )}
@@ -2753,9 +2659,6 @@ export function UltronPage() {
             </button>
             <button className="jv-reset" onClick={() => update(DEFAULTS)}>
               Reset to defaults
-            </button>
-            <button className="jv-reset" onClick={() => (setShowSettings(false), setSupport(true))}>
-              Support NOVA ♥
             </button>
           </aside>
         </div>

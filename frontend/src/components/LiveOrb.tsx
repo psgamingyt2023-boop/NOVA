@@ -1,26 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
+import { mountOrb, type OrbHandle } from '../lib/orb-art';
 
 /**
- * NOVA: the window's orb is the same canvas the tray uses (public/orb.html).
+ * NOVA: the window's orb is the same drawing the tray and the standalone page use.
  *
- * It runs live: state and microphone level are posted into the frame, so the orb
- * follows his voice instead of playing a fixed animation. Nothing here draws: the
- * page owns the art, this owns the wiring.
+ * It used to be an iframe. A frame always shows its own edge, because the surface
+ * behind it has a grid and a tint the frame cannot reproduce, so it read as a
+ * rectangle around the orb. It now draws on a canvas inside the page, where the
+ * background is already right.
  */
-
-/** The colour actually painted behind the orb, so the frame can match it exactly.
- * A near-black guess leaves a visible rectangle on any surface that is not that
- * exact shade; this reads the first ancestor that paints a background. */
-function surfaceColour(from: HTMLElement | null): string {
-  let el: HTMLElement | null = from;
-  while (el) {
-    const c = getComputedStyle(el).backgroundColor;
-    if (c && c !== 'transparent' && c !== 'rgba(0, 0, 0, 0)') return c;
-    el = el.parentElement;
-  }
-  return document.documentElement.classList.contains('dark') ? '#0b0b0f' : '#ffffff';
-}
-
 export function LiveOrb({
   state = 'idle',
   size = 110,
@@ -30,11 +18,13 @@ export function LiveOrb({
   size?: number;
   level?: number;
 }) {
-  const frame = useRef<HTMLIFrameElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const orbRef = useRef<OrbHandle | null>(null);
   const levelRef = useRef(level ?? 0);
   // NOVA: a background job is "acting" on the PC, so the window's orb shows it even
   // when the chat is idle.
   const [jobActive, setJobActive] = useState(false);
+
   useEffect(() => {
     let alive = true;
     const tick = () =>
@@ -49,68 +39,37 @@ export function LiveOrb({
       clearInterval(timer);
     };
   }, []);
+
   const shownState = jobActive && state === 'idle' ? 'acting' : state;
-  // NOVA: if orb.html is missing, the server answers with the app's own index page, and
-  // the frame would show the whole interface shrunk into a 110 px circle. Ask once, and
-  // fall back to a plain dot rather than that.
-  const [orbOk, setOrbOk] = useState(true);
+
   useEffect(() => {
-    let alive = true;
-    fetch('/orb.html', { method: 'HEAD' })
-      .then((r) => {
-        const type = r.headers.get('content-type') || '';
-        if (alive) setOrbOk(r.ok && type.includes('html'));
-      })
-      .catch(() => alive && setOrbOk(false));
+    const el = canvasRef.current;
+    if (!el) return;
+    const orb = mountOrb(el, { state: shownState, level: levelRef.current, size });
+    orbRef.current = orb;
     return () => {
-      alive = false;
+      orb.destroy();
+      orbRef.current = null;
     };
-  }, []);
+    // size is the canvas geometry: a new size is a new mount
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [size]);
+
+  useEffect(() => {
+    orbRef.current?.setState(shownState);
+  }, [shownState]);
 
   useEffect(() => {
     levelRef.current = level ?? 0;
-    const send = () =>
-      frame.current?.contentWindow?.postMessage(
-        {
-          state: shownState,
-          level: levelRef.current,
-          bg: surfaceColour(frame.current),
-          // the frame paints this, so it never shows as a square on the page
-        },
-        '*',
-      );
-    send();
-    const timer = setInterval(send, 120); // the level changes with his voice
-    return () => clearInterval(timer);
-  }, [shownState, state, level]);
-
-  if (!orbOk) {
-    return (
-      <div
-        title="NOVA"
-        style={{
-          width: size,
-          height: size,
-          borderRadius: '50%',
-          background:
-            'radial-gradient(circle at 50% 45%, rgba(255,120,90,0.95), rgba(200,40,30,0.55) 55%, rgba(120,0,0,0) 72%)',
-        }}
-      />
-    );
-  }
+    orbRef.current?.setLevel(levelRef.current);
+  }, [level]);
 
   return (
-    <iframe
-      ref={frame}
-      src={`/orb.html?state=${encodeURIComponent(state)}&size=${size}`}
+    <canvas
+      ref={canvasRef}
+      aria-hidden="true"
       title="NOVA"
-      style={{
-        width: size,
-        height: size,
-        border: 'none',
-        background: 'transparent',
-        pointerEvents: 'none',
-      }}
+      style={{ width: size, height: size, display: 'block', pointerEvents: 'none' }}
     />
   );
 }
