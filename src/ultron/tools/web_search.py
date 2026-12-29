@@ -249,7 +249,7 @@ class WebSearchTool(BaseTool):
             follow_redirects=False,
             timeout=30.0,
             headers={
-                "User-Agent": "Mozilla/5.0 (compatible; Ultron/1.0; +https://github.com/openjarvis)"
+                "User-Agent": "Mozilla/5.0 (compatible; NOVA/1.0)"
             },
         ) as client:
             for _ in range(_MAX_FETCH_REDIRECTS + 1):
