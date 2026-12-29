@@ -466,10 +466,26 @@ export function CommandPalette() {
                         )}
                       </div>
                     </div>
+                    {/* NOVA: a model that cannot fit is not a button at all. A dimmed
+                        button still invites the click, and a click that does nothing
+                        reads as a broken app. The row says what it needs instead. */}
+                    {tooBig ? (
+                      <span
+                        data-model-blocked={model.id}
+                        className="text-[11px] px-2 py-1 rounded-lg"
+                        style={{
+                          color: 'var(--color-text-tertiary)',
+                          border: '1px dashed var(--color-border)',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        needs ~{needGb} GB
+                      </span>
+                    ) : (
                     <button
                       onClick={() => handlePull(model.id)}
-                      disabled={isPulling || !!pulling || tooBig}
-                      title={tooBig ? `Needs ${needGb} GB, this PC has ${ramGb} GB` : undefined}
+                      disabled={isPulling || !!pulling}
+                      title={undefined}
                       className="flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-medium cursor-pointer"
                       style={{
                         background: justInstalled ? 'var(--color-accent-subtle)' : 'var(--color-accent)',
@@ -482,6 +498,7 @@ export function CommandPalette() {
                        justInstalled ? <><Check size={12} /> Installed</> :
                        <><Download size={12} /> Download</>}
                     </button>
+                    )}
                   </div>
                 );
               })}
