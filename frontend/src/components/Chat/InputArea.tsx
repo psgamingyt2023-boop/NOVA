@@ -202,10 +202,17 @@ export function InputArea() {
 
     // Build API messages before adding assistant placeholder
     const currentMessages = useAppStore.getState().messages;
-    const apiMessages = currentMessages.map((m) => ({
-      role: m.role,
+    const apiMessages: Array<{ role: string; content: string }> = currentMessages.map((m) => ({
+      role: m.role as string,
       content: m.content,
     }));
+    // NOVA: he is not "the user" to himself. One line at the front tells the model how
+    // to address him, and it comes from the setting he chose at first start.
+    const honorific = (useAppStore.getState().settings.honorific || '').trim() || 'sir';
+    apiMessages.unshift({
+      role: 'system',
+      content: `Address the user as "${honorific}". Use it the way a person does in speech: now and then, not in every sentence.`,
+    });
 
     const assistantMsg: ChatMessage = {
       id: generateId(),

@@ -760,6 +760,23 @@ export function SettingsPage() {
               </select>
             </SettingRow>
             <SettingRow
+              label="What NOVA calls you"
+              description="Used in replies, spoken and written. Leave it empty and NOVA calls you sir."
+            >
+              <input
+                aria-label="What NOVA calls you"
+                value={settings.honorific}
+                onChange={(e) => { updateSettings({ honorific: e.target.value }); showSaved(); }}
+                placeholder="sir"
+                className="text-sm px-3 py-1.5 rounded-lg outline-none max-w-[14rem]"
+                style={{
+                  background: 'var(--color-bg-secondary)',
+                  color: 'var(--color-text)',
+                  border: '1px solid var(--color-border)',
+                }}
+              />
+            </SettingRow>
+            <SettingRow
               label="Time zone"
               description={`Dates and times in answers use this zone. Now: ${resolveTimeZone(settings.timeZone)} (${utcOffsetLabel(resolveTimeZone(settings.timeZone))})`}
             >

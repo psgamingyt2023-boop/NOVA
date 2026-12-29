@@ -102,6 +102,8 @@ interface Settings {
   apiKey: string;
   fontSize: 'small' | 'default' | 'large';
   defaultModel: string;
+  /** What NOVA calls him: "sir", "ma'am", or whatever he typed. Empty means sir. */
+  honorific: string;
   defaultAgent: string;
   temperature: number;
   maxTokens: number;
@@ -119,6 +121,7 @@ function loadSettings(): Settings {
     apiKey: '',
     fontSize: 'default',
     defaultModel: '',
+    honorific: '',
     defaultAgent: '',
     temperature: 0.7,
     maxTokens: 4096,

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { Sparkles, KeyRound, Mic, Fingerprint, Settings as SettingsIcon, ArrowRight, CheckCircle2 } from 'lucide-react';
+import { useAppStore } from '../lib/store';
 
 /**
  * NOVA: "Get started" inside the installed app.
@@ -23,6 +24,7 @@ type Brain = {
 export function GetStartedPage() {
   const navigate = useNavigate();
   const [brain, setBrain] = useState<Brain | null>(null);
+  const honorific = useAppStore((s) => s.settings.honorific);
   const [voiceMsg, setVoiceMsg] = useState('');
 
   useEffect(() => {
@@ -79,6 +81,51 @@ export function GetStartedPage() {
           >
             NOVA is installed and running on this PC. Two things make it yours: the AI
             that answers, and your voice.
+          </p>
+        </div>
+
+        {/* NOVA: how it addresses him, asked once at the start next to the key and the
+            mic. Skipping is fine: the question says what happens if he does. */}
+        <div
+          className="rounded-xl p-4 mb-6"
+          style={{ background: 'var(--color-bg-secondary)', border: '1px solid var(--color-border)' }}
+        >
+          <p className="text-sm font-medium mb-1" style={{ color: 'var(--color-text)' }}>
+            What should NOVA call you?
+          </p>
+          <div className="flex flex-wrap items-center gap-2 mt-2">
+            {['sir', "ma'am"].map((option) => (
+              <button
+                key={option}
+                onClick={() => useAppStore.getState().updateSettings({ honorific: option })}
+                className="px-3 py-1.5 rounded-lg text-sm cursor-pointer"
+                style={{
+                  background:
+                    (honorific || 'sir') === option
+                      ? 'var(--color-accent-subtle)'
+                      : 'transparent',
+                  border: '1px solid var(--color-border)',
+                  color: (honorific || 'sir') === option ? 'var(--color-accent)' : 'var(--color-text-secondary)',
+                }}
+              >
+                {option}
+              </button>
+            ))}
+            <input
+              value={honorific === 'sir' || honorific === "ma'am" ? '' : honorific}
+              onChange={(e) => useAppStore.getState().updateSettings({ honorific: e.target.value })}
+              placeholder="or type what you like"
+              aria-label="What should NOVA call you"
+              className="px-3 py-1.5 rounded-lg text-sm flex-1 min-w-[10rem]"
+              style={{
+                background: 'var(--color-bg)',
+                border: '1px solid var(--color-border)',
+                color: 'var(--color-text)',
+              }}
+            />
+          </div>
+          <p className="text-xs mt-2" style={{ color: 'var(--color-text-tertiary)' }}>
+            If you skip this, NOVA will call you sir. You can change it later in Settings.
           </p>
         </div>
 
