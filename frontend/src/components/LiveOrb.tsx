@@ -57,7 +57,14 @@ export function LiveOrb({
     levelRef.current = level ?? 0;
     const send = () =>
       frame.current?.contentWindow?.postMessage(
-        { state: shownState, level: levelRef.current },
+        {
+          state: shownState,
+          level: levelRef.current,
+          // the frame paints this, so it never shows as a square on the page
+          bg:
+            getComputedStyle(document.documentElement).getPropertyValue('--color-bg-primary').trim() ||
+            (document.documentElement.classList.contains('dark') ? '#0b0b0f' : '#ffffff'),
+        },
         '*',
       );
     send();

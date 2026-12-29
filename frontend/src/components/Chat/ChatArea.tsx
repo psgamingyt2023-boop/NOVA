@@ -4,6 +4,7 @@ import { LiveOrb } from '../LiveOrb';
 import { MessageBubble } from './MessageBubble';
 import { InputArea } from './InputArea';
 import { StreamingDots } from './StreamingDots';
+import { shortcut } from '../../lib/platform';
 import { useAppStore } from '../../lib/store';
 import { shouldAutoplayFinishedReply, useTtsStore } from '../../lib/tts';
 import { stripThinkTags } from '../../lib/message-text';
@@ -195,7 +196,7 @@ export function ChatArea() {
           onClick={toggleSystemPanel}
           className="p-1.5 rounded-md transition-colors cursor-pointer"
           style={{ color: 'var(--color-text-tertiary)' }}
-          title={`${systemPanelOpen ? 'Hide' : 'Show'} system panel (${navigator.platform.includes('Mac') ? '⌘' : 'Ctrl'}+I)`}
+          title={`${systemPanelOpen ? 'Hide' : 'Show'} system panel (${shortcut('I')})`}
         >
           <PanelIcon size={16} />
         </button>
@@ -278,22 +279,54 @@ export function ChatArea() {
       >
         {isEmpty ? (
           <div className="flex flex-col items-center justify-center h-full px-4">
-            {/* NOVA's face on NOVA's home screen: the same live orb the window and the
-                tray use, not a generic sparkle glyph */}
-            <div className="mb-4">
-              <LiveOrb state="idle" size={216} />
-            </div>
-            <h2 className="text-xl font-semibold mb-2" style={{ color: 'var(--color-text)' }}>
-              {getGreeting()}
-            </h2>
-            <p className="text-sm text-center max-w-sm mb-6" style={{ color: 'var(--color-text-secondary)' }}>
-              {brain?.has_key
-                ? `Ask anything. ${brain.label} answers; your files stay on this PC.`
-                : brain && brain.local_available === false
-                  ? 'No AI key is set and no local model is installed. Add a key in Settings > AI provider.'
-                  : 'No AI key is set yet. Add one in Settings > AI provider.'}
-            </p>
-
+            {/* NOVA: the orb and the greeting are one block, and the space belongs below
+                them rather than between them. The field behind recedes so the orb is the
+                brightest thing on the screen. */}
+            <div className="flex flex-col items-center -translate-y-10">
+              <div className="relative flex items-center justify-center">
+                <div
+                  aria-hidden
+                  style={{
+                    position: 'absolute',
+                    zIndex: 0,
+                    width: 520,
+                    height: 520,
+                    borderRadius: '50%',
+                    // the field recedes behind the orb: it takes the page's own
+                    // background colour, so it darkens in dark mode and lightens
+                    // in light mode instead of painting a grey blob on white
+                    background:
+                      'radial-gradient(circle, color-mix(in srgb, var(--color-bg-primary) 86%, transparent) 0%, color-mix(in srgb, var(--color-bg-primary) 52%, transparent) 42%, transparent 72%)',
+                  }}
+                />
+                <div
+                  aria-hidden
+                  style={{
+                    position: 'absolute',
+                    zIndex: 0,
+                    width: 380,
+                    height: 380,
+                    borderRadius: '50%',
+                    background:
+                      'radial-gradient(circle, rgba(86,232,255,0.16) 0%, rgba(86,232,255,0.05) 46%, rgba(86,232,255,0) 72%)',
+                  }}
+                />
+                {/* the field above is absolute, so the orb has to sit above it: an
+                    absolutely positioned sibling paints over a static one */}
+                <div style={{ position: 'relative', zIndex: 1 }}>
+                  <LiveOrb state="idle" size={340} />
+                </div>
+              </div>
+              <h2 className="text-2xl font-semibold -mt-2" style={{ color: 'var(--color-text)' }}>
+                {getGreeting()}
+              </h2>
+              <p className="text-sm text-center max-w-sm mt-2 mb-5" style={{ color: 'var(--color-text-secondary)' }}>
+                {brain?.has_key
+                  ? `Ask anything. ${brain.label} answers; your files stay on this PC.`
+                  : brain && brain.local_available === false
+                    ? 'No AI key is set and no local model is installed. Add a key in Settings > AI provider.'
+                    : 'No AI key is set yet. Add one in Settings > AI provider.'}
+              </p>
             {/* Quick action hints */}
             <div className="flex gap-3">
               <button
@@ -324,6 +357,7 @@ export function ChatArea() {
                 <MessageSquare size={14} style={{ color: 'var(--color-accent)' }} />
                 Set Up Messaging Channels
               </button>
+            </div>
             </div>
           </div>
         ) : (

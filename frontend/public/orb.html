@@ -4,7 +4,12 @@
 <meta charset="utf-8" />
 <title>NOVA orb</title>
 <style>
-  html, body { margin: 0; background: transparent; overflow: hidden; color-scheme: dark; }
+  /* no color-scheme here: it makes Chrome paint the frame's own canvas opaque
+   dark, which shows as a black square behind the orb on the page */
+  /* The frame paints the same colour as the page it sits on (the app posts it in
+     every message), so the frame never shows as a square. Standalone captures
+     pass ?bg=dark or ?bg=light. */
+  html, body { margin: 0; overflow: hidden; color-scheme: normal; background: #0b0b0f; }
   canvas { display: block; }
 </style>
 </head>
@@ -36,6 +41,11 @@
  *   ?demo=1&size=110&sheet=24&fps=20&t=2.4            (the motion capture timeline)
  */
 const params = new URLSearchParams(location.search);
+// standalone captures ask for a backdrop; embedded, the frame stays transparent
+if (params.get('bg') === 'light') {
+  document.documentElement.style.background = '#f7f7f8';
+  document.body.style.background = '#f7f7f8';
+}
 let STATE = params.get('state') || 'idle';
 const LEVEL = parseFloat(params.get('level') || '0');   // 0..1 voice/mic level
 const SIZE = parseInt(params.get('size') || '110', 10);
@@ -251,7 +261,7 @@ function draw(t, level, state) {
   const L = clamp(level);
   const R = CSS * 0.445;
   const spinMul = 0.62 + 1.20 * L;             // level drives the balls' speed
-  const glow = Math.min(0.92, S.glow * (0.50 + 0.45 * L));  // and their brightness
+  const glow = Math.min(1.3, S.glow * (0.95 + 0.35 * L));  // and their brightness
   const scale = 1 - S.tight * L;               // listening pulls in, speaking opens
   const trailLen = S.trail * (0.70 + 0.7 * L); // and the tails get longer as he talks
   const pulses = DEMO ? demoPulses(t) : LIVE_PULSES;
@@ -451,6 +461,10 @@ if (SHEET > 0) {
     const d = e.data || {};
     if (typeof d.level === 'number') target = clamp(d.level);
     if (typeof d.state === 'string' && MODES[d.state]) STATE = d.state;
+    if (typeof d.bg === 'string' && d.bg && d.bg !== 'rgba(0, 0, 0, 0)') {
+      document.documentElement.style.background = d.bg;
+      document.body.style.background = d.bg;
+    }
   });
   const start = performance.now();
   function frame(now) {

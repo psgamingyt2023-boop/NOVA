@@ -1,3 +1,4 @@
+import { isMac } from '../../lib/platform';
 import { useState } from 'react';
 import {
   CheckCircle2,
@@ -229,20 +230,42 @@ function LocalPanel({
 }) {
   return (
     <div className="flex flex-col gap-4">
-      <p className="text-sm" style={{ color: 'var(--color-text-secondary)' }}>
-        {displayName} reads data directly from your Mac. Make sure the app is installed and
-        Full Disk Access is granted to NOVA in System Settings.
-      </p>
-      <div
-        className="px-4 py-3 rounded-lg text-sm"
-        style={{
-          background: 'var(--color-bg-tertiary)',
-          color: 'var(--color-text-secondary)',
-        }}
-      >
-        <strong>System Settings</strong> → Privacy &amp; Security → Full Disk Access →
-        enable NOVA
-      </div>
+      {/* NOVA: on his Windows laptop there is no Full Disk Access and no System Settings
+          privacy pane, so the instruction has to be the one that exists on his machine. */}
+      {isMac() ? (
+        <>
+          <p className="text-sm" style={{ color: 'var(--color-text-secondary)' }}>
+            {displayName} reads data directly from your Mac. Make sure the app is installed and
+            Full Disk Access is granted to NOVA in System Settings.
+          </p>
+          <div
+            className="px-4 py-3 rounded-lg text-sm"
+            style={{
+              background: 'var(--color-bg-tertiary)',
+              color: 'var(--color-text-secondary)',
+            }}
+          >
+            <strong>System Settings</strong> → Privacy &amp; Security → Full Disk Access →
+            enable NOVA
+          </div>
+        </>
+      ) : (
+        <>
+          <p className="text-sm" style={{ color: 'var(--color-text-secondary)' }}>
+            {displayName} reads data directly from this PC. Make sure the app is installed and
+            signed in; NOVA asks it for the data itself, so there is no permission to grant here.
+          </p>
+          <div
+            className="px-4 py-3 rounded-lg text-sm"
+            style={{
+              background: 'var(--color-bg-tertiary)',
+              color: 'var(--color-text-secondary)',
+            }}
+          >
+            Install the app, sign in to it once, then press Connect below.
+          </div>
+        </>
+      )}
       <button
         onClick={() => onConnect({})}
         disabled={isConnecting}
