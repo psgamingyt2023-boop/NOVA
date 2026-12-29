@@ -210,8 +210,10 @@ export const SOURCE_CATALOG: ConnectorMeta[] = [
         label: 'Paste the user token below. Sync indexes every channel, private channel, DM, and group DM you have access to — no need to invite anything to channels',
       },
       {
+        // NOVA: the icon he uploads has to be NOVA's, so it points at NOVA's own app
+        // icon rather than a file in someone else's repository
         label: '(Optional) Set the app icon: in the left sidebar click "Basic Information" → scroll to "Display Information" → upload the NOVA logo',
-        url: 'https://github.com/codeWithNitish01/OpenUltron/blob/main/assets/ultron-slack-icon.png',
+        url: '/pwa-512x512.png',
         urlLabel: 'Download icon',
       },
     ],

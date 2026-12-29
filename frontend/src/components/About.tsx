@@ -38,7 +38,7 @@ export function AboutSection() {
         {stale && ' The window is showing an older build than the app: close and reopen NOVA.'}
       </p>
       <p className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
-        {PRODUCT} is a fork of{' '}
+        {PRODUCT} is based on{' '}
         <a
           href={UPSTREAM.repo}
           target="_blank"
@@ -49,7 +49,15 @@ export function AboutSection() {
         </a>{' '}
         by {UPSTREAM.author}, which builds on {UPSTREAM.base} from Intelligence Per Watt, a research
         initiative at Stanford SAIL. Their work is used under the Apache License 2.0, and their
-        copyright notices stay in place in the LICENSE and NOTICE files that ship with this app.
+        copyright notices stay in place in the files that ship with this app:{' '}
+        <a href="/LICENSE" target="_blank" rel="noopener noreferrer" style={{ color: 'var(--color-accent)' }}>
+          licence
+        </a>{' '}
+        and{' '}
+        <a href="/NOTICE" target="_blank" rel="noopener noreferrer" style={{ color: 'var(--color-accent)' }}>
+          notice
+        </a>
+        .
       </p>
       <div className="flex gap-3 mt-3 text-xs">
         <a

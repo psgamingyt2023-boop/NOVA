@@ -88,6 +88,7 @@ export function InputArea() {
 
   const activeId = useAppStore((s) => s.activeId);
   const selectedModel = useAppStore((s) => s.selectedModel);
+  const modelsFailed = useAppStore((s) => s.modelsFailed);
   const streamState = useAppStore((s) => s.streamState);
   const messages = useAppStore((s) => s.messages);
   const speechEnabled = useAppStore((s) => s.settings.speechEnabled);
@@ -176,7 +177,11 @@ export function InputArea() {
     const content = input.trim();
     if (!content || streamState.isStreaming) return;
     if (!selectedModel) {
-      toast.error(`Pick a model first (${shortcut('K')})`);
+      toast.error(
+        modelsFailed
+          ? 'NOVA cannot reach its backend. Start it (or press Fix at the top), then send again.'
+          : `Pick a model first (${shortcut('K')})`,
+      );
       return;
     }
 
@@ -609,7 +614,7 @@ export function InputArea() {
           value={input}
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={handleKeyDown}
-          placeholder={selectedModel ? 'Message NOVA...' : `Pick a model first (${shortcut('K')})...`}
+          placeholder={selectedModel ? 'Message NOVA...' : modelsFailed ? 'NOVA cannot reach its backend — start it, then pick a model' : `Pick a model first (${shortcut('K')})...`}
           rows={1}
           className="flex-1 bg-transparent outline-none resize-none text-sm leading-relaxed"
           style={{ color: 'var(--color-text)', maxHeight: '200px' }}
@@ -635,7 +640,7 @@ export function InputArea() {
             <button
               onClick={sendMessage}
               disabled={streamState.isStreaming || !input.trim() || modelLoading || !selectedModel}
-              title={selectedModel ? 'Send message' : `Pick a model first (${shortcut('K')})`}
+              title={selectedModel ? 'Send message' : modelsFailed ? 'NOVA cannot reach its backend' : `Pick a model first (${shortcut('K')})`}
               className="p-2 rounded-xl transition-colors shrink-0 cursor-pointer disabled:opacity-30 disabled:cursor-default"
               style={{
                 background: input.trim() ? 'var(--color-accent)' : 'var(--color-bg-tertiary)',

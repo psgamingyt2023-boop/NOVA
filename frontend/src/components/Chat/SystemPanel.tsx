@@ -1,7 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import {
   Zap,
-  Activity,
   Thermometer,
   DollarSign,
   TrendingDown,
@@ -78,6 +77,9 @@ export function SystemPanel() {
     <div
       className="flex flex-col h-full overflow-y-auto"
       style={{
+        // NOVA: the panel arrives instead of appearing, and it slides in from the
+        // edge it belongs to, so the eye follows it rather than jumping
+        animation: 'nova-panel-in 240ms cubic-bezier(0.2, 0.8, 0.2, 1) both',
         width: 280,
         minWidth: 280,
         background: 'var(--color-bg)',
@@ -131,14 +133,6 @@ export function SystemPanel() {
               label="Power"
               value={(liveEnergy?.power_w ?? energy?.avg_power_w ?? 0).toFixed(1)}
               unit="W"
-            />
-            <MiniStat
-              icon={Activity}
-              label="Energy"
-              value={(
-                ((liveEnergy?.energy_j ?? energy?.total_energy_j ?? 0) / 1000)
-              ).toFixed(1)}
-              unit="kJ"
             />
           </div>
         </section>

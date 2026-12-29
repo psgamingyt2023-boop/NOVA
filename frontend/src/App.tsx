@@ -77,10 +77,17 @@ export default function App() {
     setModelsLoading(true);
     fetchModels()
       .then((m) => {
-        if (!cancelled) setModels(m);
+        if (!cancelled) {
+          setModels(m);
+          // NOVA: a silent catch here is what made an unreachable backend look like
+          // "pick a model first". The flag lets the composer say what actually broke.
+          useAppStore.getState().setModelsFailed(false);
+        }
       })
       // Preserve models already loaded by setup if this refresh fails.
-      .catch(() => {})
+      .catch(() => {
+        if (!cancelled) useAppStore.getState().setModelsFailed(true);
+      })
       .finally(() => {
         if (!cancelled) setModelsLoading(false);
       });

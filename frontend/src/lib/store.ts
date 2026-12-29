@@ -161,6 +161,7 @@ interface AppState {
   // Models & server
   models: ModelInfo[];
   modelsLoading: boolean;
+  modelsFailed: boolean;
   selectedModel: string;
   serverInfo: ServerInfo | null;
   savings: SavingsData | null;
@@ -213,6 +214,8 @@ interface AppState {
   // Actions: models & server
   setModels: (models: ModelInfo[]) => void;
   setModelsLoading: (loading: boolean) => void;
+  /** The model list could not be fetched: the backend is not answering. */
+  setModelsFailed: (failed: boolean) => void;
   setSelectedModel: (model: string) => void;
   setServerInfo: (info: ServerInfo | null) => void;
   setSavings: (data: SavingsData | null) => void;
@@ -285,6 +288,7 @@ export const useAppStore = create<AppState>((set, get) => {
 
     models: [],
     modelsLoading: true,
+    modelsFailed: false,
     selectedModel: '',
     serverInfo: null,
     savings: null,
@@ -516,6 +520,7 @@ export const useAppStore = create<AppState>((set, get) => {
         return { models };
       }),
     setModelsLoading: (loading: boolean) => set({ modelsLoading: loading }),
+    setModelsFailed: (failed: boolean) => set({ modelsFailed: failed }),
     setSelectedModel: (model: string) => set({ selectedModel: model }),
     setServerInfo: (info: ServerInfo | null) => set({ serverInfo: info }),
     setSavings: (data: SavingsData | null) => set({ savings: data }),

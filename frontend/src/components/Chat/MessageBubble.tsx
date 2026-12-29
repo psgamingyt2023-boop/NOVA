@@ -173,6 +173,28 @@ export function MessageBubble({ message, isLive = false }: Props) {
       {/* Audio player (e.g. morning digest) */}
       {message.audio?.url && <AudioPlayer src={message.audio.url} />}
 
+      {/* NOVA: one quiet marker so a long thread reads as answers rather than a wall.
+          No avatar, no bubble: a small name and a rule above the text. */}
+      {!isUser && cleanContent && (
+        <div className="flex items-center gap-2 mb-1.5">
+          <span
+            className="text-[11px] font-medium tracking-wide"
+            style={{ color: 'var(--color-text-tertiary)' }}
+          >
+            NOVA
+          </span>
+          <span
+            aria-hidden
+            style={{
+              flex: 1,
+              height: 1,
+              background: 'var(--color-border)',
+              opacity: 0.55,
+            }}
+          />
+        </div>
+      )}
+
       {/* Assistant message */}
       {cleanContent && (
         <div className="prose max-w-none">
