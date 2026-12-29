@@ -82,6 +82,85 @@ const MODES = {
   error:    { spin: 0.45, glow: 1.00, tight: -0.24, trail: 0.45, wob: 0.045, look: 'break' },
 };
 
+/* ---------- springs ----------
+ * A state change does not snap: every number the drawing uses is pulled toward its new
+ * target by a critically damped spring, so listening eases in, speaking overshoots
+ * slightly and settles, and an error shakes itself out. The spring is integrated with the
+ * frame time, so it behaves the same at 30 and 144 frames a second. */
+const SPRING = { k: 120, d: 21 };     // stiffness, damping: settles in ~0.4 s, one small overshoot
+const SPR = { spin: 0.55, glow: 0.66, tight: 0, trail: 0.75, wob: 0 };
+const SPRV = { spin: 0, glow: 0, tight: 0, trail: 0, wob: 0 };
+let IMPULSE = 0;                       // a scale kick, decays on the same spring
+let IMPULSE_V = 0;
+let SHAKE = 0, SHAKE_V = 0;            // error only
+
+function springStep(dt, state) {
+  const target = MODES[state] || MODES.idle;
+  const keys = ['spin', 'glow', 'tight', 'trail', 'wob'];
+  for (let i = 0; i < keys.length; i++) {
+    const k = keys[i];
+    const a = (target[k] - SPR[k]) * SPRING.k - SPRV[k] * SPRING.d;
+    SPRV[k] += a * dt;
+    SPR[k] += SPRV[k] * dt;
+  }
+  IMPULSE_V += (0 - IMPULSE) * SPRING.k * dt - IMPULSE_V * SPRING.d * dt;
+  IMPULSE += IMPULSE_V * dt;
+  SHAKE_V += (0 - SHAKE) * 90 * dt - SHAKE_V * 16 * dt;
+  SHAKE += SHAKE_V * dt;
+}
+
+/* A state change is an event: give the nucleus a small push, and for an error a shake. */
+let LAST_STATE = STATE;
+function onState(state) {
+  if (state === LAST_STATE) return;
+  LAST_STATE = state;
+  IMPULSE_V += state === 'speaking' ? 2.6 : state === 'thinking' ? 1.8 : 1.2;
+  if (state === 'error') SHAKE_V += 26;
+}
+
+/* ---------- depth: the space behind the atom ----------
+ * Three parallax layers of dust, seeded so a still and the live loop show the same sky.
+ * They drift slowly and brighten with the atom's glow, which is what gives the orb a
+ * foreground and a background instead of a flat disc. */
+function seeded(seed) {
+  let s = seed >>> 0;
+  return function () { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; };
+}
+const DUST = (function () {
+  const rnd = seeded(20261229);
+  const layers = [{ n: 14, r: [0.6, 1.1], a: [0.10, 0.20], sp: 0.10 },
+                  { n: 10, r: [0.9, 1.6], a: [0.07, 0.14], sp: 0.16 },
+                  { n: 6,  r: [1.4, 2.4], a: [0.05, 0.10], sp: 0.24 }];
+  const out = [];
+  layers.forEach((L, li) => {
+    for (let i = 0; i < L.n; i++) {
+      out.push({
+        x: rnd(), y: rnd(),
+        r: L.r[0] + rnd() * (L.r[1] - L.r[0]),
+        a: L.a[0] + rnd() * (L.a[1] - L.a[0]),
+        sp: L.sp * (0.6 + rnd() * 0.8),
+        ph: rnd() * Math.PI * 2,
+        layer: li
+      });
+    }
+  });
+  return out;
+})();
+
+function drawDust(t, glow, cx, cy) {
+  const n = CSS < 60 ? 0 : DUST.length;
+  for (let i = 0; i < n; i++) {
+    const d = DUST[i];
+    const ang = t * d.sp * 0.35 + d.ph;
+    const px = cx + Math.cos(ang) * (d.x - 0.5) * CSS * 0.92;
+    const py = cy + Math.sin(ang * 0.8 + d.ph) * (d.y - 0.5) * CSS * 0.92;
+    const a = d.a * (0.55 + 0.75 * glow);
+    if (a < 0.01) continue;
+    ctx.fillStyle = rgba(CYAN, a);
+    ctx.beginPath(); ctx.arc(px, py, d.r * (CSS / 110) * 0.8, 0, Math.PI * 2); ctx.fill();
+  }
+}
+
 function clamp(v) { return Math.max(0, Math.min(1, v)); }
 function rgba(c, a) { return `rgba(${c[0] | 0},${c[1] | 0},${c[2] | 0},${a})`; }
 function mix(a, b, f) {
@@ -147,7 +226,9 @@ function ball(x, y, r, col, alpha) {
 
 function draw(t, level, state) {
   ctx.clearRect(0, 0, CSS, CSS);
-  const S = MODES[state] || MODES.idle;
+  const S = { spin: SPR.spin, glow: SPR.glow, tight: SPR.tight, trail: SPR.trail, wob: SPR.wob,
+              look: (MODES[state] || MODES.idle).look };
+  const kick = 1 + IMPULSE * 0.035;
   const L = clamp(level);
   const R = CSS * 0.40;
   const spinMul = 0.62 + 1.20 * L;             // level drives the balls' speed
@@ -157,10 +238,13 @@ function draw(t, level, state) {
   const pulses = DEMO ? demoPulses(t) : LIVE_PULSES;
   const small = CSS < 60;
   const isError = state === 'error';
-  const cx = CSS / 2, cy = CSS / 2;
-  const coreR = R * 0.19;
+  const shakeX = SHAKE * Math.sin(t * 47) * 0.6;
+  const shakeY = SHAKE * Math.cos(t * 41) * 0.6;
+  const cx = CSS / 2 + shakeX, cy = CSS / 2 + shakeY;
+  const coreR = R * 0.19 * kick;
 
   ctx.globalCompositeOperation = 'lighter';
+  drawDust(t, glow, CSS / 2, CSS / 2);
 
   // the light the whole atom sits in
   const halo = ctx.createRadialGradient(cx, cy, coreR * 0.4, cx, cy, R * 1.5);
@@ -197,7 +281,7 @@ function draw(t, level, state) {
       const depth = clamp((z + 1) / 2);
       // behind the nucleus it fades out, in front of it it is a little brighter
       const behind = z < 0 && Math.hypot((p.x - cx), (p.y - cy)) < coreR * 2.2 ? 0.35 : 1;
-      const alpha = (isError ? 0.11 : 0.16) * glow * (0.35 + 0.65 * depth) * behind;
+      const alpha = (isError ? 0.15 : 0.22) * glow * (0.35 + 0.65 * depth) * behind;
       if (alpha < 0.008) continue;
       ctx.strokeStyle = rgba(col, alpha);
       ctx.lineWidth = Math.max(0.3, CSS * 0.006);
@@ -245,16 +329,29 @@ function draw(t, level, state) {
 
   // the nucleus: hot white, pulsing on its own rhythm, brighter when he talks
   const pulse = 1 + 0.07 * Math.sin(t * 2.3) + 0.06 * L;
-  const nr = coreR * pulse;
-  const core = ctx.createRadialGradient(cx, cy, 0, cx, cy, nr * 2.1);
-  core.addColorStop(0, `rgba(255,255,255,${clamp(0.84 + 0.08 * L)})`);
-  core.addColorStop(0.30, rgba([210, 242, 255], 0.34 * glow));
-  core.addColorStop(0.62, rgba(CYAN, 0.13 * glow));
-  core.addColorStop(1, rgba(CYAN, 0));
+  const stateGrow = state === 'speaking' ? 1.16 : state === 'thinking' ? 0.94 : state === 'error' ? 1.08 : 1;
+  const nr = coreR * pulse * stateGrow;
+  const coreCol = isError ? mix(CYAN, PINK, 0.75) : CYAN;
+  // the corona: wide, faint, and it is what makes the point read as a light source
+  const core = ctx.createRadialGradient(cx, cy, 0, cx, cy, nr * 1.85);
+  core.addColorStop(0, rgba([255, 255, 255], clamp(0.62 + 0.22 * L)));
+  core.addColorStop(0.16, rgba([236, 250, 255], 0.40 * glow));
+  core.addColorStop(0.42, rgba(coreCol, 0.14 * glow));
+  core.addColorStop(1, rgba(coreCol, 0));
   ctx.fillStyle = core;
-  ctx.beginPath(); ctx.arc(cx, cy, nr * 2.1, 0, Math.PI * 2); ctx.fill();
-  ctx.fillStyle = `rgba(255,255,255,${clamp(0.88 + 0.06 * L)})`;
-  ctx.beginPath(); ctx.arc(cx, cy, Math.max(0.8, nr * 0.40), 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.arc(cx, cy, nr * 1.85, 0, Math.PI * 2); ctx.fill();
+  // a hot point, small enough to stay a point: the eye reads a bright centre, not a blob
+  const dot = Math.max(0.9, nr * 0.26);
+  const hot = ctx.createRadialGradient(cx, cy, 0, cx, cy, dot);
+  hot.addColorStop(0, 'rgba(255,255,255,1)');
+  hot.addColorStop(0.55, rgba([255, 255, 255], 0.85));
+  hot.addColorStop(1, rgba(coreCol, 0));
+  ctx.fillStyle = hot;
+  ctx.beginPath(); ctx.arc(cx, cy, dot, 0, Math.PI * 2); ctx.fill();
+  // a thin ring just outside the point: structure at the centre instead of a smear
+  ctx.strokeStyle = rgba(isError ? PINK : [225, 248, 255], clamp(0.22 * glow + 0.10 * L));
+  ctx.lineWidth = Math.max(0.5, CSS * 0.0035);
+  ctx.beginPath(); ctx.arc(cx, cy, nr * 0.62, 0, Math.PI * 2); ctx.stroke();
 
   // a peak throws an extra ball off the nucleus onto an orbit; it joins the circulation
   // and fades as it goes
@@ -300,6 +397,8 @@ if (SHEET > 0) {
     if (DEMO) { const d = demoAt(t); st = d.state; lv = d.level; }
     ctx = offCtx;
     offCtx.clearRect(0, 0, CSS, CSS);
+    onState(st);
+    springStep(1 / 60, st);
     draw(t, lv, st);
     ctx = realCtx;
     sctx.drawImage(off, 0, 0, off.width, off.height,
@@ -309,6 +408,8 @@ if (SHEET > 0) {
   document.body.style.width = CSS * SHEET + 'px';
   document.body.style.height = CSS + 'px';
 } else if (STILL) {
+  // settle the spring before the still, so a screenshot shows the state arrived, not mid-transition
+  for (let i = 0; i < 90; i++) springStep(1 / 60, STATE);
   draw(T0, LEVEL, STATE);
 } else {
   // live: the window posts state and level into this frame, the tray plays the frames
@@ -328,6 +429,8 @@ if (SHEET > 0) {
     const dt = Math.min(0.1, (now - last) / 1000);
     last = now;
     const t = (now - start) / 1000;
+    onState(STATE);
+    springStep(dt, STATE);
     level += (target - level) * 0.18;   // a loud syllable swells instead of snapping
     if (level - lastLevel > 0.055 && level > 0.2) {
       LIVE_PULSES.push({ age: 0, power: clamp((level - lastLevel) * 4) });
