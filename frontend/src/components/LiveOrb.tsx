@@ -7,6 +7,20 @@ import { useEffect, useRef, useState } from 'react';
  * follows his voice instead of playing a fixed animation. Nothing here draws: the
  * page owns the art, this owns the wiring.
  */
+
+/** The colour actually painted behind the orb, so the frame can match it exactly.
+ * A near-black guess leaves a visible rectangle on any surface that is not that
+ * exact shade; this reads the first ancestor that paints a background. */
+function surfaceColour(from: HTMLElement | null): string {
+  let el: HTMLElement | null = from;
+  while (el) {
+    const c = getComputedStyle(el).backgroundColor;
+    if (c && c !== 'transparent' && c !== 'rgba(0, 0, 0, 0)') return c;
+    el = el.parentElement;
+  }
+  return document.documentElement.classList.contains('dark') ? '#0b0b0f' : '#ffffff';
+}
+
 export function LiveOrb({
   state = 'idle',
   size = 110,
@@ -60,10 +74,8 @@ export function LiveOrb({
         {
           state: shownState,
           level: levelRef.current,
+          bg: surfaceColour(frame.current),
           // the frame paints this, so it never shows as a square on the page
-          bg:
-            getComputedStyle(document.documentElement).getPropertyValue('--color-bg-primary').trim() ||
-            (document.documentElement.classList.contains('dark') ? '#0b0b0f' : '#ffffff'),
         },
         '*',
       );
@@ -97,7 +109,6 @@ export function LiveOrb({
         height: size,
         border: 'none',
         background: 'transparent',
-        colorScheme: 'dark',
         pointerEvents: 'none',
       }}
     />

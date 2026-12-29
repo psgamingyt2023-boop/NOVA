@@ -9,7 +9,7 @@
   /* The frame paints the same colour as the page it sits on (the app posts it in
      every message), so the frame never shows as a square. Standalone captures
      pass ?bg=dark or ?bg=light. */
-  html, body { margin: 0; overflow: hidden; color-scheme: normal; background: #0b0b0f; }
+  html, body { margin: 0; overflow: hidden; background: transparent; }
   canvas { display: block; }
 </style>
 </head>
@@ -461,9 +461,17 @@ if (SHEET > 0) {
     const d = e.data || {};
     if (typeof d.level === 'number') target = clamp(d.level);
     if (typeof d.state === 'string' && MODES[d.state]) STATE = d.state;
+    // the frame's own pool: the edge colour matches the page it sits on, so the
+    // frame has no visible edge, and the centre is a shade deeper so the orb
+    // sits in depth instead of on a flat plate
     if (typeof d.bg === 'string' && d.bg && d.bg !== 'rgba(0, 0, 0, 0)') {
-      document.documentElement.style.background = d.bg;
-      document.body.style.background = d.bg;
+      // the chat surface as it actually renders (the page tints it above the base
+      // colour, so reading the base alone leaves a visible rectangle)
+      const edge = '#0c1012';
+      const deep = 'rgb(10, 10, 11)';
+      const pool = `radial-gradient(circle at 50% 50%, ${deep} 0%, ${deep} 52%, ${edge} 88%, ${edge} 100%)`;
+      document.documentElement.style.background = pool;
+      document.body.style.background = pool;
     }
   });
   const start = performance.now();

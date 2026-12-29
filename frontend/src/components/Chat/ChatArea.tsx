@@ -13,9 +13,12 @@ import { listConnectors } from '../../lib/connectors-api';
 
 function getGreeting(): string {
   const hour = new Date().getHours();
+  // midnight is not morning: the day starts at 5, and past 10 PM it is a late night
+  if (hour < 5) return 'Working late';
   if (hour < 12) return 'Good morning';
-  if (hour < 18) return 'Good afternoon';
-  return 'Good evening';
+  if (hour < 17) return 'Good afternoon';
+  if (hour < 22) return 'Good evening';
+  return 'Working late';
 }
 
 export function ChatArea() {
@@ -284,38 +287,7 @@ export function ChatArea() {
                 brightest thing on the screen. */}
             <div className="flex flex-col items-center -translate-y-10">
               <div className="relative flex items-center justify-center">
-                <div
-                  aria-hidden
-                  style={{
-                    position: 'absolute',
-                    zIndex: 0,
-                    width: 520,
-                    height: 520,
-                    borderRadius: '50%',
-                    // the field recedes behind the orb: it takes the page's own
-                    // background colour, so it darkens in dark mode and lightens
-                    // in light mode instead of painting a grey blob on white
-                    background:
-                      'radial-gradient(circle, color-mix(in srgb, var(--color-bg-primary) 86%, transparent) 0%, color-mix(in srgb, var(--color-bg-primary) 52%, transparent) 42%, transparent 72%)',
-                  }}
-                />
-                <div
-                  aria-hidden
-                  style={{
-                    position: 'absolute',
-                    zIndex: 0,
-                    width: 380,
-                    height: 380,
-                    borderRadius: '50%',
-                    background:
-                      'radial-gradient(circle, rgba(86,232,255,0.16) 0%, rgba(86,232,255,0.05) 46%, rgba(86,232,255,0) 72%)',
-                  }}
-                />
-                {/* the field above is absolute, so the orb has to sit above it: an
-                    absolutely positioned sibling paints over a static one */}
-                <div style={{ position: 'relative', zIndex: 1 }}>
-                  <LiveOrb state="idle" size={340} />
-                </div>
+                <LiveOrb state="idle" size={340} />
               </div>
               <h2 className="text-2xl font-semibold -mt-2" style={{ color: 'var(--color-text)' }}>
                 {getGreeting()}
