@@ -20,6 +20,7 @@ import os
 import shutil
 from collections.abc import Callable
 from dataclasses import dataclass
+import os
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -759,3 +760,38 @@ def ensure(force: bool = False, interactive: bool = True, say: Say = print) -> P
         write_keys({}, path)
         say(f"Made {path} with empty values: fill it in, or run {SETUP_HINT}")
     return path
+
+
+def installed_ram_gb() -> float | None:
+    """Total physical memory, as the machine reports it. None when it cannot be read.
+
+    NOVA: the model picker marks what will not fit on this PC. A guessed constant would
+    mark the wrong models, so this reads the real figure and the UI says which it used.
+    """
+    try:
+        if os.name == "nt":  # Windows
+            import ctypes
+
+            class _MEMORYSTATUSEX(ctypes.Structure):
+                _fields_ = [
+                    ("dwLength", ctypes.c_ulong),
+                    ("dwMemoryLoad", ctypes.c_ulong),
+                    ("ullTotalPhys", ctypes.c_ulonglong),
+                    ("ullAvailPhys", ctypes.c_ulonglong),
+                    ("ullTotalPageFile", ctypes.c_ulonglong),
+                    ("ullAvailPageFile", ctypes.c_ulonglong),
+                    ("ullTotalVirtual", ctypes.c_ulonglong),
+                    ("ullAvailVirtual", ctypes.c_ulonglong),
+                    ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
+                ]
+
+            stat = _MEMORYSTATUSEX()
+            stat.dwLength = ctypes.sizeof(_MEMORYSTATUSEX)
+            if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(stat)):
+                return None
+            return round(stat.ullTotalPhys / (1024 ** 3), 1)
+        page = os.sysconf("SC_PAGE_SIZE")
+        pages = os.sysconf("SC_PHYS_PAGES")
+        return round(page * pages / (1024 ** 3), 1)
+    except Exception:
+        return None

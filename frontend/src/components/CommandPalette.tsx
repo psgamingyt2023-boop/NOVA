@@ -9,9 +9,17 @@ import {
   isTauri,
   getCloudKeyStatus,
   saveCloudKey,
+  getBase,
+  authHeaders,
 } from '../lib/api';
 
 /** Popular models that users can download from the catalogue. */
+/** "~17 GB" -> 17. Returns null when the size is not a plain figure. */
+function sizeInGb(size: string): number | null {
+  const m = size.match(/([\d.]+)\s*GB/i);
+  return m ? parseFloat(m[1]) : null;
+}
+
 const CATALOGUE_MODELS = [
   { id: 'qwen3.5:0.8b', size: '~1 GB', desc: 'Qwen 3.5 0.8B — fast, lightweight' },
   { id: 'qwen3.5:2b', size: '~2.7 GB', desc: 'Qwen 3.5 2B' },
@@ -93,6 +101,19 @@ export function CommandPalette() {
   const [pullSuccess, setPullSuccess] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<string | null>(null);
   const [customModel, setCustomModel] = useState('');
+  // NOVA: how much memory this PC actually has, so the catalogue cannot offer a model
+  // that will fail the moment he picks it. Null means it could not be read.
+  const [ramGb, setRamGb] = useState<number | null>(null);
+
+  useEffect(() => {
+    fetch(`${getBase()}/v1/ultron/system`, { headers: authHeaders() })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        const gb = Number(d?.ram_gb);
+        if (Number.isFinite(gb) && gb > 0) setRamGb(gb);
+      })
+      .catch(() => undefined);
+  }, []);
   const [showKeys, setShowKeys] = useState<Record<string, boolean>>({});
   const [apiKeys, setApiKeys] = useState<Record<string, string>>({});
   const [cloudKeyStatus, setCloudKeyStatus] = useState<Record<string, boolean>>({});
@@ -414,24 +435,47 @@ export function CommandPalette() {
             )
           ) : tab === 'catalogue' ? (
             <>
+              {ramGb !== null && (
+                <div className="px-4 pt-2 pb-1 text-[11px]" style={{ color: 'var(--color-text-tertiary)' }}>
+                  This PC reports {ramGb} GB of memory. Anything larger than that is marked and cannot be downloaded.
+                </div>
+              )}
               {(filtered as typeof CATALOGUE_MODELS).map((model) => {
                 const isPulling = pulling === model.id;
                 const justInstalled = pullSuccess === model.id;
+                const needGb = sizeInGb(model.size);
+                // leave room for Windows, the browser and the model's own working set
+                const tooBig = ramGb !== null && needGb !== null && needGb > ramGb;
+                const close = !tooBig && ramGb !== null && needGb !== null && needGb > ramGb * 0.6;
                 return (
                   <div key={model.id} className="flex items-center gap-3 w-full px-4 py-2.5">
                     <Download size={16} style={{ color: 'var(--color-text-tertiary)' }} />
                     <div className="flex-1 min-w-0">
                       <div className="text-sm truncate" style={{ color: 'var(--color-text)' }}>{model.id}</div>
-                      <div className="text-[11px]" style={{ color: 'var(--color-text-tertiary)' }}>{model.desc} &middot; {model.size}</div>
+                      <div className="text-[11px]" style={{ color: 'var(--color-text-tertiary)' }}>
+                        {model.desc} &middot; {model.size}
+                        {tooBig && (
+                          <span style={{ color: 'var(--color-warning)' }}>
+                            {' '}&middot; will not fit on this PC ({ramGb} GB)
+                          </span>
+                        )}
+                        {close && (
+                          <span style={{ color: 'var(--color-text-secondary)' }}>
+                            {' '}&middot; close to this PC's limit ({ramGb} GB), may be slow
+                          </span>
+                        )}
+                      </div>
                     </div>
                     <button
                       onClick={() => handlePull(model.id)}
-                      disabled={isPulling || !!pulling}
+                      disabled={isPulling || !!pulling || tooBig}
+                      title={tooBig ? `Needs ${needGb} GB, this PC has ${ramGb} GB` : undefined}
                       className="flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-medium cursor-pointer"
                       style={{
                         background: justInstalled ? 'var(--color-accent-subtle)' : 'var(--color-accent)',
                         color: justInstalled ? 'var(--color-accent)' : 'var(--color-on-accent)',
-                        opacity: (isPulling || (pulling && !isPulling)) ? 0.5 : 1,
+                        opacity: (isPulling || (pulling && !isPulling) || tooBig) ? 0.45 : 1,
+                        cursor: tooBig ? 'not-allowed' : 'pointer',
                       }}
                     >
                       {isPulling ? <><Loader2 size={12} className="animate-spin" /> Downloading...</> :

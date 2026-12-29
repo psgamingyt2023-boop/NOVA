@@ -3260,6 +3260,15 @@ async def nova_set_model(request: Request) -> dict:
     return {"model": model, "known": any(m["id"] == model for m in chat_models_for(_named_provider()))}
 
 
+@ultron_router.get("/v1/ultron/system")
+def nova_system(request: Request) -> dict:
+    """What this machine is, so the UI can stop offering models it cannot run."""
+    _check(request)
+    from ultron import first_run
+
+    return {"ram_gb": first_run.installed_ram_gb(), "source": "machine"}
+
+
 @ultron_router.get("/v1/ultron/preferences")
 def nova_preferences(request: Request) -> dict:
     """What NOVA calls him, as the voice process will read it."""
