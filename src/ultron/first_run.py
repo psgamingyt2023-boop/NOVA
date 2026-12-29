@@ -41,6 +41,43 @@ def keys_file() -> Path:
     return get_config_dir() / "cloud-keys.env"
 
 
+def preferences_file() -> Path:
+    """Small preferences the window and the voice process both need.
+
+    NOVA: the window asks what to call him; the voice process speaks the answers, so
+    both read the same file instead of each keeping its own copy of "sir".
+    """
+    return get_config_dir() / "nova-preferences.json"
+
+
+def read_honorific() -> str:
+    """What NOVA calls him. Anything unreadable means "sir", never an error."""
+    try:
+        import json
+        data = json.loads(preferences_file().read_text(encoding="utf-8"))
+        value = str(data.get("honorific") or "").strip()
+        return value or "sir"
+    except Exception:
+        return "sir"
+
+
+def write_honorific(value: str) -> str:
+    """Store it where both processes will see it. Returns what was stored."""
+    import json
+    clean = (value or "").strip() or "sir"
+    path = preferences_file()
+    try:
+        data = {}
+        if path.exists():
+            data = json.loads(path.read_text(encoding="utf-8")) or {}
+        data["honorific"] = clean
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    except Exception:
+        pass
+    return clean
+
+
 # NOVA: where an Ultron-era install may have left its keys. His old install ran from
 # C:\Users\<name>\OpenUltron, so the key can sit beside it rather than in ~/.openjarvis.
 _LEGACY_DIRS = ("OpenUltron", "Ultron", "ultron", "openjarvis", ".ultron")

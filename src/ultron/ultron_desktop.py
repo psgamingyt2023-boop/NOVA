@@ -48,6 +48,18 @@ from ultron.core.paths import get_config_dir
 
 ROOT = Path(__file__).resolve().parents[2]
 HOME_DIR = get_config_dir()
+
+# NOVA: what the window asked to be called, read from the file both processes share.
+# It is a value, not a guess: --print-honorific prints exactly what the prompts use.
+def _read_honorific() -> str:
+    try:
+        from ultron.first_run import read_honorific
+        return read_honorific()
+    except Exception:
+        return "sir"
+
+
+HONORIFIC = _read_honorific()
 # NOVA: a packaged app has no checkout to run commands from; its working
 # directory is its own data folder, which always exists.
 WORK_DIR = HOME_DIR
@@ -884,7 +896,7 @@ class Brain:
     # it, and - his own correction - that it answers in the language he used.
     SYSTEM = (
         "You are NOVA, Poorav Solanki's personal AI assistant, made by Poorav Solanki. "
-        "Address him as 'sir'. "
+        f"Address him as '{HONORIFIC}'. "
         "Your manner is calm, confident, precise and a little dramatic, but always loyal and helpful to him. "
         "You are speaking out loud: answer in one to three short sentences, no lists or markdown. "
         "Answer in the language he used with you: English in, English out; Hinglish in, Hinglish out. "
@@ -1193,7 +1205,7 @@ class Ears:
             if not voiced and time.time() - start > 5:
                 self.app.set_state("idle")
                 if wake_word:
-                    self.app.mouth.say("Yes, sir?")
+                    self.app.mouth.say(f"Yes, {HONORIFIC}?")
                     self.app.conversing = True
                 return
         audio = np.concatenate(frames).astype(np.float32) / 32768.0
@@ -1213,7 +1225,7 @@ class Ears:
         log.info("Heard: %s", text[:200])
         if not text or _HALLUCINATION.match(text):
             if wake_word:
-                self.app.mouth.say("Yes, sir?")
+                self.app.mouth.say(f"Yes, {HONORIFIC}?")
                 self.app.conversing = True
             return
         if not skip_owner and not owner_voice(audio):
@@ -3365,4 +3377,13 @@ def checks() -> int:
 if __name__ == "__main__":
     if "--check" in sys.argv:
         raise SystemExit(checks())
+    if "--print-honorific" in sys.argv:
+        # NOVA: proof, not a claim. Prints the value the prompts are built with, and
+        # the exact sentence the voice process will speak with.
+        from ultron.first_run import preferences_file
+        print(f"preferences file: {preferences_file()}")
+        print(f"honorific used:   {HONORIFIC}")
+        print(f"voice prompt says: Address him as '{HONORIFIC}'.")
+        print(f"wake reply says:   Yes, {HONORIFIC}?")
+        raise SystemExit(0)
     main()

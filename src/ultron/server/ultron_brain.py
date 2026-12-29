@@ -3260,6 +3260,34 @@ async def nova_set_model(request: Request) -> dict:
     return {"model": model, "known": any(m["id"] == model for m in chat_models_for(_named_provider()))}
 
 
+@ultron_router.get("/v1/ultron/preferences")
+def nova_preferences(request: Request) -> dict:
+    """What NOVA calls him, as the voice process will read it."""
+    _check(request)
+    from ultron import first_run
+
+    return {"honorific": first_run.read_honorific()}
+
+
+@ultron_router.post("/v1/ultron/preferences")
+async def nova_set_preferences(request: Request) -> dict:
+    """Store what NOVA calls him, in the file the voice process reads.
+
+    NOVA: the window asks the question; the voice process speaks the answers. One
+    file, written here, read by both.
+    """
+    _check(request, json_body=True)
+    from ultron import first_run
+
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    if isinstance(body, dict) and "honorific" in body:
+        return {"honorific": first_run.write_honorific(str(body.get("honorific") or ""))}
+    return {"honorific": first_run.read_honorific()}
+
+
 @ultron_router.post("/v1/ultron/keys/test")
 async def nova_test_key(request: Request) -> dict:
     """Ask the configured model one tiny question, so "a key is set" is not the only claim.

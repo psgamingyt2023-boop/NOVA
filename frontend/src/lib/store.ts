@@ -15,6 +15,7 @@ import type {
   TokenUsage,
 } from '../types';
 import type { ManagedAgent } from './api';
+import { getBase, authHeaders } from './api';
 import { isEmbedOnlyModel } from './model-capabilities';
 import { serializeToolCallArguments } from './tool-call';
 
@@ -554,6 +555,15 @@ export const useAppStore = create<AppState>((set, get) => {
     // ── Settings ───────────────────────────────────────────────────
 
     updateSettings: (partial: Partial<Settings>) => {
+      // NOVA: the voice process speaks the answers, so the name he chose has to reach
+      // the file both processes read. Best effort: a window with no server still works.
+      if (partial.honorific !== undefined) {
+        void fetch(`${getBase()}/v1/ultron/preferences`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...authHeaders() },
+          body: JSON.stringify({ honorific: partial.honorific }),
+        }).catch(() => undefined);
+      }
       const updated = { ...get().settings, ...partial };
       saveSettings(updated);
       set({ settings: updated });
