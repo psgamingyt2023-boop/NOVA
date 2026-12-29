@@ -130,10 +130,10 @@ if __name__ == "__main__":
     assert is_hindi("नमस्ते सर")
     assert not is_hindi("It's 12:26 AM. Your latest email is from GitHub.")
     assert not is_hindi("Open my email and read the latest message to me.")
-    print("ultron fx ok")
+    print("nova fx ok")
     if len(sys.argv) > 1:  # python -m ultron.ultron_voice out.wav "text"
         a, r = synth(
-            sys.argv[2] if len(sys.argv) > 2 else "I am Ultron. How can I help, sir?"
+            sys.argv[2] if len(sys.argv) > 2 else "I am NOVA. How can I help, sir?"
         )
         open(sys.argv[1], "wb").write(wav_bytes(a, r))
         print("wrote", sys.argv[1])

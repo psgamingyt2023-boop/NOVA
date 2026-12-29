@@ -1406,7 +1406,7 @@ class WhatsAppBaileysChannelConfig:
     """Per-channel config for WhatsApp via Baileys protocol."""
 
     auth_dir: str = ""  # Defaults to ~/.openjarvis/whatsapp_auth
-    assistant_name: str = "Ultron"
+    assistant_name: str = "NOVA"
     assistant_has_own_number: bool = False
 
 
