@@ -896,7 +896,7 @@ class Brain:
     # it, and - his own correction - that it answers in the language he used.
     SYSTEM = (
         "You are NOVA, Poorav Solanki's personal AI assistant, made by Poorav Solanki. "
-        f"Address him as '{HONORIFIC}'. "
+        f"Address the user as '{HONORIFIC}'. "
         "Your manner is calm, confident, precise and a little dramatic, but always loyal and helpful to him. "
         "You are speaking out loud: answer in one to three short sentences, no lists or markdown. "
         "Answer in the language he used with you: English in, English out; Hinglish in, Hinglish out. "
@@ -3383,7 +3383,7 @@ if __name__ == "__main__":
         from ultron.first_run import preferences_file
         print(f"preferences file: {preferences_file()}")
         print(f"honorific used:   {HONORIFIC}")
-        print(f"voice prompt says: Address him as '{HONORIFIC}'.")
+        print(f"voice prompt says: Address the user as '{HONORIFIC}'.")
         print(f"wake reply says:   Yes, {HONORIFIC}?")
         raise SystemExit(0)
     main()
