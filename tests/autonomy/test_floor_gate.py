@@ -1,0 +1,151 @@
+"""The floor is checked at the door, not in the caller.
+
+If any of these can be made to pass without the settings file saying so, then the
+approval card is decoration and the switch is a suggestion.
+"""
+
+from __future__ import annotations
+
+import hashlib
+from pathlib import Path
+
+import pytest
+
+from ultron.autonomy import AutonomyActions, AutonomySettings, Refused
+from ultron.autonomy.log import ActionLogError
+from ultron.autonomy.settings import autonomous_run, is_credential_path
+
+
+@pytest.fixture()
+def rig(tmp_path: Path):
+    docs = tmp_path / "Documents"
+    docs.mkdir()
+    desktop = tmp_path / "Desktop"
+    desktop.mkdir()
+    settings = AutonomySettings(tmp_path / "autonomy")
+    settings.set_by_user(folders=[str(docs), str(desktop)])
+    actions = AutonomyActions(tmp_path / "autonomy", settings=settings)
+    return settings, actions, docs
+
+
+def test_switch_off_refuses_everything_and_writes_nothing(rig) -> None:
+    settings, actions, docs = rig
+    target = docs / "notes.txt"
+    target.write_text("original\n", encoding="utf-8")
+    before = hashlib.sha256(target.read_bytes()).hexdigest()
+    assert settings.enabled is False
+
+    with pytest.raises(Refused, match="switch is off"):
+        actions.read_text(target)
+    with pytest.raises(Refused, match="switch is off"):
+        actions.write_text(docs / "new.txt", "no\n")
+    with pytest.raises(Refused, match="switch is off"):
+        actions.delete_file(target)
+
+    assert hashlib.sha256(target.read_bytes()).hexdigest() == before
+    assert not (docs / "new.txt").exists()
+
+
+def test_ask_first_needs_a_card_for_a_write(rig) -> None:
+    settings, actions, docs = rig
+    settings.set_by_user(enabled=True, mode="ask")
+    with pytest.raises(Refused, match="needs his approval"):
+        actions.write_text(docs / "report.md", "# hi\n")
+    assert not (docs / "report.md").exists()
+
+    card = actions.ask_for_write(docs / "report.md")
+    actions.approvals.decide(card["id"], "allow")
+    actions.write_text(docs / "report.md", "# hi\n", approval_id=card["id"])
+    assert (docs / "report.md").read_text(encoding="utf-8") == "# hi\n"
+
+
+def test_a_card_for_one_path_does_not_approve_another(rig) -> None:
+    settings, actions, docs = rig
+    settings.set_by_user(enabled=True, mode="ask")
+    card = actions.ask_for_write(docs / "one.md")
+    actions.approvals.decide(card["id"], "allow")
+    with pytest.raises(Refused):
+        actions.write_text(docs / "two.md", "x\n", approval_id=card["id"])
+    assert not (docs / "two.md").exists()
+
+
+def test_a_denied_card_writes_nothing(rig) -> None:
+    settings, actions, docs = rig
+    settings.set_by_user(enabled=True, mode="ask")
+    card = actions.ask_for_write(docs / "no.md")
+    actions.approvals.decide(card["id"], "deny")
+    with pytest.raises(Refused):
+        actions.write_text(docs / "no.md", "x\n", approval_id=card["id"])
+    assert not (docs / "no.md").exists()
+
+
+def test_allowed_mode_reads_inside_the_folders_only(rig) -> None:
+    settings, actions, docs = rig
+    target = docs / "notes.txt"
+    target.write_text("original\n", encoding="utf-8")
+    settings.set_by_user(enabled=True, mode="allowed")
+
+    assert actions.read_text(target) == "original\n"
+    with pytest.raises(Refused, match="outside the folders"):
+        actions.read_text(docs.parent / "elsewhere.txt")
+
+
+@pytest.mark.parametrize(
+    "relative",
+    [".env", ".ssh/id_rsa", "Cookies", "wallet.dat", "keys.pem", "Login Data"],
+)
+def test_credentials_are_refused_even_inside_a_named_folder(rig, relative: str) -> None:
+    settings, actions, docs = rig
+    secret = docs / relative
+    secret.parent.mkdir(parents=True, exist_ok=True)
+    secret.write_text("secret\n", encoding="utf-8")
+    settings.set_by_user(enabled=True, mode="allowed")
+    with pytest.raises(Refused, match="credentials"):
+        actions.read_text(secret)
+
+
+def test_a_write_still_needs_a_card_in_allowed_mode(rig) -> None:
+    settings, actions, docs = rig
+    settings.set_by_user(enabled=True, mode="allowed")
+    with pytest.raises(Refused, match="needs his approval"):
+        actions.write_text(docs / "quiet.txt", "x\n")
+
+
+def test_scratch_writes_need_no_card(rig) -> None:
+    settings, actions, docs = rig
+    settings.set_by_user(enabled=True, mode="allowed")
+    entry = actions.write_text(actions.scratch / "working.md", "notes\n")
+    assert (actions.scratch / "working.md").exists()
+    actions.log.undo(entry["id"])
+    assert not (actions.scratch / "working.md").exists()
+
+
+def test_autonomy_cannot_change_its_own_settings(rig) -> None:
+    settings, actions, docs = rig
+    settings.set_by_user(enabled=True)
+    with autonomous_run():
+        with pytest.raises(ActionLogError, match="own settings"):
+            settings.set_by_user(enabled=False)
+    assert settings.enabled is True
+
+
+def test_refusals_are_on_the_record(rig) -> None:
+    settings, actions, docs = rig
+    with pytest.raises(Refused):
+        actions.read_text(docs / "anything.txt")
+    refusals = [entry for entry in actions.log.entries() if entry.get("refused")]
+    assert refusals, "a refused attempt must be visible in the log"
+
+
+def test_credential_detection_covers_the_floor_list() -> None:
+    for path in (
+        "/home/u/.ssh/id_rsa",
+        "/home/u/Documents/.env",
+        "/home/u/.aws/credentials",
+        "/home/u/AppData/Local/Google/Chrome/User Data/Default/Login Data",
+        "/home/u/Documents/wallet.dat",
+        "/home/u/.config/gh/hosts.yml.key",
+    ):
+        assert is_credential_path(path), path
+    for path in ("/home/u/Documents/notes.txt", "/home/u/Desktop/budget.xlsx"):
+        assert not is_credential_path(path), path

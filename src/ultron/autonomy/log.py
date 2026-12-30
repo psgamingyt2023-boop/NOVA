@@ -11,6 +11,11 @@ Every rule here comes from docs/AUTONOMY_FLOOR.md:
   cannot rewrite its own record or its own settings.
 * A read cannot be undone, and the entry says so instead of pretending.
 
+The three methods that touch a file are private on purpose. The only public way
+in is ultron.autonomy.actions.AutonomyActions, which checks the switch, the mode,
+the folder scope, the credentials rule and the approval card before it calls
+them. Nothing else in NOVA should call these; a call here skips the floor.
+
 The file is append-only JSON Lines. An undo never edits or deletes the original
 row; it appends a second row that points at it, so the history keeps both what
 happened and that it was taken back.
@@ -26,6 +31,11 @@ from pathlib import Path
 from typing import Any, Iterable
 
 ENTRY = "action"
+
+#: The one part of NOVA's own folder an unattended action may write to.
+SCRATCH_DIR_NAME = "scratch"
+#: Files that are never writable, wherever they sit.
+PROTECTED_NAMES = {"settings.json", "actions.jsonl", "approvals.jsonl"}
 UNDO = "undo"
 
 #: Action kinds. A read is the only one that can never be taken back, because
@@ -85,10 +95,16 @@ class ActionLog:
             raise ActionLogError(f"cannot resolve {target}: {exc}") from exc
         base = self.base.resolve()
         if resolved == base or base in resolved.parents:
-            raise ActionLogError(
-                f"refused: {resolved} is inside NOVA's own autonomy folder, "
-                "which no unattended action may touch"
-            )
+            # NOVA's own folder is off limits, with one exception: its scratch
+            # folder, which is where AUTONOMY_FLOOR.md §5 says unattended writes
+            # go. The settings, the log and the approval record stay refused.
+            scratch = (base / SCRATCH_DIR_NAME).resolve()
+            in_scratch = scratch in resolved.parents
+            if not in_scratch or resolved.name in PROTECTED_NAMES:
+                raise ActionLogError(
+                    f"refused: {resolved} is inside NOVA's own autonomy folder, "
+                    "which no unattended action may touch"
+                )
         if resolved.is_dir():
             raise ActionLogError(f"refused: {resolved} is a folder, not a file")
         return resolved
@@ -134,7 +150,7 @@ class ActionLog:
 
     # ------------------------------------------------------------ the actions
 
-    def read_text(self, path: str | os.PathLike[str], *, encoding: str = "utf-8") -> str:
+    def _read_text(self, path: str | os.PathLike[str], *, encoding: str = "utf-8") -> str:
         """Read a file, and log that it was read. A read is never undoable."""
         target = Path(path).expanduser().resolve()
         try:
@@ -155,7 +171,7 @@ class ActionLog:
         )
         return text
 
-    def write_text(
+    def _write_text(
         self,
         path: str | os.PathLike[str],
         text: str,
@@ -184,7 +200,7 @@ class ActionLog:
             extra={"existed": existed},
         )
 
-    def delete_file(self, path: str | os.PathLike[str], *, summary: str = "") -> dict[str, Any]:
+    def _delete_file(self, path: str | os.PathLike[str], *, summary: str = "") -> dict[str, Any]:
         """Delete a file, keeping its bytes so undo can put it back."""
         target = self._guard_writable(path)
         if not target.exists():
@@ -206,11 +222,18 @@ class ActionLog:
         *,
         summary: str = "",
         why_not_undoable: str = "this happens outside a file, so there is nothing here to put back",
+        refused: bool = False,
     ) -> dict[str, Any]:
-        """Log something that is not a file change: opening an app, fetching a page."""
+        """Log something that is not a file change: opening an app, a refusal, a breach."""
         if kind not in KINDS:
             raise ActionLogError(f"unknown action kind: {kind}")
-        return self._entry(kind, target, summary=summary, undo={"kind": "none", "why": why_not_undoable})
+        return self._entry(
+            kind,
+            target,
+            summary=summary,
+            undo={"kind": "none", "why": why_not_undoable},
+            extra={"refused": True} if refused else None,
+        )
 
     # -------------------------------------------------------------- the record
 
@@ -292,8 +315,11 @@ class ActionLog:
 
     # ------------------------------------------------------------------ tidy up
 
-    def prune_backups(self, keep_after_days: int = 14) -> int:
-        """Old copies of files are not worth keeping forever."""
+    def prune_backups(self, keep_after_days: int = 7) -> int:
+        """Old copies of files are not worth keeping forever.
+
+        Seven days is the promise in AUTONOMY_FLOOR.md §11, not a guess.
+        """
         cutoff = time.time() - keep_after_days * 86400
         removed = 0
         for backup in self.backups.glob("*.bak"):
