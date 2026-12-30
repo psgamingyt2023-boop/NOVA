@@ -49,3 +49,28 @@ to trip the injection scanner**, and that is not a property to rely on.
    fails.
 4. Check the server brain's own prompt assembly the same way before calling this
    done.
+
+## The design, decided (so the next run does not re-litigate it)
+
+Private means: **it never leaves the machine, and the local model can still use
+it.** Both halves are the requirement. A rule that lives only inside
+`trusted_for_recall` would hide a private fact from the local model too, which
+makes the feature useless and teaches him not to record the things that matter.
+
+So the exclusion belongs at the point where the provider is chosen: a prompt going
+to a provider that is not local drops private entries; a prompt going to the local
+model keeps them. `trusted_for_recall` stays what it is, an injection guard.
+
+Pieces to build, in order:
+
+1. A privacy marker on `Fact` (`private: bool`, default false), carried through the
+   JSONL, the API and the memory screen.
+2. The extractor sets it for health, money and family.
+3. He can set and clear it himself from "What NOVA remembers".
+4. One function, used by every prompt builder, that takes the provider and returns
+   the facts that provider may see. Not four separate filters.
+5. Proof, per path: CLI ask, CLI chat, orchestrator, server brain. For each, plant a
+   private entry and a normal one, capture the outgoing request body, and paste it.
+   Then the same for the local provider, showing the private entry kept. A path
+   that shows the normal entry and not the private one to a cloud provider passes;
+   anything else fails.
