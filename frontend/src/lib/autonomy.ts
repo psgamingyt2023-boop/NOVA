@@ -191,6 +191,7 @@ export interface RunStateView {
   files_read: number;
   started_at: number;
   stopped_by: string;
+  last_result?: { files?: number; summary_path?: string; stopped?: string } | null;
 }
 
 export async function fetchSchedules(): Promise<{ schedules: AutonomySchedule[]; state: RunStateView }> {

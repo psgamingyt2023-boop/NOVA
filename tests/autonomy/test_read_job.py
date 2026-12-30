@@ -103,3 +103,46 @@ def test_a_big_file_is_named_but_not_opened(rig) -> None:
         jobs_module.MAX_FILE_BYTES = original
     assert any("too large" in entry for entry in result.skipped)
     assert "huge.txt" not in result.read_files
+
+
+def test_a_refused_folder_does_not_leave_the_row_saying_running(rig) -> None:
+    """A refusal used to leave the control 'running' with a stop button and nothing to stop."""
+    settings, docs, build = rig
+    actions, job = build(900)
+    outside = docs.parent / "Elsewhere"
+    outside.mkdir()
+    (outside / "x.txt").write_text("not his named folder\n", encoding="utf-8")
+
+    result = job.run(outside)
+
+    assert result.ran is False
+    assert "outside the folders he named" in result.reason
+    assert job.control.state.running is False
+    assert "outside the folders he named" in job.control.state.stopped_by
+
+
+def test_ask_first_mode_does_not_leave_the_row_saying_running(rig) -> None:
+    settings, docs, build = rig
+    actions, job = build(900, mode="ask")
+
+    result = job.run(docs)
+
+    assert result.ran is False
+    assert job.control.state.running is False
+    assert "allowed work only" in job.control.state.stopped_by
+
+
+def test_a_crash_mid_run_does_not_leave_the_row_saying_running(rig) -> None:
+    settings, docs, build = rig
+    actions, job = build(900)
+
+    def explode(_texts):
+        raise RuntimeError("the summariser died")
+
+    job.summariser = explode
+
+    with pytest.raises(RuntimeError):
+        job.run(docs)
+
+    assert job.control.state.running is False
+    assert job.control.state.stopped_by

@@ -415,6 +415,8 @@ export function SettingsPage() {
   // NOVA: proposals the proactive agent queued for him, and his answer to each.
   const [proposals, setProposals] = useState<PendingApproval[]>([]);
   const [pcTest, setPcTest] = useState<{ ok: boolean; detail: string } | null>(null);
+  const [proactive, setProactive] = useState<{ enabled: boolean; channel: string; can_enable: boolean } | null>(null);
+  const [proactiveError, setProactiveError] = useState('');
   const loadAutonomyLog = useCallback(() => {
     fetchAutonomyActions(20)
       .then((actions) => setAutonomyLog({ state: 'ready', actions }))
@@ -502,6 +504,13 @@ export function SettingsPage() {
     [updateSettings],
   );
 
+  const loadProactive = useCallback(() => {
+    fetch(`${getBase()}/v1/autonomy/proactive`, { headers: authHeaders() })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => d && setProactive(d))
+      .catch(() => setProactive(null));
+  }, []);
+
   const loadProposals = useCallback(() => {
     fetchPendingApprovals()
       .then((rows) => setProposals(rows))
@@ -518,6 +527,12 @@ export function SettingsPage() {
         /* an older server without schedules keeps the section empty */
       });
   }, []);
+
+  useEffect(() => {
+    if (!runState?.running) return;
+    const timer = setInterval(loadSchedules, 250);
+    return () => clearInterval(timer);
+  }, [runState?.running, loadSchedules]);
 
   const loadMic = useCallback(() => {
     fetch('/v1/ultron/voice/mic-test')
@@ -640,6 +655,7 @@ export function SettingsPage() {
     loadAutonomySettings();
     loadSchedules();
     loadProposals();
+    loadProactive();
     // NOVA: the last check is worth seeing without pressing anything; "not run yet" is
     // information too, and an empty box read as a broken section.
     loadPcReport();
@@ -1075,6 +1091,64 @@ export function SettingsPage() {
                 {autonomyError || gateLine.text}
               </div>
             )}
+            <SettingRow
+              label="Let NOVA propose things to do"
+              description={
+                proactive === null
+                  ? 'Checking whether it has somewhere to send them...'
+                  : proactive.can_enable
+                    ? `Proposals go to ${proactive.channel}. Nothing happens until you answer one.`
+                    : 'Off, and it cannot be turned on yet: NOVA needs somewhere to send its proposals first, otherwise they would sit in a queue nobody sees. Set a notification channel, then come back.'
+              }
+            >
+              <button
+                role="switch"
+                aria-checked={proactive?.enabled ?? false}
+                aria-label="Let NOVA propose things to do"
+                disabled={!proactive?.can_enable}
+                onClick={() => {
+                  if (!proactive) return;
+                  setProactiveError('');
+                  void fetch(`${getBase()}/v1/autonomy/proactive`, {
+                    method: 'POST',
+                    headers: { ...authHeaders(), 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ enabled: !proactive.enabled }),
+                  })
+                    .then(async (r) => {
+                      const body = await r.json().catch(() => null);
+                      if (!r.ok) throw new Error(body?.detail || `Could not change it (HTTP ${r.status})`);
+                      setProactive(body);
+                    })
+                    .catch((err: unknown) => setProactiveError(err instanceof Error ? err.message : 'Could not change it'));
+                }}
+                className="rounded-full transition-colors"
+                style={{
+                  width: 44,
+                  height: 24,
+                  cursor: proactive?.can_enable ? 'pointer' : 'not-allowed',
+                  opacity: proactive?.can_enable ? 1 : 0.45,
+                  background: proactive?.enabled ? 'var(--color-accent)' : 'var(--color-bg-secondary)',
+                  border: '1px solid var(--color-border)',
+                  position: 'relative',
+                }}
+              >
+                <span
+                  style={{
+                    position: 'absolute',
+                    top: 2,
+                    left: proactive?.enabled ? 22 : 2,
+                    width: 18,
+                    height: 18,
+                    borderRadius: 9,
+                    background: proactive?.enabled ? 'var(--color-on-accent)' : 'var(--color-text-tertiary)',
+                    transition: 'left 140ms ease-out',
+                  }}
+                />
+              </button>
+            </SettingRow>
+            {proactiveError && (
+              <div className="mb-2 text-xs" style={{ color: 'var(--color-error)' }}>{proactiveError}</div>
+            )}
             <div className="py-3">
               <div className="text-sm" style={{ color: 'var(--color-text)' }}>Proposals waiting for you</div>
               <div className="text-xs mt-0.5" style={{ color: 'var(--color-text-tertiary)' }}>
@@ -1119,7 +1193,7 @@ export function SettingsPage() {
             <div className="py-3">
               <div className="flex items-center gap-2">
                 <div className="text-sm" style={{ color: 'var(--color-text)' }}>Scheduled reads</div>
-                {runState?.running && (
+                {runState?.running ? (
                   <button
                     type="button"
                     onClick={() => { void stopRun().then(loadSchedules).catch((err: unknown) => setScheduleError(err instanceof Error ? err.message : 'Stop failed')); }}
@@ -1128,11 +1202,43 @@ export function SettingsPage() {
                   >
                     Stop now ({runState.files_read} read)
                   </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const folder = schedules[0]?.folder || autonomyFolderPaths[0]?.path || '';
+                      setScheduleError('');
+                      void fetch(`${getBase()}/v1/autonomy/run-now`, {
+                        method: 'POST',
+                        headers: { ...authHeaders(), 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ folder }),
+                      })
+                        .then((r) => (r.ok ? r.json() : r.json().then((b) => {
+                          const detail = typeof b?.detail === 'string' ? b.detail : 'Could not start the run';
+                          throw new Error(detail);
+                        })))
+                        .then(() => loadSchedules())
+                        .catch((err: unknown) => setScheduleError(err instanceof Error ? err.message : 'Could not start'));
+                    }}
+                    disabled={schedules.length === 0}
+                    className="ml-auto px-2.5 py-1 rounded-md text-xs cursor-pointer disabled:opacity-50"
+                    style={{ background: 'var(--color-bg-secondary)', color: 'var(--color-text)', border: '1px solid var(--color-border)' }}
+                  >
+                    Run now
+                  </button>
                 )}
               </div>
               <div className="text-xs mt-0.5" style={{ color: 'var(--color-text-tertiary)' }}>
                 Each one reads a folder while you are away and writes a digest. It never writes in your folders.
               </div>
+              {/* NOVA: how the last run ended, so a stopped run does not look like one that finished. */}
+              {runState && !runState.running && (runState.stopped_by || runState.last_result) && (
+                <div className="text-xs mt-0.5" style={{ color: runState.stopped_by ? 'var(--color-error)' : 'var(--color-text-tertiary)' }}>
+                  {runState.stopped_by
+                    ? `Last run stopped: ${runState.stopped_by}, after ${runState.files_read} file${runState.files_read === 1 ? '' : 's'}. Nothing was written.`
+                    : `Last run read ${runState.last_result?.files ?? 0} file${(runState.last_result?.files ?? 0) === 1 ? '' : 's'} and saved a digest.`}
+                </div>
+              )}
               <div className="rounded-lg overflow-hidden mt-2" style={{ background: 'var(--color-bg-secondary)', border: '1px solid var(--color-border)' }}>
                 {schedules.length === 0 ? (
                   <div className="px-2.5 py-2 text-xs" style={{ color: 'var(--color-text-tertiary)' }}>

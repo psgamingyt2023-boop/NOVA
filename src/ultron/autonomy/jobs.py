@@ -83,20 +83,34 @@ class ReadJob:
         self.control.end({"stopped": why}, stopped_by=why)
         return JobResult(False, f"stopped: {why}")
 
+    def _not_started(self, why: str) -> JobResult:
+        """A run that opened nothing still has to leave the row telling the truth."""
+        self.control.end({"refused": why}, stopped_by=why)
+        return JobResult(False, why)
+
     def run(self, folder: str | os.PathLike[str], *, scheduled: bool = True) -> JobResult:
         allowed, why = self.window.may_run(scheduled=scheduled, kind="read")
         if not allowed:
             return JobResult(False, why)
         self.control.begin(str(folder))
+        try:
+            return self._read(folder, scheduled=scheduled)
+        finally:
+            # Whatever happened - a refusal, a crash mid-folder - the row must never
+            # be left saying "running" with a stop button that has nothing to stop.
+            if self.control.state.running:
+                self.control.end({"stopped": "the run ended early"}, stopped_by="the run ended early")
+
+    def _read(self, folder: str | os.PathLike[str], *, scheduled: bool = True) -> JobResult:
         if self.actions.settings.mode != "allowed":
             # Ask-first would need a card per file, which is not a summary, it is a
             # queue of interruptions. Scheduled reads wait for allowed-work-only.
-            return JobResult(False, "scheduled reads run in \"allowed work only\" mode, so nothing was opened")
+            return self._not_started("scheduled reads run in \"allowed work only\" mode, so nothing was opened")
 
         try:
             listing = self.actions.list_folder(folder)
         except Refused as exc:
-            return JobResult(False, str(exc))
+            return self._not_started(str(exc))
 
         texts: list[tuple[str, str]] = []
         skipped: list[str] = []
@@ -136,7 +150,9 @@ class ReadJob:
             # Scratch needs no card, and the write is logged like any other.
             self.actions.write_text(target, summary + ("\n\nSkipped:\n" + "\n".join(f"- {s}" for s in skipped) if skipped else "") + "\n")
         except ActionLogError as exc:
-            return JobResult(False, f"read {len(texts)} files but could not write the summary: {exc}", summary, [n for n, _ in texts], skipped)
+            why = f"read {len(texts)} files but could not write the summary: {exc}"
+            self.control.end({"error": why}, stopped_by=why)
+            return JobResult(False, why, summary, [n for n, _ in texts], skipped)
 
         self.control.end({"summary_path": str(target), "files": len(texts)})
         return JobResult(

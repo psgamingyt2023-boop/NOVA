@@ -26,11 +26,24 @@ class SettingsChange(BaseModel):
     folders: list[str] | None = None
 
 
+class RunBody(BaseModel):
+    """A folder to read right now."""
+
+    folder: str
+
+
 class ScheduleBody(BaseModel):
     """A schedule he adds: one folder, one interval."""
 
     folder: str
     every_minutes: int
+
+
+class ProactiveBody(BaseModel):
+    """Turning proactive proposals on or off, with the channel they go to."""
+
+    enabled: bool
+    channel: str = ""
 
 
 class Decision(BaseModel):
@@ -122,6 +135,70 @@ def create_autonomy_router(log: ActionLog | None = None) -> APIRouter:
     def delete_schedule(schedule_id: str) -> dict:
         _scheduler().remove(schedule_id)
         return {"ok": True}
+
+    def _proactive_path():
+        return settings.base / "proactive.json"
+
+    def _proactive_state() -> dict:
+        import json as _json
+        from ultron.core.config import load_config
+
+        stored = {}
+        try:
+            stored = _json.loads(_proactive_path().read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            stored = {}
+        configured = ""
+        try:
+            configured = (load_config().proactive.notification_channel or "").strip()
+        except Exception:  # noqa: BLE001 - an unreadable config is not a crash
+            configured = ""
+        channel = str(stored.get("channel") or configured or "")
+        return {
+            "enabled": bool(stored.get("enabled")) and bool(channel),
+            "channel": channel,
+            "configured_channel": configured,
+            "can_enable": bool(channel),
+        }
+
+    @router.get("/proactive")
+    def read_proactive() -> dict:
+        """Whether proactive proposals are on, and whether they can be."""
+        return _proactive_state()
+
+    @router.post("/proactive")
+    def set_proactive(body: ProactiveBody) -> dict:
+        """Refuse to switch it on with nowhere to send the proposals."""
+        import json as _json
+
+        state = _proactive_state()
+        channel = (body.channel or state["configured_channel"] or state["channel"] or "").strip()
+        if body.enabled and not channel:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "Proactive mode needs somewhere to send its proposals. Set a notification "
+                    "channel first, otherwise anything it proposed would sit in a queue nobody sees."
+                ),
+            )
+        _proactive_path().write_text(_json.dumps({"enabled": body.enabled, "channel": channel}, indent=2) + "\n", encoding="utf-8")
+        return _proactive_state()
+
+    @router.post("/run-now")
+    def run_now(body: RunBody) -> dict:
+        """Start one read now, in the background, so Stop has something to stop."""
+        import threading
+
+        scheduler = _scheduler()
+        if CONTROL.state.running:
+            raise HTTPException(status_code=409, detail="a run is already going")
+        job = scheduler.job
+
+        def go() -> None:
+            job.run(body.folder, scheduled=True)
+
+        threading.Thread(target=go, name="nova-autonomy-run-now", daemon=True).start()
+        return {"started": True, "folder": body.folder}
 
     @router.post("/stop")
     def stop_run() -> dict:
