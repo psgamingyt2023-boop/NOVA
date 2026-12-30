@@ -228,3 +228,42 @@ def test_a_missing_folder_is_kept_and_marked_not_dropped(tmp_path: Path) -> None
     assert status[1]["exists"] is False
     assert status[1]["path"] == str(docs.resolve())
     assert settings.load()["folders"] == [str(desktop), str(docs)]
+
+
+def test_listing_a_folder_leaves_credentials_out_of_the_names(rig) -> None:
+    settings, actions, docs = rig
+    (docs / "notes.txt").write_text("x\n", encoding="utf-8")
+    (docs / ".env").write_text("API_KEY=1\n", encoding="utf-8")
+    (docs / ".ssh").mkdir()
+    (docs / "sub").mkdir()
+    settings.set_by_user(enabled=True, mode="allowed")
+
+    listing = actions.list_folder(docs)
+    names = [entry["name"] for entry in listing["entries"]]
+    assert "notes.txt" in names
+    assert "sub" in names
+    assert ".env" not in names
+    assert ".ssh" not in names
+    assert listing["skipped_credentials"] == 2
+
+
+def test_listing_outside_the_named_folders_is_refused(rig, tmp_path) -> None:
+    settings, actions, docs = rig
+    settings.set_by_user(enabled=True, mode="allowed")
+    with pytest.raises(Refused, match="outside the folders"):
+        actions.list_folder(tmp_path)
+
+
+def test_listing_a_credentials_folder_is_refused(rig) -> None:
+    settings, actions, docs = rig
+    secret = docs / ".ssh"
+    secret.mkdir()
+    settings.set_by_user(enabled=True, mode="allowed")
+    with pytest.raises(Refused, match="credentials"):
+        actions.list_folder(secret)
+
+
+def test_listing_needs_the_switch(rig) -> None:
+    settings, actions, docs = rig
+    with pytest.raises(Refused, match="switch is off"):
+        actions.list_folder(docs)

@@ -119,6 +119,52 @@ class AutonomyActions:
         with autonomous_run():
             return self.log._read_text(target, encoding=encoding)
 
+    def list_folder(
+        self,
+        path: str | os.PathLike[str],
+        *,
+        limit: int = 200,
+        approval_id: str | None = None,
+    ) -> dict[str, Any]:
+        """List one folder inside the named folders, never showing a secret.
+
+        A listing is a read: it is gated the same way, it is logged the same way,
+        and credentials are left out of the names as well as out of the contents.
+        """
+        target = self._resolve(path)
+        self._check_enabled("read", str(target))
+        self._check_scope("read", target)
+        if self.settings.mode == "ask":
+            self._check_approval("read", target, approval_id)
+        if not target.is_dir():
+            raise self._refuse("read", str(target), "that is not a folder")
+
+        entries: list[dict[str, Any]] = []
+        skipped = 0
+        with autonomous_run():
+            try:
+                children = sorted(target.iterdir(), key=lambda child: (not child.is_dir(), child.name.lower()))
+            except OSError as exc:
+                raise self._refuse("read", str(target), f"could not read that folder: {exc}") from exc
+            for child in children:
+                if is_credential_path(child):
+                    skipped += 1
+                    continue
+                if len(entries) >= limit:
+                    break
+                try:
+                    size = child.stat().st_size if child.is_file() else None
+                except OSError:
+                    size = None
+                entries.append({"name": child.name, "is_dir": child.is_dir(), "size": size})
+            self.log.record_external(
+                "read",
+                str(target),
+                summary=f"listed {len(entries)} entries" + (f", left out {skipped} credentials" if skipped else ""),
+                why_not_undoable="a read cannot be undone",
+            )
+        return {"path": str(target), "entries": entries, "skipped_credentials": skipped}
+
     def write_text(
         self,
         path: str | os.PathLike[str],

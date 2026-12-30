@@ -212,8 +212,9 @@ def is_credential_path(path: str | os.PathLike[str]) -> bool:
         return True
     if any(name.endswith(suffix) for suffix in CREDENTIAL_SUFFIXES):
         return True
-    # Any directory on the way down, not just the last one.
-    if any(part in CREDENTIAL_DIRS for part in parts[:-1]):
+    # Any directory on the way down, and the folder itself: a folder called .ssh
+    # is refused as a thing to list, not only as a place files hide in.
+    if any(part in CREDENTIAL_DIRS for part in parts):
         return True
     return False
 
