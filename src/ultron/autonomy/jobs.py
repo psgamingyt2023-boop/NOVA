@@ -21,6 +21,7 @@ from typing import Callable
 
 from ultron.autonomy.actions import AutonomyActions, Refused
 from ultron.autonomy.control import CONTROL, StopControl
+from ultron.autonomy.egress import EgressGate
 from ultron.autonomy.idle import RunWindow
 from ultron.autonomy.log import ActionLogError
 
@@ -68,12 +69,15 @@ class ReadJob:
         window: RunWindow,
         summariser: Callable[[list[tuple[str, str]]], str] | None = None,
         control: StopControl | None = None,
+        egress: EgressGate | None = None,
     ) -> None:
         self.actions = actions
         self.window = window
         self.summariser = summariser or digest
         #: The stop button, and the automatic stop when he sits down.
         self.control = control or CONTROL
+        #: The only way text from his files may leave this machine.
+        self.egress = egress
 
     def _stopped(self, why: str) -> JobResult:
         self.control.end({"stopped": why}, stopped_by=why)
@@ -120,6 +124,12 @@ class ReadJob:
                 skipped.append(f"{entry['name']} (could not be read: {exc})")
 
         summary = self.summariser(texts)
+        # A real summary needs the egress gate; without one it stays a digest.
+        if self.egress is not None and texts:
+            joined = "\n\n".join(f"# {name}\n{text}" for name, text in texts)
+            result = self.egress.summarise(joined)
+            if result.sent:
+                summary = result.text + f"\n\n(from {len(texts)} files; sent only to the provider you configured)"
         stamp = time.strftime("%Y%m%d-%H%M%S")
         target = self.actions.scratch / "summaries" / f"{stamp}-{Path(str(folder)).name or 'folder'}.md"
         try:
