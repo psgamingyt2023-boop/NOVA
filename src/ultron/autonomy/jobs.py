@@ -39,10 +39,6 @@ class JobResult:
     skipped: list[str] = field(default_factory=list)
     summary_path: str = ""
 
-    def _stopped(self, why: str) -> JobResult:
-        self.control.end({"stopped": why}, stopped_by=why)
-        return JobResult(False, f"stopped: {why}")
-
     def line(self) -> str:
         if not self.ran:
             return f"did not run: {self.reason}"
@@ -78,6 +74,10 @@ class ReadJob:
         self.summariser = summariser or digest
         #: The stop button, and the automatic stop when he sits down.
         self.control = control or CONTROL
+
+    def _stopped(self, why: str) -> JobResult:
+        self.control.end({"stopped": why}, stopped_by=why)
+        return JobResult(False, f"stopped: {why}")
 
     def run(self, folder: str | os.PathLike[str], *, scheduled: bool = True) -> JobResult:
         allowed, why = self.window.may_run(scheduled=scheduled, kind="read")

@@ -25,6 +25,10 @@ import {
 import { useAppStore, type ThemeMode } from '../lib/store';
 import { authHeaders } from '../lib/api';
 import {
+  addSchedule,
+  deleteSchedule,
+  fetchSchedules,
+  stopRun,
   actionVerb,
   actionWhen,
   fetchAutonomyActions,
@@ -33,6 +37,8 @@ import {
   saveAutonomySettings,
   undoAutonomyAction,
   type AutonomyAction,
+  type AutonomySchedule,
+  type RunStateView,
 } from '../lib/autonomy';
 import { deviceTimeZone, listTimeZones, resolveTimeZone, utcOffsetLabel } from '../lib/timezone';
 import {
@@ -396,6 +402,12 @@ export function SettingsPage() {
   // NOVA: the real paths, and whether each one is on this PC. A missing folder
   // stays on the list, marked, rather than silently leaving the scope.
   const [autonomyFolderPaths, setAutonomyFolderPaths] = useState<{ name: string; path: string; exists: boolean }[]>([]);
+  // NOVA: the schedules he owns, and whether a run is going right now.
+  const [schedules, setSchedules] = useState<AutonomySchedule[]>([]);
+  const [runState, setRunState] = useState<RunStateView | null>(null);
+  const [newScheduleFolder, setNewScheduleFolder] = useState('');
+  const [newScheduleMinutes, setNewScheduleMinutes] = useState(60);
+  const [scheduleError, setScheduleError] = useState('');
   const loadAutonomyLog = useCallback(() => {
     fetchAutonomyActions(20)
       .then((actions) => setAutonomyLog({ state: 'ready', actions }))
@@ -482,6 +494,17 @@ export function SettingsPage() {
     },
     [updateSettings],
   );
+
+  const loadSchedules = useCallback(() => {
+    fetchSchedules()
+      .then(({ schedules: rows, state }) => {
+        setSchedules(rows);
+        setRunState(state);
+      })
+      .catch(() => {
+        /* an older server without schedules keeps the section empty */
+      });
+  }, []);
 
   const loadMic = useCallback(() => {
     fetch('/v1/ultron/voice/mic-test')
@@ -602,6 +625,7 @@ export function SettingsPage() {
     loadJobs();
     loadAutonomyLog();
     loadAutonomySettings();
+    loadSchedules();
     // NOVA: the last check is worth seeing without pressing anything; "not run yet" is
     // information too, and an empty box read as a broken section.
     loadPcReport();
@@ -1037,6 +1061,79 @@ export function SettingsPage() {
                 {autonomyError || gateLine.text}
               </div>
             )}
+            <div className="py-3">
+              <div className="flex items-center gap-2">
+                <div className="text-sm" style={{ color: 'var(--color-text)' }}>Scheduled reads</div>
+                {runState?.running && (
+                  <button
+                    type="button"
+                    onClick={() => { void stopRun().then(loadSchedules).catch((err: unknown) => setScheduleError(err instanceof Error ? err.message : 'Stop failed')); }}
+                    className="ml-auto px-2.5 py-1 rounded-md text-xs font-medium cursor-pointer"
+                    style={{ background: 'var(--color-error)', color: 'var(--color-on-accent)' }}
+                  >
+                    Stop now ({runState.files_read} read)
+                  </button>
+                )}
+              </div>
+              <div className="text-xs mt-0.5" style={{ color: 'var(--color-text-tertiary)' }}>
+                Each one reads a folder while you are away and writes a digest. It never writes in your folders.
+              </div>
+              <div className="rounded-lg overflow-hidden mt-2" style={{ background: 'var(--color-bg-secondary)', border: '1px solid var(--color-border)' }}>
+                {schedules.length === 0 ? (
+                  <div className="px-2.5 py-2 text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
+                    Nothing scheduled.
+                  </div>
+                ) : (
+                  schedules.map((schedule, i) => (
+                    <div key={schedule.id} className="flex items-center gap-2 px-2.5 py-1.5 text-xs" style={{ borderTop: i ? '1px solid var(--color-border)' : 'none' }}>
+                      <span className="font-mono text-[11px] break-all" style={{ color: 'var(--color-text)' }}>{schedule.folder}</span>
+                      <span className="ml-auto whitespace-nowrap" style={{ color: 'var(--color-text-tertiary)' }}>every {schedule.every_minutes} min</span>
+                      <button
+                        type="button"
+                        onClick={() => { void deleteSchedule(schedule.id).then(loadSchedules).catch((err: unknown) => setScheduleError(err instanceof Error ? err.message : 'Could not delete')); }}
+                        className="text-[10px] underline cursor-pointer"
+                        style={{ color: 'var(--color-text-tertiary)' }}
+                      >
+                        delete
+                      </button>
+                    </div>
+                  ))
+                )}
+                <div className="flex items-center gap-1.5 px-2.5 py-1.5" style={{ borderTop: '1px solid var(--color-border)' }}>
+                  <input
+                    value={newScheduleFolder}
+                    onChange={(e) => setNewScheduleFolder(e.target.value)}
+                    placeholder="folder path"
+                    className="flex-1 text-[11px] px-2 py-1 rounded outline-none font-mono"
+                    style={{ background: 'var(--color-surface)', color: 'var(--color-text)', border: '1px solid var(--color-border)' }}
+                  />
+                  <input
+                    value={newScheduleMinutes}
+                    onChange={(e) => setNewScheduleMinutes(Number(e.target.value) || 60)}
+                    type="number"
+                    min={5}
+                    className="w-16 text-[11px] px-2 py-1 rounded outline-none"
+                    style={{ background: 'var(--color-surface)', color: 'var(--color-text)', border: '1px solid var(--color-border)' }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setScheduleError('');
+                      void addSchedule(newScheduleFolder, newScheduleMinutes)
+                        .then(() => { setNewScheduleFolder(''); return loadSchedules(); })
+                        .catch((err: unknown) => setScheduleError(err instanceof Error ? err.message : 'Could not add'));
+                    }}
+                    className="px-2 py-1 rounded text-[11px] cursor-pointer"
+                    style={{ background: 'var(--color-accent)', color: 'var(--color-on-accent)' }}
+                  >
+                    Add
+                  </button>
+                </div>
+              </div>
+              {scheduleError && (
+                <div className="mt-1 text-xs" style={{ color: 'var(--color-error)' }}>{scheduleError}</div>
+              )}
+            </div>
             <div className="py-3">
               <div className="text-sm" style={{ color: 'var(--color-text)' }}>What it has done on its own</div>
               <div className="text-xs mt-0.5 break-words" style={{ color: 'var(--color-text-tertiary)' }}>

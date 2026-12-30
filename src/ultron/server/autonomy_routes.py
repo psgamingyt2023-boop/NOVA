@@ -10,6 +10,9 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 from ultron.autonomy.approvals import ApprovalStore
+from ultron.autonomy.control import CONTROL
+from ultron.autonomy.jobs import ReadJob
+from ultron.autonomy.scheduler import Scheduler
 from ultron.autonomy.log import ActionLog, ActionLogError, UndoRefused
 from ultron.autonomy.selfcheck import run_gate_selfcheck
 from ultron.autonomy.settings import AutonomySettings
@@ -21,6 +24,13 @@ class SettingsChange(BaseModel):
     enabled: bool | None = None
     mode: str | None = None
     folders: list[str] | None = None
+
+
+class ScheduleBody(BaseModel):
+    """A schedule he adds: one folder, one interval."""
+
+    folder: str
+    every_minutes: int
 
 
 class Decision(BaseModel):
@@ -58,6 +68,66 @@ def create_autonomy_router(log: ActionLog | None = None) -> APIRouter:
         except ActionLogError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         return {"enabled": current["enabled"], "mode": current["mode"], "folders": current["folders"]}
+
+    _scheduler_singleton: list[Scheduler] = []
+
+    def _scheduler() -> Scheduler:
+        """One scheduler per process: the timer, the screen and stop share it."""
+        if _scheduler_singleton:
+            return _scheduler_singleton[0]
+        from ultron.autonomy.actions import AutonomyActions
+        from ultron.autonomy.idle import IdleState, RunWindow
+
+        actions = AutonomyActions(settings=settings)
+        job = ReadJob(actions, RunWindow(settings, IdleState(settings.base)), control=CONTROL)
+        _scheduler_singleton.append(Scheduler(job, settings.base))
+        return _scheduler_singleton[0]
+
+    @router.get("/schedules")
+    def list_schedules() -> dict:
+        """Every schedule he has, and what the timer is doing right now."""
+        rows = [
+            {
+                "id": s.id,
+                "folder": s.folder,
+                "every_minutes": s.every_minutes,
+                "enabled": s.enabled,
+                "last_run": s.last_run,
+            }
+            for s in _scheduler().load()
+        ]
+        return {"count": len(rows), "schedules": rows, "state": CONTROL.state.as_dict()}
+
+    @router.post("/schedules")
+    def add_schedule(body: ScheduleBody) -> dict:
+        """Only he adds these, through the screen; autonomy may not."""
+        try:
+            made = _scheduler().add(body.folder, body.every_minutes)
+        except ActionLogError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return {"id": made.id, "folder": made.folder, "every_minutes": made.every_minutes}
+
+    @router.post("/schedules/{schedule_id}/interval")
+    def edit_schedule(schedule_id: str, body: ScheduleBody) -> dict:
+        scheduler = _scheduler()
+        rows = scheduler.load()
+        for row in rows:
+            if row.id == schedule_id:
+                row.every_minutes = max(5, int(body.every_minutes))
+                row.folder = body.folder or row.folder
+        scheduler._save(rows)
+        return {"ok": True}
+
+    @router.delete("/schedules/{schedule_id}")
+    def delete_schedule(schedule_id: str) -> dict:
+        _scheduler().remove(schedule_id)
+        return {"ok": True}
+
+    @router.post("/stop")
+    def stop_run() -> dict:
+        """Halt the run in progress. Between files, never after the whole folder."""
+        CONTROL.press("you pressed stop")
+        return {"stopping": True, "state": CONTROL.state.as_dict()}
 
     @router.post("/selfcheck")
     def selfcheck() -> dict:

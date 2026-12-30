@@ -85,3 +85,17 @@ def test_the_scheduler_can_only_reach_job_run() -> None:
             if isinstance(owner, ast.Attribute) and getattr(owner.value, "id", "") == "self" and owner.attr == "job":
                 reached.add(node.func.attr)
     assert reached == {"run"}, reached
+
+
+def test_the_timer_thread_starts_and_is_a_daemon(tmp_path: Path, monkeypatch) -> None:
+    """The timer exists on the server, one thread, and never holds the app open."""
+    import threading
+
+    monkeypatch.setenv("NOVA_AUTONOMY_DIR", str(tmp_path / "autonomy"))
+    from ultron.server import app as server_app
+
+    before = {t.name for t in threading.enumerate()}
+    server_app._start_autonomy_timer()
+    after = [t for t in threading.enumerate() if t.name == "nova-autonomy-timer" and t.name not in before]
+    assert after, "no timer thread was started"
+    assert after[0].daemon is True

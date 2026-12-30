@@ -45,7 +45,9 @@ class StopControl:
 
     def __init__(self) -> None:
         self._event = threading.Event()
-        self._lock = threading.Lock()
+        # Re-entrant: begin() clears the previous stop while holding the lock, and a
+        # plain Lock deadlocked the first time it was run.
+        self._lock = threading.RLock()
         self._reason = ""
         self.state = RunState()
 

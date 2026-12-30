@@ -16,6 +16,42 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from ultron.server.autonomy_routes import create_autonomy_router
+
+
+def _start_autonomy_timer() -> None:
+    """One thread, one minute apart, that can only call the gated read job.
+
+    A fire with the switch off does nothing: the job asks RunWindow first and the
+    window says no. The thread is a daemon so it never holds the app open, and it
+    swallows nothing silently - a failure is logged with its traceback.
+    """
+    import threading
+
+    from ultron.autonomy.control import CONTROL
+
+    def loop() -> None:
+        import time as _time
+
+        from ultron.autonomy.actions import AutonomyActions
+        from ultron.autonomy.idle import IdleState, RunWindow
+        from ultron.autonomy.jobs import ReadJob
+        from ultron.autonomy.scheduler import Scheduler
+        from ultron.autonomy.settings import AutonomySettings
+
+        settings = AutonomySettings()
+        actions = AutonomyActions(settings=settings)
+        job = ReadJob(actions, RunWindow(settings, IdleState(settings.base)), control=CONTROL)
+        scheduler = Scheduler(job, settings.base)
+        while True:
+            try:
+                for result in scheduler.fire():
+                    logger.info("autonomy schedule fired: %s", result)
+            except Exception:  # noqa: BLE001 - the timer must not die on one bad run
+                logger.exception("autonomy timer tick failed")
+            _time.sleep(60)
+
+    thread = threading.Thread(target=loop, name="nova-autonomy-timer", daemon=True)
+    thread.start()
 from ultron.server.analytics_routes import (
     configure_analytics,
     stop_analytics,
@@ -502,7 +538,9 @@ def create_app(
     app.include_router(upload_router)
     app.include_router(research_router)
     app.include_router(analytics_router)
-    app.include_router(create_autonomy_router())
+    autonomy_router = create_autonomy_router()
+    app.include_router(autonomy_router)
+    _start_autonomy_timer()
     from ultron import ultron_voice
     from ultron.server import app_tracker, assistant_tools
     from ultron.server.ultron_brain import ultron_router

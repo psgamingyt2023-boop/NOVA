@@ -174,3 +174,62 @@ export async function runGateSelfcheck(): Promise<GateReport> {
   if (!res.ok) throw new Error(`The gate check could not run (HTTP ${res.status})`);
   return (await res.json()) as GateReport;
 }
+
+// --------------------------------------------------------------- schedules
+
+export interface AutonomySchedule {
+  id: string;
+  folder: string;
+  every_minutes: number;
+  enabled: boolean;
+  last_run: string;
+}
+
+export interface RunStateView {
+  running: boolean;
+  folder: string;
+  files_read: number;
+  started_at: number;
+  stopped_by: string;
+}
+
+export async function fetchSchedules(): Promise<{ schedules: AutonomySchedule[]; state: RunStateView }> {
+  const res = await apiFetch('/v1/autonomy/schedules');
+  if (!res.ok) throw new Error(`Could not read the schedules (HTTP ${res.status})`);
+  const data = (await res.json()) as { schedules?: AutonomySchedule[]; state?: RunStateView };
+  return {
+    schedules: data.schedules ?? [],
+    state: data.state ?? { running: false, folder: '', files_read: 0, started_at: 0, stopped_by: '' },
+  };
+}
+
+export async function addSchedule(folder: string, everyMinutes: number): Promise<void> {
+  const res = await apiFetch('/v1/autonomy/schedules', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ folder, every_minutes: everyMinutes }),
+  });
+  if (!res.ok) {
+    const detail = await res.json().catch(() => null);
+    throw new Error(detail?.detail || `Could not add the schedule (HTTP ${res.status})`);
+  }
+}
+
+export async function editSchedule(id: string, folder: string, everyMinutes: number): Promise<void> {
+  const res = await apiFetch(`/v1/autonomy/schedules/${encodeURIComponent(id)}/interval`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ folder, every_minutes: everyMinutes }),
+  });
+  if (!res.ok) throw new Error(`Could not change the schedule (HTTP ${res.status})`);
+}
+
+export async function deleteSchedule(id: string): Promise<void> {
+  const res = await apiFetch(`/v1/autonomy/schedules/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  if (!res.ok) throw new Error(`Could not delete the schedule (HTTP ${res.status})`);
+}
+
+export async function stopRun(): Promise<void> {
+  const res = await apiFetch('/v1/autonomy/stop', { method: 'POST' });
+  if (!res.ok) throw new Error(`The stop did not reach the run (HTTP ${res.status})`);
+}
