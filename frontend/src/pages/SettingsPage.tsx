@@ -20,6 +20,7 @@ import {
   Search,
   Brain,
   RefreshCw,
+  Folder,
 } from 'lucide-react';
 import { useAppStore, type ThemeMode } from '../lib/store';
 import { authHeaders } from '../lib/api';
@@ -247,18 +248,22 @@ export function MemoryStatusRow({
   onRetry: () => void;
 }) {
   const stats = status.kind === 'ready' ? status.stats : null;
+  // NOVA: never print the word "undefined" here. A missing field means the
+  // backend did not report it, and the row says that instead.
   const description = status.kind === 'error'
     ? status.message
-    : status.kind === 'loading'
+    : status.kind === 'loading' || !stats
       ? 'Checking memory backend...'
-      : stats?.backend === 'none'
+      : stats.backend === 'none'
         ? 'Memory is not configured'
-        : `${stats?.backend} backend — ${stats?.entries} entries`;
+        : !stats.backend
+          ? 'Memory is on, but the server did not report which backend or how many entries.'
+          : `${stats.backend} backend — ${typeof stats.entries === 'number' ? stats.entries : 'an unreported number of'} entries`;
   const label = status.kind === 'loading'
     ? 'Checking...'
     : stats?.backend === 'none'
       ? 'Not configured'
-      : stats
+      : stats && stats.backend && typeof stats.entries === 'number'
         ? `${stats.entries} entries`
         : 'Unavailable';
 
@@ -839,46 +844,67 @@ export function SettingsPage() {
               label="When it wants to do something"
               description={
                 settings.autonomyEnabled
-                  ? 'Ask first shows you a card with the exact file, address or app before anything happens.'
-                  : 'The switch above is off, so this does nothing yet.'
+                  ? 'Ask first shows you a card with the exact file, address or app before anything happens. Allowed work only skips the card for reads inside the folders below and still never writes without asking.'
+                  : `The switch above is off, so nothing reads this yet. It is remembered as "${settings.autonomyMode === 'ask' ? 'Ask first' : 'Allowed work only'}", which is what it will use the moment you turn it on.`
               }
             >
-              <div className="flex gap-1 p-0.5 rounded-lg" style={{ background: 'var(--color-bg-secondary)' }}>
-                {([['ask', 'Ask first'], ['allowed', 'Allowed work only']] as const).map(([value, label]) => (
-                  <button
-                    key={value}
-                    onClick={() => { updateSettings({ autonomyMode: value }); showSaved(); }}
-                    disabled={!settings.autonomyEnabled}
-                    className="px-3 py-1.5 rounded-md text-xs font-medium transition-colors"
-                    style={{
-                      background: settings.autonomyMode === value ? 'var(--color-surface)' : 'transparent',
-                      color: settings.autonomyMode === value ? 'var(--color-text)' : 'var(--color-text-tertiary)',
-                      cursor: settings.autonomyEnabled ? 'pointer' : 'not-allowed',
-                      opacity: settings.autonomyEnabled ? 1 : 0.55,
-                    }}
+              {settings.autonomyEnabled ? (
+                <div className="flex gap-1 p-0.5 rounded-lg" style={{ background: 'var(--color-bg-secondary)', border: '1px solid var(--color-border)' }}>
+                  {([['ask', 'Ask first'], ['allowed', 'Allowed work only']] as const).map(([value, label]) => {
+                    const chosen = settings.autonomyMode === value;
+                    return (
+                      <button
+                        key={value}
+                        onClick={() => { updateSettings({ autonomyMode: value }); showSaved(); }}
+                        aria-pressed={chosen}
+                        className="px-3 py-1.5 rounded-md text-xs font-medium transition-colors flex items-center gap-1.5 cursor-pointer"
+                        style={{
+                          background: chosen ? 'var(--color-surface)' : 'transparent',
+                          color: chosen ? 'var(--color-text)' : 'var(--color-text-tertiary)',
+                          border: `1px solid ${chosen ? 'var(--color-border)' : 'transparent'}`,
+                        }}
+                      >
+                        {chosen && <Check size={12} />}
+                        {label}
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="flex flex-col items-end gap-1">
+                  <span
+                    className="px-2.5 py-1 rounded-md text-xs whitespace-nowrap"
+                    style={{ border: '1px dashed var(--color-border)', color: 'var(--color-text-tertiary)' }}
                   >
-                    {label}
-                  </button>
-                ))}
-              </div>
+                    {settings.autonomyMode === 'ask' ? 'Ask first' : 'Allowed work only'}
+                  </span>
+                  <span className="text-[10px] whitespace-nowrap" style={{ color: 'var(--color-text-tertiary)' }}>
+                    remembered, not active
+                  </span>
+                </div>
+              )}
             </SettingRow>
             <SettingRow
               label="Folders it may read while you are away"
               description="Reading only. It cannot write here without asking. Saved passwords, browser profiles, .ssh keys, .env files and wallet files are never read, whichever folders are listed."
             >
-              <div className="flex flex-wrap gap-1.5">
-                {settings.autonomyFolders.map((folder) => (
-                  <span
+              <div
+                className="rounded-lg overflow-hidden"
+                style={{ background: 'var(--color-bg-secondary)', border: '1px solid var(--color-border)', minWidth: 190 }}
+              >
+                {settings.autonomyFolders.map((folder, i) => (
+                  <div
                     key={folder}
-                    className="px-2 py-1 rounded-md text-xs"
+                    className="flex items-center gap-2 px-2.5 py-1.5 text-xs"
                     style={{
-                      background: 'var(--color-bg-secondary)',
-                      border: '1px solid var(--color-border)',
+                      borderTop: i ? '1px solid var(--color-border)' : 'none',
                       color: 'var(--color-text-secondary)',
                     }}
                   >
-                    {folder}
-                  </span>
+                    <Folder size={12} style={{ color: 'var(--color-text-tertiary)' }} />
+                    <span>{folder}</span>
+                    <span className="ml-auto text-[10px]" style={{ color: 'var(--color-text-tertiary)' }}>read only</span>
+                  </div>
                 ))}
               </div>
             </SettingRow>
@@ -886,7 +912,14 @@ export function SettingsPage() {
 
           {/* Connection */}
           <Section title="Connection">
-            <SettingRow label="Server status" description={serverInfo ? `${serverInfo.engine} / ${serverInfo.model}` : 'Not connected'}>
+            <SettingRow
+              label="Server status"
+              description={
+                serverInfo
+                  ? [serverInfo.engine, serverInfo.model].filter(Boolean).join(' / ') || 'Connected, model not reported'
+                  : 'Not connected'
+              }
+            >
               <div className="flex items-center gap-2">
                 <span
                   className="w-2 h-2 rounded-full"
@@ -935,7 +968,7 @@ export function SettingsPage() {
               description={
                 aiState
                   ? aiState.has_key
-                    ? `Active now: ${aiState.label ?? aiState.provider} (${aiState.model}).`
+                    ? `Active now: ${aiState.label ?? aiState.provider ?? 'a cloud model'}${aiState.model ? ` (${aiState.model})` : ''}.`
                     : aiState.local_available === false
                       ? 'No key set, and no local model is installed on this PC - so NOVA has nothing to think with. Add a key below.'
                       : 'No key set. NOVA is using the local model on this PC: slower and less able.'
@@ -1358,10 +1391,10 @@ export function SettingsPage() {
               description={
                 update
                   ? update.available
-                    ? `NOVA ${update.latest} is out. This is ${update.current}.`
+                    ? `NOVA ${update.latest} is out. This is ${update.current || 'an unreported build'}.`
                     : update.latest
-                      ? `NOVA ${update.current} is the newest.${update.desktop && update.desktop !== update.current ? ' The window is on an older build: reopen NOVA.' : ''}`
-                      : `This is NOVA ${update.current}. GitHub could not be reached just now, so this is not a "no update" answer; press Check again in a minute.`
+                      ? `NOVA ${update.current || 'this build'} is the newest.${update.desktop && update.desktop !== update.current ? ' The window is on an older build: reopen NOVA.' : ''}`
+                      : `This is NOVA ${update.current || 'an unreported build'}. GitHub could not be reached just now, so this is not a "no update" answer; press Check again in a minute.`
                   : 'Checking…'
               }
             >
