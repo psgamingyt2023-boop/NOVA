@@ -395,6 +395,18 @@ class ProactiveAgent(ToolUsingAgent):
     ) -> AgentResult:
         self._emit_turn_start(input or "proactive_run")
 
+        # NOVA: a proposal with nowhere to go is a proposal he never sees, so the
+        # agent refuses to start rather than queueing into a void.
+        if not self._notification_destination:
+            message = (
+                "Proactive mode is not running: there is no notification channel set, "
+                "so anything it proposed would sit in a queue nobody sees. "
+                "Set a channel first, then start it again."
+            )
+            logger.warning("proactive agent refused to run: no notification destination")
+            self._emit_turn_end(turns=1)
+            return AgentResult(content=message, turns=1, metadata={"skipped": "no_notification_destination"})
+
         store = self._store()
         store.expire_stale()
 
@@ -486,13 +498,11 @@ class ProactiveAgent(ToolUsingAgent):
                 tier=tier,
             )
 
-            if tier == TIER_TRIVIAL or (
-                rule and rule.decision == DECISION_ALWAYS_APPROVE
-            ):
-                store.update_status(action.id, STATUS_APPROVED)
-                auto_approve_ids.append(action.id)
-            else:
-                pending_actions.append(action)
+            # NOVA: nothing is auto-approved any more. A remembered rule and the
+            # trivial tier both used to execute without a card; the card is the
+            # only thing that authorises an outward action now, so everything is
+            # queued for him to answer.
+            pending_actions.append(action)
 
         # --- Step 4: Execute all auto-approved actions ---
         executed_results: List[Dict[str, Any]] = []

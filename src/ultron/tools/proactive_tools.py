@@ -329,18 +329,12 @@ class RecordDecisionTool(BaseTool):
             # anything; the execution path refuses on its own in that case.
             pass
 
-        if remember:
-            decision = DECISION_ALWAYS_APPROVE if approved else DECISION_ALWAYS_DENY
-            store.set_permission(
-                action.permission_key,
-                decision,
-                approved=approved,
-                notes=notes,
-            )
-
+        # NOVA: "remember this pattern" is retired. It used to auto-approve every
+        # later action with the same permission key, which is one decision standing
+        # in for many unseen ones. The card he answers is the only authority now.
         msg = f"Action {action_id} {'approved' if approved else 'denied'}."
         if remember:
-            msg += f" Permission '{action.permission_key}' saved as {decision}."
+            msg += " Remembered permissions are retired: each action needs its own card."
         return ToolResult(
             tool_name=self.spec.name,
             success=True,

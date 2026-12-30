@@ -160,3 +160,30 @@ def test_no_other_path_in_the_module_calls_an_executor() -> None:
 
     Visitor().visit(tree)
     assert offenders == [], offenders
+
+
+def test_the_proactive_agent_refuses_to_run_with_nowhere_to_send(tmp_path: Path, monkeypatch) -> None:
+    """A proposal he never sees is the thing the audit found, so it does not start."""
+    from ultron.agents import proactive_agent
+
+    monkeypatch.setenv("NOVA_AUTONOMY_DIR", str(tmp_path / "autonomy"))
+    agent = proactive_agent.ProactiveAgent.__new__(proactive_agent.ProactiveAgent)
+    agent._notification_destination = ""
+    agent._emit_turn_start = lambda *a, **k: None
+    agent._emit_turn_end = lambda *a, **k: None
+
+    result = agent.run("proactive_run")
+    assert "no notification channel" in result.content
+    assert result.metadata.get("skipped") == "no_notification_destination"
+
+
+def test_remember_no_longer_saves_a_standing_permission(rig) -> None:
+    settings, sent, action = rig
+    settings.set_by_user(enabled=True, mode="allowed")
+    store = FakeStore(action)
+    saved: list[str] = []
+    store.set_permission = lambda *a, **k: saved.append(str(a))  # type: ignore[attr-defined]
+
+    result = pt.RecordDecisionTool(store=store).execute(action_id="a1", approved=True, remember=True)
+    assert saved == [], "a remembered rule must not be written"
+    assert "retired" in result.content
