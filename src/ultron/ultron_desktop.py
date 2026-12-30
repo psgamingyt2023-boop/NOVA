@@ -44,6 +44,7 @@ import httpx
 import numpy as np
 
 from ultron import first_run, voice_id
+from ultron.listening import ConversationWindow, EndOfSpeech
 from ultron.core.paths import get_config_dir
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -92,7 +93,7 @@ _DEFAULTS = {
     "voice": "",  # "" = NOVA voice
     "wake_threshold": 0.5,
     "follow_up_s": 8,
-    "pause_s": 1.1,
+    "pause_s": 1.6,
     # NOVA: hold this key to talk, release to be answered. Right Alt cannot collide
     # with Alt+Tab or Alt+F4, which is why it is the default.
     "ptt_key": "right alt",
@@ -1107,6 +1108,9 @@ class Ears:
     def __init__(self, app: UltronApp):
         self.app = app
         self.restart = threading.Event()
+        #: How long the conversation stays open after NOVA answers, and how it grows.
+        #: His own setting is the base; the window then lengthens with each exchange.
+        self.window = ConversationWindow(base_s=float(app.s.get("follow_up_s", 8) or 8))
 
     def _models(self):
         from faster_whisper import WhisperModel
@@ -1187,6 +1191,7 @@ class Ears:
                 # Push-to-talk: the key is already down, so there is no wake word to
                 # wait for and no silence rule to trip over - he decides when it ends.
                 self.app.ptt_wanted = False
+                self.window.start(time.time())
                 self.app.set_state("hearing")
                 self._hear(
                     stream,
@@ -1201,11 +1206,13 @@ class Ears:
                 pre.clear()
                 continue
             level = float(np.sqrt(np.mean(chunk.astype(np.float32) ** 2)))
-            follow = (
-                not mouth.speaking
-                and time.time() - mouth.last_spoke < s["follow_up_s"]
-                and self.app.conversing
-            )
+            # NOVA: the conversation window is held, not restarted, while NOVA is
+            # speaking. It used to be counted from NOVA's last sentence, so a long
+            # answer closed the window it had just been given.
+            now = time.time()
+            if mouth.speaking:
+                self.window.hold(now)
+            follow = self.window.is_open(now) and not mouth.speaking
             # While Ultron talks (and for the room's echo just after) its own voice reaches the
             # mic, so only a much louder voice counts.
             echoing = mouth.speaking or time.time() - mouth.last_spoke < 0.6
@@ -1245,6 +1252,7 @@ class Ears:
                 heard = self.burst_text(wake, audio)
                 if _WAKE_ANY.search(heard) and voice_id.is_owner(audio):
                     mouth.stop()
+                    self.window.start(time.time())
                     self.app.set_state("hearing")
                     self._hear(stream, stt, frames, noise, wake_word=True)
                 elif (
@@ -1257,11 +1265,13 @@ class Ears:
                     # You talked over Ultron: stop and listen, no wake word needed.
                     log.info("Barge-in")
                     mouth.stop()
+                    self.window.start(time.time())
                     self.app.set_state("hearing")
                     self._hear(stream, stt, frames, noise, wake_word=False)
             else:
                 pre.append(chunk)
                 noise = noise * 0.98 + level * 0.02 if not mouth.speaking else noise
+                self.app.conversing = self.window.is_open(now)
                 self.app.set_state(
                     "speaking" if mouth.speaking else "follow" if follow else "idle"
                 )
@@ -1274,30 +1284,32 @@ class Ears:
         noise,
         wake_word: bool,
         until=None,
-        max_seconds: float = 20,
+        max_seconds: float = 60,
         skip_owner: bool = False,
     ) -> None:
         s = self.app.s
-        start = last_voice = time.time()
-        voiced = bool(frames)
-        while time.time() - start < max_seconds:
+        # NOVA: one rule for "he has stopped talking", shared with the tests, so a
+        # pause for thought is not the end of the sentence and a real stop is.
+        ender = EndOfSpeech(pause_s=s["pause_s"], max_s=max_seconds)
+        ender.start(time.time())
+        ender.voiced = bool(frames)
+        threshold = max(noise * 2.5, 400)
+        while time.time() - ender.started < max_seconds:
             chunk = stream.read(CHUNK)[0][:, 0]
             frames.append(chunk)
             # Push-to-talk: the key coming up ends the recording here, so nothing
             # of the silence after he stops is sent, and the answer starts at once.
             if until is not None and not until():
                 break
-            if float(np.sqrt(np.mean(chunk.astype(np.float32) ** 2))) > max(
-                noise * 2.5, 400
-            ):
-                last_voice, voiced = time.time(), True
-            if voiced and time.time() - last_voice > s["pause_s"]:
+            level = float(np.sqrt(np.mean(chunk.astype(np.float32) ** 2)))
+            state = ender.heard(level, threshold, time.time())
+            if state == "done":
                 break
-            if not voiced and time.time() - start > 5:
+            if state == "nothing":
                 self.app.set_state("idle")
                 if wake_word:
                     self.app.mouth.say(f"Yes, {HONORIFIC}?")
-                    self.app.conversing = True
+                    self.window.start(time.time())
                 return
         audio = np.concatenate(frames).astype(np.float32) / 32768.0
         self.app.set_state("thinking")
@@ -1336,8 +1348,10 @@ class Ears:
         if _STOP.match(text):
             self.app.mouth.stop()
             self.app.conversing = False
+            self.window.close()
             return
         self.app.conversing = True
+        self.window.extend(time.time())
         threading.Thread(target=self.app.brain.ask, args=(text,), daemon=True).start()
 
 
