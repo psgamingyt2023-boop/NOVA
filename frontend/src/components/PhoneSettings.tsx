@@ -13,7 +13,7 @@ import { UpdateRow, type UpdateState } from './PhoneUpdate';
  * Settings on the phone, laid out like Android's own: a short menu with the current value under
  * each name, every topic on its own page, and "About and help" last. The PC keeps its drawer.
  */
-export type SettingsPage = 'menu' | 'ai' | 'gemma' | 'other' | 'pc' | 'voice' | 'talk' | 'look' | 'support' | 'about' | 'help' | 'notes';
+export type SettingsPage = 'menu' | 'ai' | 'gemma' | 'other' | 'pc' | 'voice' | 'talk' | 'look' | 'about' | 'help' | 'notes';
 const PARENT: Partial<Record<SettingsPage, SettingsPage>> = { gemma: 'ai', other: 'ai', help: 'about', notes: 'about' };
 /** Where "back" goes; null closes Settings. */
 export const pageBefore = (page: SettingsPage): SettingsPage | null => (page === 'menu' ? null : PARENT[page] ?? 'menu');
@@ -27,7 +27,6 @@ const TITLES: Record<SettingsPage, string> = {
   voice: 'Voice and language',
   talk: 'Conversation',
   look: 'Look and theme',
-  support: 'Support NOVA',
   about: 'About and help',
   help: 'What you can say',
   notes: 'What’s new',

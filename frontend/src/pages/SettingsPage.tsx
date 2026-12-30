@@ -24,6 +24,13 @@ import {
 } from 'lucide-react';
 import { useAppStore, type ThemeMode } from '../lib/store';
 import { authHeaders } from '../lib/api';
+import {
+  actionVerb,
+  actionWhen,
+  fetchAutonomyActions,
+  undoAutonomyAction,
+  type AutonomyAction,
+} from '../lib/autonomy';
 import { deviceTimeZone, listTimeZones, resolveTimeZone, utcOffsetLabel } from '../lib/timezone';
 import {
   checkHealth,
@@ -371,6 +378,31 @@ export function SettingsPage() {
   } | null>(null);
   const [aiTest, setAiTest] = useState<{ ok: boolean; answer: string; model: string; error: string } | null>(null);
   const [aiMsg, setAiMsg] = useState('');
+  // NOVA: the action log. Read when the screen opens, and after every undo.
+  const [autonomyLog, setAutonomyLog] = useState<
+    { state: 'loading' } | { state: 'ready'; actions: AutonomyAction[] } | { state: 'error'; message: string }
+  >({ state: 'loading' });
+  const [undoingId, setUndoingId] = useState<string | null>(null);
+  const loadAutonomyLog = useCallback(() => {
+    fetchAutonomyActions(20)
+      .then((actions) => setAutonomyLog({ state: 'ready', actions }))
+      .catch((err: unknown) => setAutonomyLog({ state: 'error', message: err instanceof Error ? err.message : 'Could not read the action log' }));
+  }, []);
+  const onUndo = useCallback(
+    async (id: string) => {
+      setUndoingId(id);
+      try {
+        await undoAutonomyAction(id);
+      } catch (err) {
+        setAutonomyLog({ state: 'error', message: err instanceof Error ? err.message : 'Undo failed' });
+        setUndoingId(null);
+        return;
+      }
+      setUndoingId(null);
+      loadAutonomyLog();
+    },
+    [loadAutonomyLog],
+  );
   const [voice, setVoice] = useState<{ has_print: boolean; enabled: boolean; active: boolean } | null>(null);
   const [voiceMsg, setVoiceMsg] = useState('');
   const [mic, setMic] = useState<{ tested: boolean; peak: number; device: string; heard: boolean } | null>(null);
@@ -493,6 +525,7 @@ export function SettingsPage() {
     loadUpdate();
     loadMic();
     loadJobs();
+    loadAutonomyLog();
     // NOVA: the last check is worth seeing without pressing anything; "not run yet" is
     // information too, and an empty box read as a broken section.
     loadPcReport();
@@ -908,6 +941,64 @@ export function SettingsPage() {
                 ))}
               </div>
             </SettingRow>
+            <div className="py-3">
+              <div className="text-sm" style={{ color: 'var(--color-text)' }}>What it has done on its own</div>
+              <div className="text-xs mt-0.5 break-words" style={{ color: 'var(--color-text-tertiary)' }}>
+                Every action lands here with the exact path, address or app. Where it can be taken back, Undo puts things as they were.
+              </div>
+              <div
+                className="rounded-lg overflow-hidden mt-2"
+                style={{ background: 'var(--color-bg-secondary)', border: '1px solid var(--color-border)' }}
+              >
+                {autonomyLog.state === 'error' ? (
+                  <div className="px-2.5 py-2 text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
+                    {autonomyLog.message}
+                  </div>
+                ) : autonomyLog.state !== 'ready' ? (
+                  <div className="px-2.5 py-2 text-xs" style={{ color: 'var(--color-text-tertiary)' }}>Reading the log...</div>
+                ) : autonomyLog.actions.length === 0 ? (
+                  <div className="px-2.5 py-2 text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
+                    Nothing yet. It has not done anything on its own.
+                  </div>
+                ) : (
+                  autonomyLog.actions.map((action, i) => (
+                    <div
+                      key={action.id}
+                      className="flex items-center gap-2 px-2.5 py-1.5 text-xs"
+                      style={{ borderTop: i ? '1px solid var(--color-border)' : 'none' }}
+                    >
+                      <span className="text-[10px] whitespace-nowrap tabular-nums" style={{ color: 'var(--color-text-tertiary)' }}>
+                        {actionWhen(action.ts)}
+                      </span>
+                      <span className="whitespace-nowrap" style={{ color: 'var(--color-text-secondary)' }}>{actionVerb(action.kind)}</span>
+                      <span
+                        className="font-mono text-[11px] break-all"
+                        style={{ color: 'var(--color-text)' }}
+                      >
+                        {action.target}
+                      </span>
+                      {action.undone_at ? (
+                        <span className="ml-auto whitespace-nowrap text-[10px]" style={{ color: 'var(--color-text-tertiary)' }}>undone</span>
+                      ) : action.undoable ? (
+                        <button
+                          type="button"
+                          onClick={() => onUndo(action.id)}
+                          disabled={undoingId === action.id}
+                          className="ml-auto whitespace-nowrap text-[10px] underline cursor-pointer disabled:opacity-50"
+                          style={{ color: 'var(--color-accent)' }}
+                        >
+                          {undoingId === action.id ? 'Undoing...' : 'Undo'}
+                        </button>
+                      ) : (
+                        <span className="ml-auto whitespace-nowrap text-[10px]" style={{ color: 'var(--color-text-tertiary)' }}>
+                          cannot be undone
+                        </span>
+                      )}
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
           </Section>
 
           {/* Connection */}
