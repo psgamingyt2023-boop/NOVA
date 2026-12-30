@@ -9,6 +9,7 @@ from ultron.autonomy.approvals import ApprovalStore
 from ultron.autonomy.jobs import ReadJob
 from ultron.autonomy.log import ActionLog, ActionLogError, UndoRefused
 from ultron.autonomy.selfcheck import run_gate_selfcheck
+from ultron.autonomy.scheduler import Scheduler
 from ultron.autonomy.settings import AutonomySettings, is_credential_path
 
 __all__ = [
@@ -19,6 +20,7 @@ __all__ = [
     "AutonomySettings",
     "ReadJob",
     "Refused",
+    "Scheduler",
     "UndoRefused",
     "is_credential_path",
     "run_gate_selfcheck",
