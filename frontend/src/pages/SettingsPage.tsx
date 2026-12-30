@@ -28,6 +28,9 @@ import {
   actionVerb,
   actionWhen,
   fetchAutonomyActions,
+  fetchAutonomySettings,
+  runGateSelfcheck,
+  saveAutonomySettings,
   undoAutonomyAction,
   type AutonomyAction,
 } from '../lib/autonomy';
@@ -383,6 +386,13 @@ export function SettingsPage() {
     { state: 'loading' } | { state: 'ready'; actions: AutonomyAction[] } | { state: 'error'; message: string }
   >({ state: 'loading' });
   const [undoingId, setUndoingId] = useState<string | null>(null);
+  // NOVA: the switch is not a local preference. It lives in the server's
+  // settings file, and turning it on runs the gate check on this PC first.
+  const [gateLine, setGateLine] = useState<{ state: 'idle' | 'checking' | 'ok' | 'failed'; text: string }>({
+    state: 'idle',
+    text: '',
+  });
+  const [autonomyError, setAutonomyError] = useState('');
   const loadAutonomyLog = useCallback(() => {
     fetchAutonomyActions(20)
       .then((actions) => setAutonomyLog({ state: 'ready', actions }))
@@ -407,6 +417,65 @@ export function SettingsPage() {
   const [voiceMsg, setVoiceMsg] = useState('');
   const [mic, setMic] = useState<{ tested: boolean; peak: number; device: string; heard: boolean } | null>(null);
   const [micMsg, setMicMsg] = useState('');
+
+  const loadAutonomySettings = useCallback(() => {
+    fetchAutonomySettings()
+      .then((remote) =>
+        updateSettings({
+          autonomyEnabled: remote.enabled,
+          autonomyMode: remote.mode === 'allowed' ? 'allowed' : 'ask',
+          autonomyFolders: remote.folders,
+        }),
+      )
+      .catch(() => {
+        /* an older server without the endpoint keeps the stored defaults */
+      });
+  }, [updateSettings]);
+
+  const onAutonomyToggle = useCallback(async () => {
+    const next = !settings.autonomyEnabled;
+    setAutonomyError('');
+    try {
+      const saved = await saveAutonomySettings({ enabled: next });
+      updateSettings({ autonomyEnabled: saved.enabled });
+    } catch (err) {
+      setAutonomyError(err instanceof Error ? err.message : 'Could not save the switch');
+      return;
+    }
+    if (!next) {
+      setGateLine({ state: 'idle', text: '' });
+      return;
+    }
+    setGateLine({ state: 'checking', text: 'Checking the gate on this PC before it may run...' });
+    try {
+      const report = await runGateSelfcheck();
+      if (report.ok) {
+        setGateLine({ state: 'ok', text: report.line });
+      } else {
+        setGateLine({ state: 'failed', text: report.line });
+        updateSettings({ autonomyEnabled: false });
+      }
+    } catch (err) {
+      setGateLine({
+        state: 'failed',
+        text: `The gate check could not run, so the switch stays off: ${err instanceof Error ? err.message : 'unknown error'}`,
+      });
+      updateSettings({ autonomyEnabled: false });
+    }
+  }, [settings.autonomyEnabled, updateSettings]);
+
+  const onAutonomyMode = useCallback(
+    async (mode: 'ask' | 'allowed') => {
+      setAutonomyError('');
+      try {
+        const saved = await saveAutonomySettings({ mode });
+        updateSettings({ autonomyMode: saved.mode === 'allowed' ? 'allowed' : 'ask' });
+      } catch (err) {
+        setAutonomyError(err instanceof Error ? err.message : 'Could not save the mode');
+      }
+    },
+    [updateSettings],
+  );
 
   const loadMic = useCallback(() => {
     fetch('/v1/ultron/voice/mic-test')
@@ -526,6 +595,7 @@ export function SettingsPage() {
     loadMic();
     loadJobs();
     loadAutonomyLog();
+    loadAutonomySettings();
     // NOVA: the last check is worth seeing without pressing anything; "not run yet" is
     // information too, and an empty box read as a broken section.
     loadPcReport();
@@ -849,7 +919,7 @@ export function SettingsPage() {
                 role="switch"
                 aria-checked={settings.autonomyEnabled}
                 aria-label="Let NOVA work while I am away"
-                onClick={() => { updateSettings({ autonomyEnabled: !settings.autonomyEnabled }); showSaved(); }}
+                onClick={() => { void onAutonomyToggle(); }}
                 className="cursor-pointer rounded-full transition-colors"
                 style={{
                   width: 44,
@@ -888,9 +958,9 @@ export function SettingsPage() {
                     return (
                       <button
                         key={value}
-                        onClick={() => { updateSettings({ autonomyMode: value }); showSaved(); }}
+                        onClick={() => { void onAutonomyMode(value); }}
                         aria-pressed={chosen}
-                        className="px-3 py-1.5 rounded-md text-xs font-medium transition-colors flex items-center gap-1.5 cursor-pointer"
+                        className="px-3 py-1.5 rounded-md text-xs font-medium transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
                         style={{
                           background: chosen ? 'var(--color-surface)' : 'transparent',
                           color: chosen ? 'var(--color-text)' : 'var(--color-text-tertiary)',
@@ -923,7 +993,7 @@ export function SettingsPage() {
             >
               <div
                 className="rounded-lg overflow-hidden"
-                style={{ background: 'var(--color-bg-secondary)', border: '1px solid var(--color-border)', minWidth: 190 }}
+                style={{ background: 'var(--color-bg-secondary)', border: '1px solid var(--color-border)', minWidth: 250 }}
               >
                 {settings.autonomyFolders.map((folder, i) => (
                   <div
@@ -934,13 +1004,25 @@ export function SettingsPage() {
                       color: 'var(--color-text-secondary)',
                     }}
                   >
-                    <Folder size={12} style={{ color: 'var(--color-text-tertiary)' }} />
-                    <span>{folder}</span>
-                    <span className="ml-auto text-[10px]" style={{ color: 'var(--color-text-tertiary)' }}>read only</span>
+                    <Folder size={12} style={{ color: 'var(--color-text-tertiary)', flex: 'none' }} />
+                    <span className="truncate" title={folder}>{folder}</span>
+                    <span className="ml-auto whitespace-nowrap text-[10px]" style={{ color: 'var(--color-text-tertiary)' }}>read only</span>
                   </div>
                 ))}
               </div>
             </SettingRow>
+            {(gateLine.text || autonomyError) && (
+              <div
+                className="mb-3 rounded-lg px-2.5 py-2 text-xs"
+                style={{
+                  background: 'var(--color-bg-secondary)',
+                  border: '1px solid var(--color-border)',
+                  color: gateLine.state === 'failed' || autonomyError ? 'var(--color-error)' : 'var(--color-text-secondary)',
+                }}
+              >
+                {autonomyError || gateLine.text}
+              </div>
+            )}
             <div className="py-3">
               <div className="text-sm" style={{ color: 'var(--color-text)' }}>What it has done on its own</div>
               <div className="text-xs mt-0.5 break-words" style={{ color: 'var(--color-text-tertiary)' }}>

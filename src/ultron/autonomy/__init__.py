@@ -7,6 +7,7 @@ does escapes the rules written down in docs/AUTONOMY_FLOOR.md.
 from ultron.autonomy.actions import AutonomyActions, Refused
 from ultron.autonomy.approvals import ApprovalStore
 from ultron.autonomy.log import ActionLog, ActionLogError, UndoRefused
+from ultron.autonomy.selfcheck import run_gate_selfcheck
 from ultron.autonomy.settings import AutonomySettings, is_credential_path
 
 __all__ = [
@@ -18,4 +19,5 @@ __all__ = [
     "Refused",
     "UndoRefused",
     "is_credential_path",
+    "run_gate_selfcheck",
 ]

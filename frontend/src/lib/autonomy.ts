@@ -77,3 +77,93 @@ export async function undoAutonomyAction(id: string): Promise<string> {
   const data = (await res.json()) as { outcome?: string };
   return data.outcome || 'undone';
 }
+
+// --------------------------------------------------------------- the settings
+
+export interface AutonomySettingsState {
+  enabled: boolean;
+  mode: 'ask' | 'allowed';
+  folders: string[];
+  quiet_only?: boolean;
+  scheduled_counts_as_unattended?: boolean;
+}
+
+export async function fetchAutonomySettings(): Promise<AutonomySettingsState> {
+  const res = await apiFetch('/v1/autonomy/settings');
+  if (!res.ok) throw new Error(`Could not read the autonomy settings (HTTP ${res.status})`);
+  return (await res.json()) as AutonomySettingsState;
+}
+
+export async function saveAutonomySettings(patch: Partial<AutonomySettingsState>): Promise<AutonomySettingsState> {
+  const res = await apiFetch('/v1/autonomy/settings', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(patch),
+  });
+  if (!res.ok) {
+    const detail = await res.json().catch(() => null);
+    throw new Error(detail?.detail || `Could not save the autonomy settings (HTTP ${res.status})`);
+  }
+  return (await res.json()) as AutonomySettingsState;
+}
+
+// ------------------------------------------------------------- the cards
+
+export interface ApprovalCard {
+  id: string;
+  ts: string;
+  expires_at: string;
+  kind: string;
+  target: string;
+  summary: string;
+  reason: string;
+  seconds_left: number;
+}
+
+export async function fetchApprovals(): Promise<ApprovalCard[]> {
+  const res = await apiFetch('/v1/autonomy/approvals');
+  if (!res.ok) throw new Error(`Could not read the approval cards (HTTP ${res.status})`);
+  const data = (await res.json()) as { approvals?: ApprovalCard[] };
+  return data.approvals ?? [];
+}
+
+export async function decideApproval(id: string, decision: 'allow' | 'deny'): Promise<void> {
+  const res = await apiFetch(`/v1/autonomy/approvals/${encodeURIComponent(id)}/decision`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ decision }),
+  });
+  if (!res.ok) {
+    const detail = await res.json().catch(() => null);
+    throw new Error(detail?.detail || `That answer was not saved (HTTP ${res.status})`);
+  }
+}
+
+/** "9:41" from a count of seconds, for the ten-minute clock on a card. */
+export function clockLeft(seconds: number): string {
+  const safe = Math.max(0, Math.floor(seconds));
+  return `${Math.floor(safe / 60)}:${String(safe % 60).padStart(2, '0')}`;
+}
+
+// ------------------------------------------------------------ the gate check
+
+export interface GateCheck {
+  name: string;
+  refused: boolean;
+  reason: string;
+  expected: string;
+}
+
+export interface GateReport {
+  ok: boolean;
+  checks: GateCheck[];
+  link_kind: string;
+  switch_turned_off: boolean;
+  line: string;
+}
+
+export async function runGateSelfcheck(): Promise<GateReport> {
+  const res = await apiFetch('/v1/autonomy/selfcheck', { method: 'POST' });
+  if (!res.ok) throw new Error(`The gate check could not run (HTTP ${res.status})`);
+  return (await res.json()) as GateReport;
+}

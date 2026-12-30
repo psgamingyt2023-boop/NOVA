@@ -11,6 +11,7 @@ from pydantic import BaseModel
 
 from ultron.autonomy.approvals import ApprovalStore
 from ultron.autonomy.log import ActionLog, ActionLogError, UndoRefused
+from ultron.autonomy.selfcheck import run_gate_selfcheck
 from ultron.autonomy.settings import AutonomySettings
 
 
@@ -56,6 +57,11 @@ def create_autonomy_router(log: ActionLog | None = None) -> APIRouter:
         except ActionLogError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         return {"enabled": current["enabled"], "mode": current["mode"], "folders": current["folders"]}
+
+    @router.post("/selfcheck")
+    def selfcheck() -> dict:
+        """Prove the gate on this PC. A failure turns the switch back off."""
+        return run_gate_selfcheck(settings)
 
     @router.get("/approvals")
     def list_approvals() -> dict:
