@@ -40,7 +40,7 @@ UNDO = "undo"
 
 #: Action kinds. A read is the only one that can never be taken back, because
 #: nothing was changed to change back.
-KINDS = ("read", "write", "delete", "open")
+KINDS = ("read", "write", "delete", "open", "outward")
 
 
 class ActionLogError(Exception):

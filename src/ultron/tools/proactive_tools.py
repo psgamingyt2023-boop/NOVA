@@ -309,6 +309,26 @@ class RecordDecisionTool(BaseTool):
         new_status = STATUS_APPROVED if approved else STATUS_DENIED
         store.update_status(action_id, new_status)
 
+        # NOVA: his answer here is a card in the autonomy store too, naming the
+        # exact recipient or item. Without that, execution refuses - the old
+        # store's status is a queue position, not permission.
+        try:
+            from ultron.autonomy.outward import OUTWARD_ACTIONS, default_gate
+
+            if action.action_type in OUTWARD_ACTIONS:
+                gate = default_gate()
+                card = gate.ask(
+                    action.action_type,
+                    action.payload,
+                    summary=action.description,
+                    reason="you approved this from the proactive queue",
+                )
+                gate.approvals.decide(card["id"], "allow" if approved else "deny")
+        except Exception:
+            # A missing or damaged autonomy store must not silently authorise
+            # anything; the execution path refuses on its own in that case.
+            pass
+
         if remember:
             decision = DECISION_ALWAYS_APPROVE if approved else DECISION_ALWAYS_DENY
             store.set_permission(
@@ -412,32 +432,34 @@ class ExecutePendingActionsTool(BaseTool):
         )
 
     def _run_action(self, action: PendingAction) -> Tuple[bool, str]:
-        if self._executor_fn is not None:
-            try:
-                return self._executor_fn(action)
-            except Exception as exc:
-                return False, str(exc)
+        """Every outward action goes through the autonomy gate. NOVA: no exceptions.
 
-        # Built-in dispatcher — extend as connectors grow
+        The old SQLite store still queues proposals and still records his answer,
+        but it no longer grants the right to execute. That right lives in the
+        autonomy approval store, which expires in ten minutes and is single use.
+        """
         payload = action.payload
         atype = action.action_type
 
-        try:
-            if atype == "email_delete":
-                return _exec_email_delete(payload)
-            if atype == "email_archive":
-                return _exec_email_archive(payload)
-            if atype == "sms_send":
-                return _exec_sms_send(payload)
-            if atype == "sms_draft_reply":
-                return _exec_sms_draft_reply(payload)
-            if atype == "calendar_decline":
-                return _exec_calendar_decline(payload)
-            if atype == "calendar_accept":
-                return _exec_calendar_accept(payload)
+        builtin = {
+            "email_delete": _exec_email_delete,
+            "email_archive": _exec_email_archive,
+            "sms_send": _exec_sms_send,
+            "sms_draft_reply": _exec_sms_draft_reply,
+            "calendar_decline": _exec_calendar_decline,
+            "calendar_accept": _exec_calendar_accept,
+        }
+        runner = self._executor_fn or builtin.get(atype)
+        if runner is None:
             return False, f"No executor registered for action_type '{atype}'"
-        except Exception as exc:
-            return False, str(exc)
+
+        gate = self._outward_gate()
+        return gate.execute(atype, payload, lambda: runner(action) if self._executor_fn is not None else runner(payload))
+
+    def _outward_gate(self):
+        from ultron.autonomy.outward import default_gate
+
+        return default_gate()
 
 
 # ---------------------------------------------------------------------------
