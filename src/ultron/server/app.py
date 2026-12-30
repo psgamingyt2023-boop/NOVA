@@ -541,6 +541,11 @@ def create_app(
     autonomy_router = create_autonomy_router()
     app.include_router(autonomy_router)
     _start_autonomy_timer()
+    # NOVA: what this PC's NOVA actually is - version, port it bound, log folder and
+    # the last backend error line - so one screenshot answers "what went wrong".
+    from ultron.server.environment_routes import create_environment_router
+
+    app.include_router(create_environment_router())
     from ultron import ultron_voice
     from ultron.server import app_tracker, assistant_tools
     from ultron.server.ultron_brain import ultron_router

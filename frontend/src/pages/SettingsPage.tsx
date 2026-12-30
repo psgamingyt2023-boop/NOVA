@@ -24,6 +24,7 @@ import {
 } from 'lucide-react';
 import { useAppStore, type ThemeMode } from '../lib/store';
 import { authHeaders, getBase } from '../lib/api';
+import { fetchEnvironment, pagePort, type EnvironmentView } from '../lib/environment';
 import {
   addSchedule,
   deleteSchedule,
@@ -417,6 +418,32 @@ export function SettingsPage() {
   const [pcTest, setPcTest] = useState<{ ok: boolean; detail: string } | null>(null);
   const [proactive, setProactive] = useState<{ enabled: boolean; channel: string; can_enable: boolean } | null>(null);
   const [proactiveError, setProactiveError] = useState('');
+  // NOVA: what this PC's NOVA is, kept when it stops answering so the panel can say
+  // "not answering" with the last facts it had instead of going blank.
+  const [env, setEnv] = useState<EnvironmentView | null>(null);
+  const [envAt, setEnvAt] = useState(0);
+  const [envDown, setEnvDown] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    const tick = () => {
+      fetchEnvironment()
+        .then((view) => {
+          if (!alive) return;
+          setEnv(view);
+          setEnvAt(Date.now());
+          setEnvDown(false);
+        })
+        .catch(() => {
+          if (alive) setEnvDown(true);
+        });
+    };
+    tick();
+    const timer = setInterval(tick, 3000);
+    return () => {
+      alive = false;
+      clearInterval(timer);
+    };
+  }, []);
   const loadAutonomyLog = useCallback(() => {
     fetchAutonomyActions(20)
       .then((actions) => setAutonomyLog({ state: 'ready', actions }))
@@ -1753,6 +1780,85 @@ export function SettingsPage() {
 
           {/* NOVA: what works on this PC, asked and answered rather than guessed */}
           <Section title="This PC">
+            {/* NOVA: one screenshot that says which NOVA answered, on which port, from
+                which folder, and the last thing it wrote down when something went wrong. */}
+            <SettingRow
+              label="Backend"
+              description={
+                envDown
+                  ? `Not answering on port ${env?.port || pagePort()}.${envAt ? ` It last answered at ${new Date(envAt).toLocaleTimeString()}.` : ''}`
+                  : env
+                    ? `Answering on port ${env.port}, up ${env.uptime_s < 120 ? `${Math.max(0, Math.round(env.uptime_s))} s` : `${Math.round(env.uptime_s / 60)} min`}.`
+                    : 'Checking…'
+              }
+            >
+              <div className="flex items-center gap-2">
+                <span
+                  className="w-2 h-2 rounded-full"
+                  style={{ background: envDown ? 'var(--color-error)' : env ? 'var(--color-success)' : 'var(--color-text-tertiary)' }}
+                />
+                <span className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
+                  {envDown ? 'Not answering' : env ? 'Answering' : 'Checking…'}
+                </span>
+              </div>
+            </SettingRow>
+            <SettingRow label="Port" description="The port the backend bound. The page is served from the same one, so the two cannot disagree.">
+              <span className="text-xs font-mono" style={{ color: 'var(--color-text-secondary)' }}>
+                {env ? env.port : pagePort() || '—'}
+              </span>
+            </SettingRow>
+            <SettingRow
+              label="Version"
+              description={
+                env
+                  ? (envDown ? `Last answer at ${new Date(envAt).toLocaleTimeString()}. ` : '') +
+                    (env.desktop && env.desktop !== env.version
+                      ? `The backend is ${env.version} but the app that started it is ${env.desktop}.`
+                      : 'The backend and the app that started it agree on this build.')
+                  : 'Not answered yet.'
+              }
+            >
+              <span className="text-xs font-mono" style={{ color: 'var(--color-text-secondary)' }}>{env?.version || '—'}</span>
+            </SettingRow>
+            <SettingRow
+              label="Log folder"
+              description={env ? (envDown ? `Last answer at ${new Date(envAt).toLocaleTimeString()}. ` : '') + (env.log_files.length ? `Files here: ${env.log_files.map((f) => f.name).join(', ')}.` : 'No log files written yet.') : 'Not answered yet.'}
+            >
+              <span className="text-xs font-mono break-all" style={{ color: 'var(--color-text-secondary)', maxWidth: 380 }}>{env?.log_dir || '—'}</span>
+            </SettingRow>
+            <SettingRow
+              label="Last backend error"
+              description={
+                env?.last_error
+                  ? `${env.last_error.file}, ${new Date(env.last_error.at * 1000).toLocaleString()}.`
+                  : env
+                    ? 'Nothing in the last 64 KB of the logs NOVA writes.'
+                    : 'Not answered yet.'
+              }
+            >
+              {env?.last_error ? (
+                <button
+                  type="button"
+                  onClick={() => { navigator.clipboard?.writeText(env.last_error?.line || '').catch(() => undefined); }}
+                  className="text-xs px-2 py-0.5 rounded cursor-pointer"
+                  style={{ background: 'var(--color-bg-secondary)', color: 'var(--color-text)', border: '1px solid var(--color-border)' }}
+                >
+                  Copy
+                </button>
+              ) : (
+                <span className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>None</span>
+              )}
+            </SettingRow>
+            {env?.last_error && (
+              // NOVA: the line itself, full width. A stack line in the narrow right
+              // column wraps mid-token and reads like noise.
+              <div
+                className="mx-3 mb-3 px-2.5 py-2 rounded-lg text-[11px] font-mono break-all"
+                style={{ background: 'var(--color-bg-tertiary)', color: 'var(--color-error)' }}
+              >
+                {env.last_error.line}
+              </div>
+            )}
             <SettingRow
               label="Check this PC"
               description={
