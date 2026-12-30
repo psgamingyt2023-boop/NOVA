@@ -42,6 +42,10 @@ import {
 } from '../lib/autonomy';
 import { deviceTimeZone, listTimeZones, resolveTimeZone, utcOffsetLabel } from '../lib/timezone';
 import {
+  approveAction,
+  denyAction,
+  fetchPendingApprovals,
+  type PendingApproval,
   checkHealth,
   fetchSpeechHealth,
   fetchTtsHealth,
@@ -408,6 +412,8 @@ export function SettingsPage() {
   const [newScheduleFolder, setNewScheduleFolder] = useState('');
   const [newScheduleMinutes, setNewScheduleMinutes] = useState(60);
   const [scheduleError, setScheduleError] = useState('');
+  // NOVA: proposals the proactive agent queued for him, and his answer to each.
+  const [proposals, setProposals] = useState<PendingApproval[]>([]);
   const loadAutonomyLog = useCallback(() => {
     fetchAutonomyActions(20)
       .then((actions) => setAutonomyLog({ state: 'ready', actions }))
@@ -494,6 +500,12 @@ export function SettingsPage() {
     },
     [updateSettings],
   );
+
+  const loadProposals = useCallback(() => {
+    fetchPendingApprovals()
+      .then((rows) => setProposals(rows))
+      .catch(() => setProposals([]));
+  }, []);
 
   const loadSchedules = useCallback(() => {
     fetchSchedules()
@@ -626,6 +638,7 @@ export function SettingsPage() {
     loadAutonomyLog();
     loadAutonomySettings();
     loadSchedules();
+    loadProposals();
     // NOVA: the last check is worth seeing without pressing anything; "not run yet" is
     // information too, and an empty box read as a broken section.
     loadPcReport();
@@ -1061,6 +1074,47 @@ export function SettingsPage() {
                 {autonomyError || gateLine.text}
               </div>
             )}
+            <div className="py-3">
+              <div className="text-sm" style={{ color: 'var(--color-text)' }}>Proposals waiting for you</div>
+              <div className="text-xs mt-0.5" style={{ color: 'var(--color-text-tertiary)' }}>
+                Things the proactive agent wants to do. Nothing here has happened yet, and nothing sends without your answer.
+              </div>
+              <div className="rounded-lg overflow-hidden mt-2" style={{ background: 'var(--color-bg-secondary)', border: '1px solid var(--color-border)' }}>
+                {proposals.length === 0 ? (
+                  <div className="px-2.5 py-2 text-xs" style={{ color: 'var(--color-text-tertiary)' }}>Nothing waiting.</div>
+                ) : (
+                  proposals.map((proposal, i) => (
+                    <div key={proposal.id} className="px-2.5 py-2 text-xs" style={{ borderTop: i ? '1px solid var(--color-border)' : 'none' }}>
+                      <div className="flex items-center gap-2">
+                        <span style={{ color: 'var(--color-text)' }}>{proposal.description || proposal.action_type}</span>
+                        <span className="ml-auto whitespace-nowrap text-[10px]" style={{ color: 'var(--color-text-tertiary)' }}>{proposal.action_type}</span>
+                      </div>
+                      <div className="font-mono text-[10px] mt-1 break-all" style={{ color: 'var(--color-text-secondary)' }}>
+                        {JSON.stringify(proposal.payload)}
+                      </div>
+                      <div className="flex gap-2 mt-1.5">
+                        <button
+                          type="button"
+                          onClick={() => { void approveAction(proposal.id).then(loadProposals); }}
+                          className="px-2 py-0.5 rounded text-[11px] cursor-pointer"
+                          style={{ background: 'var(--color-accent)', color: 'var(--color-on-accent)' }}
+                        >
+                          Approve once
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => { void denyAction(proposal.id).then(loadProposals); }}
+                          className="px-2 py-0.5 rounded text-[11px] cursor-pointer"
+                          style={{ background: 'var(--color-surface)', color: 'var(--color-text)', border: '1px solid var(--color-border)' }}
+                        >
+                          No
+                        </button>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
             <div className="py-3">
               <div className="flex items-center gap-2">
                 <div className="text-sm" style={{ color: 'var(--color-text)' }}>Scheduled reads</div>

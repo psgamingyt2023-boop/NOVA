@@ -347,6 +347,37 @@ class RecordDecisionTool(BaseTool):
         )
 
 
+def record_decision(store: Any, action_id: str, approved: bool, *, remember: bool = False, notes: str = "") -> str:
+    """His answer, in one place: the queue status AND the card the gate looks for.
+
+    The UI route and the agent tool both call this. Two paths recording an answer
+    differently is how one of them ends up authorising something the other cannot
+    see.
+    """
+    action = store.get_action(action_id)
+    if action is None:
+        return f"Action not found: {action_id}"
+    store.update_status(action_id, STATUS_APPROVED if approved else STATUS_DENIED)
+    try:
+        from ultron.autonomy.outward import OUTWARD_ACTIONS, default_gate
+
+        if action.action_type in OUTWARD_ACTIONS:
+            gate = default_gate()
+            card = gate.ask(
+                action.action_type,
+                action.payload,
+                summary=action.description,
+                reason="you approved this from the proactive queue",
+            )
+            gate.approvals.decide(card["id"], "allow" if approved else "deny")
+    except Exception:  # noqa: BLE001 - a missing autonomy store must not authorise anything
+        pass
+    message = f"Action {action_id} {'approved' if approved else 'denied'}."
+    if remember:
+        message += " Remembered permissions are retired: each action needs its own card."
+    return message
+
+
 # ---------------------------------------------------------------------------
 # execute_pending_actions
 # ---------------------------------------------------------------------------
