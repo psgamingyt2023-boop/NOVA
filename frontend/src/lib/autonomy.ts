@@ -134,7 +134,16 @@ export async function fetchApprovals(): Promise<ApprovalCard[]> {
   return data.approvals ?? [];
 }
 
-export async function decideApproval(id: string, decision: 'allow' | 'deny'): Promise<void> {
+export interface ApprovalOutcome {
+  done: boolean;
+  detail: string;
+  target?: string;
+}
+
+export async function decideApproval(
+  id: string,
+  decision: 'allow' | 'deny',
+): Promise<{ outcome?: ApprovalOutcome | null }> {
   const res = await apiFetch(`/v1/autonomy/approvals/${encodeURIComponent(id)}/decision`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -144,6 +153,7 @@ export async function decideApproval(id: string, decision: 'allow' | 'deny'): Pr
     const detail = await res.json().catch(() => null);
     throw new Error(detail?.detail || `That answer was not saved (HTTP ${res.status})`);
   }
+  return (await res.json().catch(() => ({}))) as { outcome?: ApprovalOutcome | null };
 }
 
 /** "9:41" from a count of seconds, for the ten-minute clock on a card. */

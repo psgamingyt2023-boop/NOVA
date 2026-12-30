@@ -14,7 +14,18 @@ const WHAT: Record<string, string> = {
   write: 'write this file',
   delete: 'delete this file',
   open: 'open this app',
+  // NOVA: the six things NOVA can do on the screen. Each one is its own card, and
+  // the card names the exact action: a different app, key or point is a new card.
+  open_app: 'open this app',
+  focus_window: 'bring this window to the front',
+  type_text: 'type this text',
+  press_keys: 'press these keys',
+  click_at: 'click at this point',
+  screenshot: 'take a screenshot',
 };
+
+/** Actions that happen on the screen, so the card does not say "while you are away". */
+const ON_SCREEN = new Set(['open_app', 'focus_window', 'type_text', 'press_keys', 'click_at', 'screenshot']);
 
 export function ApprovalCards() {
   const [cards, setCards] = useState<ApprovalCard[]>([]);
@@ -47,7 +58,7 @@ export function ApprovalCards() {
       setError('');
       const card = cards.find((c) => c.id === id);
       try {
-        await decideApproval(id, decision);
+        const answer = await decideApproval(id, decision);
         setCards((current) => current.filter((c) => c.id !== id));
         setRecent(
           card
@@ -56,6 +67,11 @@ export function ApprovalCards() {
               : `Said no: ${card.target}`
             : 'Answer saved',
         );
+        // A screen action runs as soon as it is allowed. If it could not be done,
+        // say why here rather than letting the card vanish as if it worked.
+        if (decision === 'allow' && answer?.outcome && answer.outcome.done === false) {
+          setError(answer.outcome.detail || 'That could not be done.');
+        }
       } catch (err) {
         setError(err instanceof Error ? err.message : 'That answer was not saved');
       } finally {
@@ -94,7 +110,8 @@ export function ApprovalCards() {
             <div className="flex items-center gap-2">
               <ShieldQuestion size={16} style={{ color: 'var(--color-accent)' }} />
               <span className="text-sm font-medium" style={{ color: 'var(--color-text)' }}>
-                NOVA wants to {WHAT[card.kind] ?? card.kind} while you are away
+                NOVA wants to {WHAT[card.kind] ?? card.kind}{' '}
+                {ON_SCREEN.has(card.kind) ? 'on your screen' : 'while you are away'}
               </span>
               <span className="ml-auto whitespace-nowrap text-[11px] tabular-nums" style={{ color: 'var(--color-text-tertiary)' }}>
                 {clockLeft(left)} left
@@ -135,7 +152,7 @@ export function ApprovalCards() {
                 No
               </button>
               <span className="ml-auto self-center text-[10px]" style={{ color: 'var(--color-text-tertiary)' }}>
-                once only, this exact path
+                {ON_SCREEN.has(card.kind) ? 'once only, this exact action' : 'once only, this exact path'}
               </span>
             </div>
           </div>

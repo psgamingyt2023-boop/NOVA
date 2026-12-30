@@ -6,9 +6,12 @@ the Settings screen and any future scheduler all go through the same code.
 
 from __future__ import annotations
 
+from typing import Any
+
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
+from ultron.autonomy.actions import PC_ACTIONS, AutonomyActions
 from ultron.autonomy.approvals import ApprovalStore
 from ultron.autonomy.control import CONTROL
 from ultron.autonomy.jobs import ReadJob
@@ -52,6 +55,15 @@ class Decision(BaseModel):
     decision: str
 
 
+class PcAsk(BaseModel):
+    """One screen action NOVA wants to do, with the arguments the card will name."""
+
+    kind: str
+    args: dict[str, Any] = {}
+    summary: str = ""
+    reason: str = ""
+
+
 def create_autonomy_router(log: ActionLog | None = None) -> APIRouter:
     """Build the autonomy router. Tests pass their own ActionLog."""
     router = APIRouter(prefix="/v1/autonomy", tags=["autonomy"])
@@ -81,6 +93,16 @@ def create_autonomy_router(log: ActionLog | None = None) -> APIRouter:
         except ActionLogError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         return {"enabled": current["enabled"], "mode": current["mode"], "folders": current["folders"]}
+
+    _actions_singleton: list[AutonomyActions] = []
+
+    def _actions() -> AutonomyActions:
+        """One action door per process: the same one the timer and the screen use."""
+        if not _actions_singleton:
+            _actions_singleton.append(
+                AutonomyActions(settings=settings, log=action_log, approvals=approvals)
+            )
+        return _actions_singleton[0]
 
     _scheduler_singleton: list[Scheduler] = []
 
@@ -224,7 +246,40 @@ def create_autonomy_router(log: ActionLog | None = None) -> APIRouter:
             approvals.decide(approval_id, body.decision)
         except ActionLogError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
-        return {"ok": True, "approval_id": approval_id, "decision": body.decision}
+        # NOVA: a screen action is carried by the card itself. Allowing it runs
+        # exactly what the card named, once, through the same door as everything
+        # else; a refusal comes back here in words he can read.
+        outcome = None
+        if body.decision == "allow":
+            try:
+                card = approvals.get(approval_id)
+            except ActionLogError:
+                card = {}
+            if card.get("kind") in PC_ACTIONS and isinstance(card.get("args"), dict):
+                try:
+                    outcome = _actions().pc_action(card["kind"], card["args"], approval_id=approval_id)
+                except ActionLogError as exc:
+                    outcome = {"done": False, "detail": str(exc)}
+        return {"ok": True, "approval_id": approval_id, "decision": body.decision, "outcome": outcome}
+
+    @router.get("/pc/actions")
+    def pc_action_list() -> dict:
+        """What NOVA can do on this screen, so the screen can offer exactly those."""
+        return {"actions": list(PC_ACTIONS)}
+
+    @router.post("/pc/ask")
+    def pc_ask(body: PcAsk) -> dict:
+        """Put a card in front of him for one screen action. Nothing runs until he allows it."""
+        try:
+            card = _actions().ask_for_pc(
+                body.kind,
+                body.args,
+                summary=body.summary,
+                reason=body.reason,
+            )
+        except ActionLogError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return {"approval": card}
 
     @router.get("/actions")
     def list_actions(limit: int = 50) -> dict:

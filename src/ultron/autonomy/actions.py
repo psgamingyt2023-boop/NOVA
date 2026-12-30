@@ -27,12 +27,20 @@ from typing import Any
 
 from ultron.autonomy.approvals import ApprovalStore
 from ultron.autonomy.log import ActionLog, ActionLogError
+from ultron.autonomy.pc import PcUnavailable, default_driver
 from ultron.autonomy.settings import (
     AutonomySettings,
     autonomous_run,
+    in_autonomous_run,
     is_credential_path,
+    now_stamp,
     scratch_dir,
 )
+
+#: What NOVA can do on the screen. Every one of these is card-only, every time:
+#: there is no mode, no allow-list and no remembered yes that lets one of them run
+#: without a card he answered for that exact action.
+PC_ACTIONS = ("open_app", "focus_window", "type_text", "press_keys", "click_at", "screenshot")
 
 
 class Refused(ActionLogError):
@@ -55,6 +63,8 @@ class AutonomyActions:
         self.log = log or ActionLog(self.settings.base)
         self.approvals = approvals or ApprovalStore(self.settings.base)
         self.scratch = scratch_dir(self.settings.base)
+        #: The machine NOVA is running on. Tests pass a recording driver.
+        self.driver = None
 
     # ------------------------------------------------------------------ helpers
 
@@ -107,6 +117,109 @@ class AutonomyActions:
         if card is None:
             raise self._refuse(kind, str(target), "this needs his approval on a card naming this exact path, and there is none")
         self.approvals.consume(card["id"])
+
+    # -------------------------------------------------------------- the screen
+
+    @staticmethod
+    def pc_target(kind: str, args: dict[str, Any]) -> str:
+        """The exact thing a card has to name, built from the action and its arguments."""
+        if kind == "open_app":
+            return f"app:{str(args.get('name', '')).strip()}"
+        if kind == "focus_window":
+            return f"window:{str(args.get('title', '')).strip()}"
+        if kind == "type_text":
+            return f"type:{str(args.get('text', ''))}"
+        if kind == "press_keys":
+            return f"keys:{str(args.get('combo', '')).strip().lower()}"
+        if kind == "click_at":
+            return f"click:{int(args.get('x', -1))},{int(args.get('y', -1))}"
+        if kind == "screenshot":
+            return "screenshot:this screen"
+        return f"{kind}:{args}"
+
+    def _check_pc_card(self, kind: str, target: str, approval_id: str | None) -> None:
+        """Card only. No mode gets around this, and no earlier yes is remembered.
+
+        Deliberately stricter than a write: a write can run in "allowed work only"
+        mode inside a named folder, and a card can be found by kind and target. A
+        screen action gets neither. It needs a card he answered, for this exact
+        action, and the card is spent by the one run.
+        """
+        if in_autonomous_run():
+            raise self._refuse(
+                kind,
+                target,
+                "NOVA cannot do this while it is working unattended: it needs you at the machine to allow it",
+            )
+        if not approval_id:
+            raise self._refuse(
+                kind,
+                target,
+                "this needs you to allow it on a card naming exactly this action, and there is no card",
+            )
+        try:
+            card = self.approvals.get(approval_id)
+        except ActionLogError as exc:
+            raise self._refuse(kind, target, "that card does not exist any more") from exc
+        if card.get("kind") != kind or card.get("target") != target:
+            raise self._refuse(kind, target, "that card was for a different action, and a card never carries over")
+        state = self.approvals.state(card)
+        if state != "allowed":
+            raise self._refuse(kind, target, f"that card is {state}, so it cannot be used")
+        self.approvals.consume(approval_id)
+
+    def ask_for_pc(self, kind: str, args: dict[str, Any], *, summary: str = "", reason: str = "") -> dict[str, Any]:
+        """Put a card in front of him for one screen action, with its arguments on it."""
+        if kind not in PC_ACTIONS:
+            raise self._refuse(kind, str(args)[:120], "no such action on this PC")
+        target = self.pc_target(kind, args)
+        if target.endswith(":") or target.endswith(":-1,-1"):
+            raise self._refuse(kind, target, "the card has to name what it would do")
+        return self.approvals.ask(kind, target, summary=summary, reason=reason, args=args)
+
+    def pc_action(
+        self, kind: str, args: dict[str, Any], *, approval_id: str | None = None
+    ) -> dict[str, Any]:
+        """Do one screen action, if a card for exactly this one is in his hand."""
+        if kind not in PC_ACTIONS:
+            raise self._refuse(kind, str(args)[:120], "no such action on this PC")
+        target = self.pc_target(kind, args)
+        # Deliberately no master-switch check here. The switch exists to stop NOVA
+        # working on its own; a screen action only ever happens because he pressed
+        # allow on a card naming it, and that press is the authority. The switch
+        # still keeps it out of every unattended run, through in_autonomous_run().
+        self._check_pc_card(kind, target, approval_id)
+        driver = self.driver or default_driver()
+        try:
+            if kind == "screenshot":
+                folder = self.scratch / "screens"
+                detail = driver.screenshot(folder / f"{now_stamp().replace(':', '')}-screen.png")
+            elif kind == "open_app":
+                detail = driver.open_app(str(args.get("name", "")))
+            elif kind == "focus_window":
+                detail = driver.focus_window(str(args.get("title", "")))
+            elif kind == "type_text":
+                detail = driver.type_text(str(args.get("text", "")))
+            elif kind == "press_keys":
+                detail = driver.press_keys(str(args.get("combo", "")))
+            else:
+                detail = driver.click_at(int(args.get("x", -1)), int(args.get("y", -1)))
+        except PcUnavailable as exc:
+            self.log.record_external(
+                "screen",
+                target,
+                summary=f"could not: {exc}",
+                why_not_undoable=str(exc),
+                refused=True,
+            )
+            raise Refused(str(exc)) from exc
+        self.log.record_external(
+            "screen",
+            target,
+            summary=detail,
+            why_not_undoable="what NOVA did on the screen cannot be undone",
+        )
+        return {"done": True, "detail": detail, "target": target}
 
     # ------------------------------------------------------------------ actions
 

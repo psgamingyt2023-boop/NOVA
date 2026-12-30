@@ -57,6 +57,7 @@ class ApprovalStore:
         *,
         summary: str = "",
         reason: str = "",
+        args: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Put a card in front of him. The target is the exact thing, never a summary."""
         if not target.strip():
@@ -71,6 +72,10 @@ class ApprovalStore:
             "summary": summary,
             "reason": reason,
         }
+        if args is not None:
+            # A screen action carries what it would do, so allowing the card can run
+            # exactly that and nothing else.
+            row["args"] = args
         return self._append(row)
 
     def decide(self, approval_id: str, decision: str) -> dict[str, Any]:
