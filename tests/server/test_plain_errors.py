@@ -109,8 +109,8 @@ def test_the_engine_switches_once_and_says_so(monkeypatch) -> None:
         [Message(role=Role.USER, content="hi")], model="bigcode/starcoder2-15b", max_tokens=5
     )
     assert calls == ["bigcode/starcoder2-15b", "nvidia/nemotron-3.5-lightning-30b-a3b"], "one switch, one retry"
-    assert data["_nova_switched_to"] == "nvidia/nemotron-3.5-lightning-30b-a3b"
-    assert "Switched to" in data["choices"][0]["message"]["content"]
+    assert data["switched_to"] == "nvidia/nemotron-3.5-lightning-30b-a3b"
+    assert data["content"].startswith("Switched to nvidia/nemotron-3.5-lightning-30b-a3b")
 
 
 def test_the_answer_is_pulled_out_and_the_reasoning_is_not() -> None:
