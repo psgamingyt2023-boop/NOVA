@@ -204,6 +204,18 @@ class FactStore(ABC):
     def list(self) -> List[Fact]:
         """Return all stored facts, oldest first."""
 
+    def forget(self, text: str) -> bool:
+        """Remove exactly the fact whose text is *text*. False if there is none.
+
+        NOVA: he has to be able to take back anything it holds about him, so this
+        matches the whole text and nothing else - never a prefix, never a guess.
+        """
+        raise NotImplementedError
+
+    def update(self, text: str, new_text: str) -> bool:
+        """Correct one fact in place. False if there is no fact with that text."""
+        raise NotImplementedError
+
     @abstractmethod
     def clear(self) -> int:
         """Remove all stored facts, returning the number removed."""
@@ -383,6 +395,35 @@ class LocalFactStore(FactStore):
         with self._lock:
             self._facts = self._load_shared()
             return list(self._facts)
+
+    def forget(self, text: str) -> bool:
+        wanted = (text or "").strip()
+        if not wanted:
+            return False
+        with self._lock, _cross_process_lock(self._lock_path()):
+            self._sync_from_disk_locked()
+            keep = [fact for fact in self._facts if fact.text != wanted]
+            if len(keep) == len(self._facts):
+                return False
+            self._facts = keep
+            self._flush()
+        return True
+
+    def update(self, text: str, new_text: str) -> bool:
+        wanted = (text or "").strip()
+        replacement = (new_text or "").strip()
+        if not wanted or not replacement:
+            return False
+        with self._lock, _cross_process_lock(self._lock_path()):
+            self._sync_from_disk_locked()
+            target = next((fact for fact in self._facts if fact.text == wanted), None)
+            if target is None:
+                return False
+            if any(fact.text == replacement and fact is not target for fact in self._facts):
+                return False  # it would duplicate another entry
+            target.text = replacement
+            self._flush()
+        return True
 
     def clear(self) -> int:
         with self._lock, _cross_process_lock(self._lock_path()):

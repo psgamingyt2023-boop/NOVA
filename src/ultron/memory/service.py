@@ -252,6 +252,14 @@ class MemoryService:
     def list_facts(self) -> List[Fact]:
         return self._store.list()
 
+    def forget_fact(self, text: str) -> bool:
+        """Take one entry back. False when there is nothing with that text."""
+        return bool(self._store.forget(text))
+
+    def update_fact(self, text: str, new_text: str) -> bool:
+        """Correct one entry in place."""
+        return bool(self._store.update(text, new_text))
+
     def clear_facts(self) -> int:
         return self._store.clear()
 

@@ -312,6 +312,46 @@ def memory_facts(request: Request):
     }
 
 
+class FactEdit(BaseModel):
+    """One entry he is correcting or taking back, named by its exact text."""
+
+    text: str
+    new_text: str = ""
+
+
+@memory_router.post("/facts/forget")
+def memory_forget_one(request: Request, body: FactEdit):
+    """Take back exactly one thing NOVA remembered. Never a guess, never a prefix."""
+    service = getattr(request.app.state, "memory_service", None)
+    if service is None:
+        raise HTTPException(status_code=409, detail="memory is not running")
+    try:
+        removed = service.forget_fact(body.text)
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+    if not removed:
+        raise HTTPException(status_code=404, detail="NOVA is not holding anything with that exact text")
+    return {"removed": 1, "text": body.text}
+
+
+@memory_router.post("/facts/update")
+def memory_update_one(request: Request, body: FactEdit):
+    """Correct one thing NOVA remembered, in place."""
+    service = getattr(request.app.state, "memory_service", None)
+    if service is None:
+        raise HTTPException(status_code=409, detail="memory is not running")
+    try:
+        changed = service.update_fact(body.text, body.new_text)
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+    if not changed:
+        raise HTTPException(
+            status_code=404,
+            detail="nothing with that exact text, or the new text is already remembered",
+        )
+    return {"updated": 1, "text": body.new_text}
+
+
 @memory_router.delete("/facts")
 def memory_forget(request: Request):
     """Forget everything. Returns how many facts were removed."""

@@ -423,6 +423,39 @@ export function SettingsPage() {
   const [env, setEnv] = useState<EnvironmentView | null>(null);
   const [envAt, setEnvAt] = useState(0);
   const [envDown, setEnvDown] = useState(false);
+  // NOVA: what it remembers about him, so he can read it, correct it and take it back.
+  const [facts, setFacts] = useState<{ text: string; created_at: number }[]>([]);
+  const [factDraft, setFactDraft] = useState<{ text: string; draft: string } | null>(null);
+  const [factError, setFactError] = useState('');
+  const loadFacts = useCallback(() => {
+    fetch(`${getBase()}/v1/memory/facts`, { headers: authHeaders() })
+      .then((r) => (r.ok ? r.json() : { facts: [] }))
+      .then((d: { facts?: { text: string; created_at: number }[] }) => setFacts(d.facts ?? []))
+      .catch(() => setFacts([]));
+  }, []);
+  useEffect(() => {
+    loadFacts();
+  }, [loadFacts]);
+  const factAction = useCallback(
+    (path: string, body: Record<string, string>) => {
+      setFactError('');
+      void fetch(`${getBase()}${path}`, {
+        method: 'POST',
+        headers: { ...authHeaders(), 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      })
+        .then(async (r) => {
+          if (!r.ok) {
+            const detail = await r.json().catch(() => null);
+            throw new Error(detail?.detail || `That did not work (HTTP ${r.status})`);
+          }
+          setFactDraft(null);
+          loadFacts();
+        })
+        .catch((err: unknown) => setFactError(err instanceof Error ? err.message : 'That did not work'));
+    },
+    [loadFacts],
+  );
   useEffect(() => {
     let alive = true;
     const tick = () => {
@@ -1772,6 +1805,74 @@ export function SettingsPage() {
                         and {j.steps.length - 8} more
                       </div>
                     )}
+                  </div>
+                )}
+              </div>
+            ))}
+          </Section>
+
+          {/* NOVA: the memory, in his hands: every entry readable, correctable and
+              deletable. An entry he cannot find is an entry he cannot correct. */}
+          <Section title="What NOVA remembers">
+            <SettingRow
+              label="Things it has learned about you"
+              description={
+                facts.length === 0
+                  ? 'Nothing yet. It only remembers what you tell it, and you can take any of it back here.'
+                  : `${facts.length} ${facts.length === 1 ? 'entry' : 'entries'}. Correct one or delete it, and it is gone from what NOVA knows.`
+              }
+            >
+              <span className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>{facts.length === 0 ? '' : 'shown newest first'}</span>
+            </SettingRow>
+            {factError && (
+              <div className="mx-3 mb-2 text-xs" style={{ color: 'var(--color-error)' }}>{factError}</div>
+            )}
+            {facts.map((fact) => (
+              <div key={fact.text} className="px-3 py-2" style={{ borderTop: '1px solid var(--color-border)' }}>
+                {factDraft?.text === fact.text ? (
+                  <div className="flex items-center gap-2">
+                    <input
+                      value={factDraft.draft}
+                      onChange={(e) => setFactDraft({ text: fact.text, draft: e.target.value })}
+                      className="flex-1 text-xs px-2 py-1 rounded-md outline-none"
+                      style={{ background: 'var(--color-bg-secondary)', color: 'var(--color-text)', border: '1px solid var(--color-border)' }}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => factAction('/v1/memory/facts/update', { text: fact.text, new_text: factDraft.draft })}
+                      className="text-xs px-2 py-1 rounded-md cursor-pointer"
+                      style={{ background: 'var(--color-accent)', color: 'var(--color-on-accent)' }}
+                    >
+                      Save
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setFactDraft(null)}
+                      className="text-xs px-2 py-1 rounded-md cursor-pointer"
+                      style={{ background: 'var(--color-bg-secondary)', color: 'var(--color-text)', border: '1px solid var(--color-border)' }}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                ) : (
+                  <div className="flex items-start gap-2">
+                    <span className="text-xs flex-1 break-words" style={{ color: 'var(--color-text)' }}>{fact.text}</span>
+                    <button
+                      type="button"
+                      onClick={() => setFactDraft({ text: fact.text, draft: fact.text })}
+                      className="text-[11px] px-2 py-0.5 rounded cursor-pointer"
+                      style={{ background: 'var(--color-bg-secondary)', color: 'var(--color-text)', border: '1px solid var(--color-border)' }}
+                    >
+                      Edit
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => factAction('/v1/memory/facts/forget', { text: fact.text })}
+                      className="text-[11px] px-2 py-0.5 rounded cursor-pointer"
+                      style={{ background: 'var(--color-bg-secondary)', color: 'var(--color-error)', border: '1px solid var(--color-border)' }}
+                    >
+                      Delete
+                    </button>
                   </div>
                 )}
               </div>
