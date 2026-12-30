@@ -7,14 +7,70 @@ the Settings screen and any future scheduler all go through the same code.
 from __future__ import annotations
 
 from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel
 
+from ultron.autonomy.approvals import ApprovalStore
 from ultron.autonomy.log import ActionLog, ActionLogError, UndoRefused
+from ultron.autonomy.settings import AutonomySettings
+
+
+class SettingsChange(BaseModel):
+    """A change from his tray or Settings screen."""
+
+    enabled: bool | None = None
+    mode: str | None = None
+    folders: list[str] | None = None
+
+
+class Decision(BaseModel):
+    """His answer to one card: allow or deny."""
+
+    decision: str
 
 
 def create_autonomy_router(log: ActionLog | None = None) -> APIRouter:
     """Build the autonomy router. Tests pass their own ActionLog."""
     router = APIRouter(prefix="/v1/autonomy", tags=["autonomy"])
     action_log = log or ActionLog()
+    settings = AutonomySettings(action_log.base)
+    approvals = ApprovalStore(action_log.base)
+
+    @router.get("/settings")
+    def read_settings() -> dict:
+        """What the switch, the mode and the folders are set to right now."""
+        current = settings.load()
+        return {
+            "enabled": current["enabled"],
+            "mode": current["mode"],
+            "folders": current["folders"],
+            "quiet_only": current["quiet_only"],
+            "scheduled_counts_as_unattended": current["scheduled_counts_as_unattended"],
+        }
+
+    @router.post("/settings")
+    def change_settings(body: SettingsChange) -> dict:
+        """Only he changes these, and the action layer refuses while it is running."""
+        changes = {k: v for k, v in body.model_dump().items() if v is not None}
+        try:
+            current = settings.set_by_user(**changes)
+        except ActionLogError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return {"enabled": current["enabled"], "mode": current["mode"], "folders": current["folders"]}
+
+    @router.get("/approvals")
+    def list_approvals() -> dict:
+        """Cards waiting for him. Each one names the exact thing it would do."""
+        cards = approvals.pending()
+        return {"count": len(cards), "approvals": cards}
+
+    @router.post("/approvals/{approval_id}/decision")
+    def decide(approval_id: str, body: Decision) -> dict:
+        """Allow once, or no. There is no third answer that carries forward."""
+        try:
+            approvals.decide(approval_id, body.decision)
+        except ActionLogError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return {"ok": True, "approval_id": approval_id, "decision": body.decision}
 
     @router.get("/actions")
     def list_actions(limit: int = 50) -> dict:

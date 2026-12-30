@@ -128,44 +128,81 @@ class AutonomySettings:
 
 # ----------------------------------------------------------------- credentials
 
-#: AUTONOMY_FLOOR.md §3. These stay unreadable even inside a folder he named.
+# AUTONOMY_FLOOR.md §3: these stay unreadable even inside a folder he named.
+#
+# The lists are deliberately generous. Refusing a harmless file costs him a
+# message; reading a secret costs him everything, so the rule is written to
+# over-refuse and to say plainly why.
+
+#: Any path with one of these as a directory, at any depth.
 CREDENTIAL_DIRS = {
-    ".ssh", ".aws", ".gnupg", ".kube", ".docker", ".password-store",
-    "1password", "bitwarden", "keepass", "lastpass", "dashlane",
-    "keychains", "wallets", "metamask", "exodus", "electrum",
-    "login data", "user data", "profiles", "cookies",
+    # keys and developer credentials
+    ".ssh", ".aws", ".azure", ".gnupg", ".kube", ".docker", ".password-store",
+    ".config", "gcloud", ".terraform.d", ".azure-cli",
+    # password managers and wallets
+    "1password", "bitwarden", "keepass", "lastpass", "dashlane", "nordpass",
+    "keychains", "keychain", "wallets", "metamask", "exodus", "electrum",
+    "atomic", "coinomi", "trust wallet",
+    # browser profile stores
+    "user data", "profiles", "login data", "cookies", "local storage",
+    # a browser's own folders
+    "google", "chrome", "chromium", "edge", "firefox", "mozilla",
+    "brave-browser", "brave software", "opera software", "opera", "vivaldi", "safari",
 }
 
+#: A file with one of these names, lowercased.
 CREDENTIAL_NAMES = {
-    ".env", ".npmrc", ".netrc", ".pgpass", ".git-credentials", ".htpasswd",
-    "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", "known_hosts",
-    "login data", "cookies", "local state", "web data", "key4.db", "logins.json",
-    "credentials", "credentials.json", "secrets.json", "wallet.dat",
-    "auth.json", "token.json", "session.json", "passwords.kdbx",
+    # environment and package-manager secrets
+    ".env", ".npmrc", ".netrc", ".pgpass", ".htpasswd", ".git-credentials",
+    ".my.cnf", ".boto", "pip.conf",
+    # keys
+    "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", "known_hosts", "authorized_keys",
+    "credentials", "credentials.json", "credentials.db", "application_default_credentials.json",
+    "access_tokens.db", "secrets.json", "secret.json", "auth.json", "token.json",
+    "session.json", "hosts.yml", "config.json",
+    # browser stores
+    "login data", "cookies", "cookies-journal", "local state", "web data",
+    "key4.db", "key3.db", "cert9.db", "logins.json", "signons.sqlite",
+    # password managers and wallets
+    "passwords.kdbx", "wallet.dat", "wallet", "keystore", "keystore.json",
+    "seeds.txt", "seed.txt", "seed", "mnemonic.txt",
 }
 
+#: A file ending like one of these.
 CREDENTIAL_SUFFIXES = {
-    ".pem", ".key", ".pfx", ".p12", ".keystore", ".jks", ".kdbx", ".wallet", ".ovpn",
+    ".pem", ".key", ".pfx", ".p12", ".keystore", ".jks", ".kdbx", ".kdb",
+    ".wallet", ".ovpn", ".ppk", ".asc", ".gpg", ".pgp", ".env",
 }
 
-#: A folder name that means "a browser lives here", so its profile is off limits.
-BROWSERS = {"chrome", "chromium", "google", "edge", "firefox", "mozilla", "brave-browser", "opera", "vivaldi", "safari"}
+
+def _looks_like_env(name: str) -> bool:
+    return name == ".env" or name.startswith(".env.") or name.endswith(".env")
 
 
 def is_credential_path(path: str | os.PathLike[str]) -> bool:
-    """Would reading this leak a secret? AUTONOMY_FLOOR.md §3, in code."""
-    parts = [p.lower() for p in Path(str(path)).parts]
-    name = parts[-1] if parts else ""
-    if name in CREDENTIAL_NAMES:
+    """Would reading this leak a secret? AUTONOMY_FLOOR.md §3, in code.
+
+    The path is resolved first, so a symlink or a junction inside a named folder
+    cannot point at ``.ssh`` and be judged by the name it was called. Every
+    directory component is checked, not only the filename, so a file two levels
+    down inside a browser profile is refused as well. Matching is lowercased, so
+    ``.SSH/ID_RSA`` is the same file as ``.ssh/id_rsa``.
+    """
+    try:
+        resolved = Path(str(path)).expanduser().resolve()
+    except OSError:  # pragma: no cover - unreadable parent
+        resolved = Path(str(path))
+    parts = [part.lower() for part in resolved.parts]
+    if not parts:
+        return False
+    name = parts[-1]
+    if name in CREDENTIAL_NAMES or _looks_like_env(name):
         return True
     if any(name.endswith(suffix) for suffix in CREDENTIAL_SUFFIXES):
         return True
+    # Any directory on the way down, not just the last one.
     if any(part in CREDENTIAL_DIRS for part in parts[:-1]):
         return True
-    # "User Data/Default/Login Data" and friends, whichever browser it is.
-    if "user data" in parts or "profile" in parts:
-        if any(part in BROWSERS for part in parts):
-            return True
     return False
 
 

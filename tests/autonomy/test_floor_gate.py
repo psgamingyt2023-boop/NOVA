@@ -92,7 +92,29 @@ def test_allowed_mode_reads_inside_the_folders_only(rig) -> None:
 
 @pytest.mark.parametrize(
     "relative",
-    [".env", ".ssh/id_rsa", "Cookies", "wallet.dat", "keys.pem", "Login Data"],
+    [
+        ".env",
+        ".env.local",
+        ".ssh/id_rsa",
+        ".aws/credentials",
+        ".azure/accessTokens.json",
+        ".config/gcloud/application_default_credentials.json",
+        ".git-credentials",
+        ".npmrc",
+        ".docker/config.json",
+        ".kube/config",
+        ".gnupg/secring.gpg",
+        "vault.kdbx",
+        "wallet.dat",
+        "seed.txt",
+        "keys.pem",
+        "Chrome/User Data/Default/Login Data",
+        "Chrome/User Data/Local State",
+        "Firefox/Profiles/abc.default/logins.json",
+        "Brave Software/Brave-Browser/User Data/Default/Cookies",
+        ".SSH/ID_RSA",
+        ".Env",
+    ],
 )
 def test_credentials_are_refused_even_inside_a_named_folder(rig, relative: str) -> None:
     settings, actions, docs = rig
@@ -149,3 +171,44 @@ def test_credential_detection_covers_the_floor_list() -> None:
         assert is_credential_path(path), path
     for path in ("/home/u/Documents/notes.txt", "/home/u/Desktop/budget.xlsx"):
         assert not is_credential_path(path), path
+
+
+def test_a_symlink_inside_documents_cannot_reach_ssh(rig, tmp_path) -> None:
+    """The path is judged after it is resolved, not by the name it was called."""
+    settings, actions, docs = rig
+    secret_dir = tmp_path / "elsewhere" / ".ssh"
+    secret_dir.mkdir(parents=True)
+    (secret_dir / "id_rsa").write_text("PRIVATE KEY\n", encoding="utf-8")
+    link = docs / "harmless-looking-folder"
+    link.symlink_to(secret_dir, target_is_directory=True)
+    settings.set_by_user(enabled=True, mode="allowed")
+
+    with pytest.raises(Refused) as caught:
+        actions.read_text(link / "id_rsa")
+    assert "credentials" in str(caught.value) or "outside the folders" in str(caught.value)
+
+
+def test_a_symlink_pointing_outside_the_named_folders_is_refused(rig, tmp_path) -> None:
+    settings, actions, docs = rig
+    outside = tmp_path / "outside" / "plain.txt"
+    outside.parent.mkdir()
+    outside.write_text("not his named folders\n", encoding="utf-8")
+    link = docs / "plain.txt"
+    link.symlink_to(outside)
+    settings.set_by_user(enabled=True, mode="allowed")
+
+    with pytest.raises(Refused, match="outside the folders"):
+        actions.read_text(link)
+
+
+def test_the_resolved_path_is_what_gets_logged(rig, tmp_path) -> None:
+    settings, actions, docs = rig
+    real = docs / "real.txt"
+    real.write_text("hello\n", encoding="utf-8")
+    link = docs / "alias.txt"
+    link.symlink_to(real)
+    settings.set_by_user(enabled=True, mode="allowed")
+
+    actions.read_text(link)
+    entry = actions.log.entries()[0]
+    assert entry["target"] == str(real.resolve())
