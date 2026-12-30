@@ -35,6 +35,14 @@ SetCompressorDictSize 64
 
 Section "NOVA (required)" SecMain
   SectionIn RO
+  ; NOVA: an upgrade lands on an app that is probably still running (the tray app
+  ; never closes itself). Windows will not overwrite a running .exe, so the copy
+  ; stops half way and the install is left half-replaced - which then looks like
+  ; "NOVA's server will not start". Stop both processes first, with the same two
+  ; lines the uninstall section already uses.
+  nsExec::Exec 'taskkill /IM NOVA.exe /F'
+  nsExec::Exec 'taskkill /IM nova-server.exe /F'
+  Sleep 900
   SetOutPath "$INSTDIR"
   ; The windowed app and everything it needs beside it.
   File /r "..\stage\app\*.*"

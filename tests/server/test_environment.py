@@ -9,7 +9,8 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from ultron.server.environment_routes import _last_error, create_environment_router
+from ultron import diagnostics
+from ultron.server.environment_routes import create_environment_router
 
 
 @pytest.fixture()
@@ -54,7 +55,7 @@ def test_a_newer_log_wins_over_an_older_one(home: Path) -> None:
     os.utime(older, (1_700_000_000, 1_700_000_000))
     os.utime(newer, (1_800_000_000, 1_800_000_000))
 
-    assert _last_error(home)["line"] == "Error: the second failure"
+    assert diagnostics.last_error(home)["line"] == "Error: the second failure"
 
 
 def test_no_logs_means_no_error_line_rather_than_an_invented_one(home: Path) -> None:

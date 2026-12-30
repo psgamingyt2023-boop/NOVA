@@ -626,6 +626,97 @@ def _services_tail(lines: int = 12) -> str:
     return "\n".join(text.strip().splitlines()[-lines:])
 
 
+def write_environment_page(problems: list[str] | None = None, port: int | None = None) -> Path:
+    """Write what NOVA knows about this PC to a plain page, and return its path.
+
+    NOVA: this exists for the one failure where he sees nothing at all - the
+    backend never comes up, so there is no Settings page to open and no panel to
+    read. No scripts and no assets: it has to render on a machine where nothing
+    else did.
+    """
+    from html import escape
+
+    from ultron import diagnostics
+
+    if port is None:
+        try:
+            port = int(API.rsplit(":", 1)[1])
+        except (IndexError, ValueError):
+            port = 0
+    facts = diagnostics.snapshot(port, HOME_DIR)
+    answering = bool(port) and _port_open(port)
+    error = facts.get("last_error") or {}
+    rows = [
+        ("Backend", "answering on port %d" % port if answering else "not running on port %d" % port),
+        ("Port", str(port) or "unknown"),
+        ("Version", str(facts.get("version") or "unknown")),
+        ("Log folder", str(facts.get("log_dir") or "")),
+    ]
+    files = ", ".join(f["name"] for f in facts.get("log_files") or []) or "none written yet"
+    rows.append(("Log files", files))
+    if error:
+        when = time.strftime("%d %b %Y, %H:%M:%S", time.localtime(float(error.get("at") or 0)))
+        rows.append(("Last backend error", "%s\n%s" % (when, error.get("line") or "")))
+    else:
+        rows.append(("Last backend error", "nothing in the logs NOVA writes"))
+    table = "\n".join(
+        '<tr><th>%s</th><td%s>%s</td></tr>'
+        % (
+            escape(label),
+            ' class="bad"' if label == "Backend" and not answering else "",
+            escape(value).replace("\n", "<br>"),
+        )
+        for label, value in rows
+    )
+    said = "".join("<li>%s</li>" % escape(p) for p in (problems or []))
+    html_doc = """<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>NOVA on this PC</title>
+<style>
+ body{margin:0;padding:28px;background:#111214;color:#e7e8ea;
+      font:14px/1.5 -apple-system,Segoe UI,Roboto,sans-serif}
+ h1{font-size:18px;margin:0 0 4px} p.sub{margin:0 0 18px;color:#9aa0a6}
+ table{border-collapse:collapse;width:100%%;max-width:760px}
+ th,td{text-align:left;vertical-align:top;padding:9px 12px;border-top:1px solid #26282c}
+ th{width:190px;font-weight:500;color:#9aa0a6} td{font-family:ui-monospace,Consolas,monospace;
+      font-size:12.5px;word-break:break-word}
+ td.bad{color:#ff8a80} ul{margin:14px 0 0;padding-left:20px;color:#ff8a80}
+ footer{margin-top:20px;color:#6b7075;font-size:12px;max-width:760px}
+</style></head><body>
+<h1>NOVA on this PC</h1>
+<p class="sub">Written %(when)s, by the NOVA app itself, because its own page could not load.</p>
+<table>%(table)s</table>
+%(problems)s
+<footer>The same facts appear in NOVA's Settings, under This PC, once the backend answers.
+The log folder above holds the files named here.</footer>
+</body></html>
+""" % {
+        "when": time.strftime("%d %b %Y, %H:%M:%S"),
+        "table": table,
+        "problems": ("<ul>%s</ul>" % said) if said else "",
+    }
+    target = HOME_DIR / "environment.html"
+    try:
+        target.write_text(html_doc, encoding="utf-8")
+    except OSError as exc:
+        log.error("Could not write the NOVA page (%s): %s", target, exc)
+    return target
+
+
+def open_local_page(path: Path) -> None:
+    """Open one of NOVA's own files in the same kind of window the app uses."""
+    url = path.as_uri()
+    try:
+        if EDGE:
+            subprocess.Popen(  # nosemgrep
+                [str(EDGE), "--app=%s" % url, "--window-size=980,780"],
+                creationflags=NOWIN,
+            )
+            return
+        webbrowser.open(url)
+    except OSError as exc:
+        log.error("Could not open %s: %s", url, exc)
+
+
 def stop_server() -> None:
     """Stop NOVA's own server on its port (to load new code), whoever started it."""
     import psutil
@@ -2796,6 +2887,11 @@ class UltronApp:
                 enabled=lambda _i: bool(getattr(self, "job_line", "")),
             ),
             Item(
+                # NOVA: the same facts as Settings > This PC, reachable when nothing loads.
+                "What is running on this PC",
+                lambda *_: open_local_page(write_environment_page()),
+            ),
+            Item(
                 "Carry on the job",
                 lambda *_: self._carry_on_job(),
                 enabled=lambda _i: bool(getattr(self, "stopped_job", "")),
@@ -2948,9 +3044,15 @@ class UltronApp:
             # user sees the problem and can Quit; the details are in desktop.log.
             log.error("NOVA isn't running: %s", "; ".join(problems) or "no server")
             self.set_state("failed")
+            # NOVA: with no server there is no page to open, so open one of our own:
+            # the port, the version, the log folder and the last error line.
+            try:
+                open_local_page(write_environment_page(problems))
+            except Exception:  # noqa: BLE001 - a failed page must not stop the tray
+                log.exception("Could not show the NOVA page")
             self.notify(
                 (problems[0] if problems else "The NOVA server isn't running")
-                + ". Details are in desktop.log."
+                + ". What went wrong is open in a window."
             )
             return
         if problems:
