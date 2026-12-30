@@ -858,6 +858,10 @@ async def _handle_agent_stream(
         )
         finish_data = _json.loads(finish_chunk.model_dump_json())
         finish_data["usage"] = response.usage.model_dump()
+        # NOVA: the model that answered, not the one that was asked for. After a
+        # fallback these differ, and the screen has to show the truth.
+        answered_model = getattr(response, "model", None) or model
+        finish_data["model"] = answered_model
         # NOVA: the model's reasoning travels separately from the answer, so the
         # interface can put it behind its own control instead of in the bubble.
         reasoning_text = getattr(response, "reasoning", "") or ""

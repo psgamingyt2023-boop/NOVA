@@ -237,6 +237,8 @@ export function InputArea() {
     let usage: TokenUsage | undefined;
     // NOVA: the model's reasoning arrives separately from the answer text.
     let reasoning = '';
+    // NOVA: what actually answered, which can differ from what was asked for.
+    let answeredModel = '';
     let complexity: { score: number; tier: string; suggested_max_tokens: number } | undefined;
     let routedEngine: string | undefined;
     const toolCalls: ToolCallInfo[] = [];
@@ -450,6 +452,9 @@ export function InputArea() {
             if (typeof data.reasoning === 'string' && data.reasoning.trim()) {
               reasoning = data.reasoning;
             }
+            if (typeof data.model === 'string' && data.model.trim()) {
+              answeredModel = data.model.trim();
+            }
             routedEngine = engineFromCompletionChunk(data) ?? routedEngine;
             if (delta?.content) {
               if (!ttftMs) ttftMs = Date.now() - startTime;
@@ -502,7 +507,7 @@ export function InputArea() {
       });
       const telemetry: MessageTelemetry = {
         engine: engineLabel,
-        model_id: selectedModel,
+        model_id: answeredModel || selectedModel,
         total_ms: totalMs,
         ttft_ms: ttftMs,
         tokens_per_sec: usage?.completion_tokens

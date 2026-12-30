@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Callable
 
 from ultron.autonomy.actions import AutonomyActions, Refused
+from ultron.autonomy.control import CONTROL, StopControl
 from ultron.autonomy.idle import RunWindow
 from ultron.autonomy.log import ActionLogError
 
@@ -37,6 +38,10 @@ class JobResult:
     read_files: list[str] = field(default_factory=list)
     skipped: list[str] = field(default_factory=list)
     summary_path: str = ""
+
+    def _stopped(self, why: str) -> JobResult:
+        self.control.end({"stopped": why}, stopped_by=why)
+        return JobResult(False, f"stopped: {why}")
 
     def line(self) -> str:
         if not self.ran:
@@ -66,15 +71,19 @@ class ReadJob:
         actions: AutonomyActions,
         window: RunWindow,
         summariser: Callable[[list[tuple[str, str]]], str] | None = None,
+        control: StopControl | None = None,
     ) -> None:
         self.actions = actions
         self.window = window
         self.summariser = summariser or digest
+        #: The stop button, and the automatic stop when he sits down.
+        self.control = control or CONTROL
 
     def run(self, folder: str | os.PathLike[str], *, scheduled: bool = True) -> JobResult:
         allowed, why = self.window.may_run(scheduled=scheduled, kind="read")
         if not allowed:
             return JobResult(False, why)
+        self.control.begin(str(folder))
         if self.actions.settings.mode != "allowed":
             # Ask-first would need a card per file, which is not a summary, it is a
             # queue of interruptions. Scheduled reads wait for allowed-work-only.
@@ -88,6 +97,11 @@ class ReadJob:
         texts: list[tuple[str, str]] = []
         skipped: list[str] = []
         for entry in listing["entries"]:
+            # Between files: the stop button, and him coming back to the PC.
+            if self.control.should_stop():
+                return self._stopped(self.control.reason or "stopped")
+            if not self.window.idle.is_away():
+                return self._stopped("you came back to the PC")
             if entry["is_dir"]:
                 continue
             if len(texts) >= MAX_FILES:
@@ -99,6 +113,7 @@ class ReadJob:
             path = Path(listing["path"]) / entry["name"]
             try:
                 texts.append((entry["name"], self.actions.read_text(path)))
+                self.control.note_file()
             except Refused as exc:
                 skipped.append(f"{entry['name']} ({exc})")
             except (OSError, UnicodeDecodeError) as exc:
@@ -113,6 +128,7 @@ class ReadJob:
         except ActionLogError as exc:
             return JobResult(False, f"read {len(texts)} files but could not write the summary: {exc}", summary, [n for n, _ in texts], skipped)
 
+        self.control.end({"summary_path": str(target), "files": len(texts)})
         return JobResult(
             ran=True,
             reason="read only, while you were away" if not scheduled else "a scheduled read, read only",

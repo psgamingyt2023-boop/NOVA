@@ -175,6 +175,24 @@ export function ChatArea() {
     };
   }, []);
 
+  // NOVA: what actually answered the last reply. After a fallback this differs from
+  // the configured brain, and showing the configured one is how he ended up chasing
+  // a 404 that the header said was not happening.
+  const answeredModel = (() => {
+    for (let i = messages.length - 1; i >= 0; i -= 1) {
+      const message = messages[i];
+      if (message.role === 'assistant' && message.telemetry?.model_id) return message.telemetry.model_id;
+    }
+    return '';
+  })();
+  const brainLine = answeredModel
+    ? `Brain: ${answeredModel}`
+    : brain
+      ? `Brain: ${brain.active_label}`
+      : brainDown
+        ? 'Brain: not connected'
+        : 'Brain: checking…';
+
   const isEmpty = messages.length === 0 && !isCurrentChatStreaming;
 
   const PanelIcon = systemPanelOpen ? PanelRightClose : PanelRightOpen;
@@ -189,9 +207,13 @@ export function ChatArea() {
         <span
           className="text-xs truncate"
           style={{ color: brain && !brain.has_key ? 'var(--color-accent)' : 'var(--color-text-tertiary)' }}
-          title="The AI answering you. Change it in Settings > AI provider."
+          title={
+            answeredModel && brain?.active_label
+              ? `Last answer came from ${answeredModel}. Settings says ${brain.active_label}; change it in Settings > AI provider.`
+              : 'The AI answering you. Change it in Settings > AI provider.'
+          }
         >
-          {brain ? `Brain: ${brain.active_label}` : brainDown ? 'Brain: not connected' : 'Brain: checking…'}
+          {brainLine}
           {build.desktop ? ` · NOVA ${build.desktop}` : ''}
           {buildStale ? ` (window on ${build.version}, reopen NOVA)` : ''}
         </span>
