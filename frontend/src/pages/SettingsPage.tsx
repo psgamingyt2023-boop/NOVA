@@ -23,7 +23,7 @@ import {
   Folder,
 } from 'lucide-react';
 import { useAppStore, type ThemeMode } from '../lib/store';
-import { authHeaders } from '../lib/api';
+import { authHeaders, getBase } from '../lib/api';
 import {
   addSchedule,
   deleteSchedule,
@@ -414,6 +414,7 @@ export function SettingsPage() {
   const [scheduleError, setScheduleError] = useState('');
   // NOVA: proposals the proactive agent queued for him, and his answer to each.
   const [proposals, setProposals] = useState<PendingApproval[]>([]);
+  const [pcTest, setPcTest] = useState<{ ok: boolean; detail: string } | null>(null);
   const loadAutonomyLog = useCallback(() => {
     fetchAutonomyActions(20)
       .then((actions) => setAutonomyLog({ state: 'ready', actions }))
@@ -1246,6 +1247,36 @@ export function SettingsPage() {
                 )}
               </div>
             </div>
+          </Section>
+
+          {/* NOVA: one step he can watch, proving NOVA can open a window on this PC */}
+          <Section title="This PC">
+            <SettingRow
+              label="Can NOVA open a window here?"
+              description="Press it and watch. It opens one app and reports whether its window appeared. Nothing is typed, nothing is clicked, nothing on your disk changes."
+            >
+              <div className="flex items-center gap-2">
+                {pcTest && (
+                  <span className="text-xs" style={{ color: pcTest.ok ? 'var(--color-success)' : 'var(--color-text-tertiary)', maxWidth: 320 }}>
+                    {pcTest.detail}
+                  </span>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPcTest(null);
+                    void fetch(`${getBase()}/v1/ultron/pc-control-check`, { method: 'POST', headers: authHeaders() })
+                      .then((r) => (r.ok ? r.json() : null))
+                      .then((d) => setPcTest(d ?? { ok: false, detail: 'The check could not run.' }))
+                      .catch(() => setPcTest({ ok: false, detail: 'The check could not run.' }));
+                  }}
+                  className="text-sm px-3 py-1.5 rounded-lg cursor-pointer"
+                  style={{ background: 'var(--color-bg-secondary)', color: 'var(--color-text)', border: '1px solid var(--color-border)' }}
+                >
+                  Test PC control
+                </button>
+              </div>
+            </SettingRow>
           </Section>
 
           {/* Connection */}

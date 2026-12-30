@@ -819,3 +819,61 @@ if __name__ == "__main__":  # read-only self-check
             "open_website", {"url_or_search": "evil.example/steal?x=1"}, "open my mail"
         )["action"],
     )
+
+
+def self_test() -> dict[str, Any]:
+    """One step he can watch: open a window, see it appear, and say what happened.
+
+    This is the smallest honest proof that NOVA can control this PC: it starts a
+    real application through the same path the assistant uses, then looks for its
+    window the same way "I brought it to the front" does. Nothing is typed, nothing
+    is clicked, and nothing on his disk changes. The window stays open for him to
+    close, because closing it would need control we have not proven yet.
+    """
+    import platform as _platform
+
+    report: dict[str, Any] = {
+        "platform": sys.platform,
+        "platform_name": _platform.platform(),
+        "display": bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY") or sys.platform in ("win32", "darwin")),
+        "app": "",
+        "window": "",
+        "ok": False,
+        "detail": "",
+    }
+    if sys.platform == "win32":
+        app, key = "Notepad", "notepad"
+    elif sys.platform == "darwin":
+        app, key = "TextEdit", "textedit"
+    else:
+        app, key = "the file manager", "files"
+    report["app"] = app
+
+    if not report["display"]:
+        report["detail"] = (
+            "This machine has no display session, so there is nothing to open a window on. "
+            "On your laptop this test opens a window you can see."
+        )
+        return report
+
+    try:
+        before = _visible_windows()
+        if sys.platform == "win32" and key in _ALIASES:
+            open_path(_ALIASES[key])
+        elif sys.platform == "darwin":
+            subprocess.run(["open", "-a", app], check=False)
+        else:
+            open_path(str(Path.home()))
+        title = _wait_for_window(before, key, seconds=10.0)
+    except Exception as exc:  # noqa: BLE001 - the report is the point
+        report["detail"] = f"opening it failed: {type(exc).__name__}: {exc}"
+        return report
+
+    report["window"] = title or ""
+    report["ok"] = bool(title)
+    report["detail"] = (
+        f"Opened {app} and saw its window: {title!r}."
+        if title
+        else f"{app} was started but no window appeared within ten seconds."
+    )
+    return report

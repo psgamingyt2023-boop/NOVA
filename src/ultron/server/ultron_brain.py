@@ -3547,6 +3547,14 @@ def nova_pc_check(request: Request) -> dict:
     return {"requested": True}
 
 
+@ultron_router.post("/v1/ultron/pc-control-check")
+def pc_control_check() -> dict:
+    """One step: open a window he can see, and report whether it appeared."""
+    from ultron.server.pc_control import self_test
+
+    return self_test()
+
+
 @ultron_router.get("/v1/ultron/pc-check")
 def nova_pc_check_report(request: Request) -> dict:
     """The last report the desktop app wrote, with when it wrote it."""
