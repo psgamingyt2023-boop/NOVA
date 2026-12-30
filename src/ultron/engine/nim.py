@@ -29,6 +29,33 @@ def _host_is_local(host: str) -> bool:
     return endpoint_is_local_network(host)
 
 
+# NOVA: models that answer on /models but not on /chat/completions. Measured against
+# NVIDIA's gateway: bigcode/starcoder2-15b returns "404 page not found" there even with
+# no key at all, while a chat model returns 401 without a key and 403 with a bad one.
+_NOT_CHAT_WORDS = (
+    "embed", "rerank", "clip", "detector", "guard", "translate", "tts", "asr",
+    "whisper", "parse", "safety", "retriever", "moderation", "calibration", "pii",
+    "starcoder", "codegemma",
+)
+
+
+def chat_capable(model_id: str) -> bool:
+    leaf = model_id.rsplit("/", 1)[-1].lower().split(":")[0]
+    return bool(leaf) and not any(word in leaf for word in _NOT_CHAT_WORDS)
+
+
+#: Tried before anything else when a model 404s, because these are the ones NOVA
+#: offers in Settings. The provider's own list order is not a ranking: gemma-3-12b-it
+#: comes before the Nemotrons there and answers 404 "Not found for account" on a key
+#: that answers fine on Nemotron, which is how "the first chat model" can be wrong.
+_PREFERRED = (
+    "nvidia/nemotron-3.5-lightning-30b-a3b",
+    "nvidia/nemotron-3.5-bolt-e4b",
+    "nvidia/nemotron-3.5-decision-8b",
+    "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
+)
+
+
 @EngineRegistry.register("nim")
 class NIMEngine(InferenceEngine):
     """NVIDIA NIM inference engine.
@@ -70,6 +97,51 @@ class NIMEngine(InferenceEngine):
             timeout=timeout,
             headers=headers,
         )
+
+    def _switch_model(self, failed: str) -> str | None:
+        """The one model to try after a 403 or a 404. Never a loop, never a second guess."""
+        candidates: list[str] = []
+        try:
+            listing = self._client.get(f"{self._api_prefix}/models", headers=self._get_headers())
+            if listing.status_code == 200:
+                for row in listing.json().get("data") or []:
+                    mid = str((row or {}).get("id") or "")
+                    if mid and chat_capable(mid):
+                        candidates.append(mid)
+        except Exception:  # noqa: BLE001 - a missing list is not a reason to give up
+            logger.info("could not read the NIM model list", exc_info=True)
+        ordered = [m for m in _PREFERRED if m in candidates] + [m for m in candidates if m not in _PREFERRED]
+        for candidate in ordered:
+            if candidate != failed:
+                logger.warning("NIM model %s was not available; retrying once on %s", failed, candidate)
+                return candidate
+        return None
+
+    @staticmethod
+    def _with_text(data: Dict[str, Any]) -> Dict[str, Any]:
+        """Two things he should never have to discover for himself.
+
+        A reasoning model can answer with content null and its words in
+        reasoning_content, which reads as an empty reply. And when the engine
+        switched models, he is told in one line at the top of the answer, rather
+        than silently getting a different model than the one Settings names.
+        """
+        switched_from = data.get("_nova_switched_from")
+        switched_to = data.get("_nova_switched_to")
+        for choice in data.get("choices") or []:
+            message = (choice or {}).get("message") or {}
+            if not (message.get("content") or "").strip():
+                reasoning = (message.get("reasoning_content") or "").strip()
+                if reasoning:
+                    message["content"] = reasoning
+            if switched_from and switched_to:
+                text = (message.get("content") or "").strip()
+                notice = (
+                    f"Switched to {switched_to}: {switched_from} isn't available on this key. "
+                    "Settings > AI provider will keep the new one."
+                )
+                message["content"] = f"{notice}\n\n{text}".strip()
+        return data
 
     def _get_headers(self) -> Dict[str, str]:
         """Get headers for requests, including auth if configured."""
@@ -116,6 +188,17 @@ class NIMEngine(InferenceEngine):
                 raise EngineConnectionError(
                     f"NIM engine at {self._host} returned {exc.response.status_code}"
                 ) from exc
+            if exc.response.status_code in (403, 404):
+                # NOVA: never stop and print. One switch, one retry, and say so.
+                swapped = self._switch_model(model)
+                if swapped:
+                    payload["model"] = swapped
+                    resp = self._client.post(url, json=payload, headers=self._get_headers())
+                    resp.raise_for_status()
+                    data = resp.json()
+                    data["_nova_switched_from"] = model
+                    data["_nova_switched_to"] = swapped
+                    return self._with_text(data)
             raise
         data = resp.json()
         choices = data.get("choices", [])

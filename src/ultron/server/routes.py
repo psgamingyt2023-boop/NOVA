@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+
 import asyncio
 import logging
 import threading
@@ -31,6 +33,31 @@ from ultron.server.models import (
 )
 
 router = APIRouter()
+
+
+def _usable_model(requested: str | None) -> str:
+    """NOVA: a conversation's pinned model must not outlive the provider's list.
+
+    Every conversation stores the model it was created with, so changing the model
+    in Settings left the existing chat sending the old one - which is why his change
+    appeared to do nothing. A model that cannot hold a conversation on a chat
+    endpoint is replaced with the configured one here, in one place, for every
+    provider.
+    """
+    from ultron.engine.nim import chat_capable
+
+    wanted = (requested or "").strip()
+    configured = os.environ.get("ULTRON_BRAIN_MODEL", "").strip()
+    if not wanted or wanted == "default":
+        return configured or wanted
+    if chat_capable(wanted):
+        return wanted
+    if configured and chat_capable(configured):
+        logging.getLogger("ultron.server").info(
+            "conversation pinned %s, which is not a chat model; using %s", wanted, configured
+        )
+        return configured
+    return wanted
 
 
 def _plain_failure_for(exc: BaseException, model: str = "") -> str:
@@ -174,7 +201,7 @@ async def chat_completions(request_body: ChatCompletionRequest, request: Request
     """Handle chat completion requests (streaming and non-streaming)."""
     engine = request.app.state.engine
     agent = getattr(request.app.state, "agent", None)
-    model = request_body.model
+    model = _usable_model(request_body.model)
     use_server_agent = (
         agent is not None
         and not request_body.tools

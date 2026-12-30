@@ -58,3 +58,56 @@ def test_a_code_completion_model_is_not_offered_as_a_chat_model() -> None:
     assert ub._chat_capable("nvidia/nemotron-3.5-lightning-30b-a3b") is True
     assert ub._chat_capable("google/gemma-3-12b-it") is True
     assert ub._chat_capable("nvidia/nv-embedqa-mistral-7b-v2") is False
+
+
+def test_a_pinned_conversation_model_cannot_outlive_the_list(monkeypatch) -> None:
+    """His Settings change did nothing because the conversation kept its pinned model."""
+    pytest.importorskip("fastapi")
+    from ultron.server.routes import _usable_model
+
+    monkeypatch.setenv("ULTRON_BRAIN_MODEL", "nvidia/nemotron-3.5-lightning-30b-a3b")
+    assert _usable_model("bigcode/starcoder2-15b") == "nvidia/nemotron-3.5-lightning-30b-a3b"
+    assert _usable_model("default") == "nvidia/nemotron-3.5-lightning-30b-a3b"
+    assert _usable_model("nvidia/nemotron-3.5-lightning-30b-a3b") == "nvidia/nemotron-3.5-lightning-30b-a3b"
+    assert _usable_model("qwen3:8b") == "qwen3:8b", "a local chat model is left alone"
+
+
+def test_the_engine_switches_once_and_says_so(monkeypatch) -> None:
+    """Against the live gateway: starcoder2 404s, the engine retries once and tells him."""
+    import httpx
+
+    from ultron.engine.nim import NIMEngine
+
+    calls: list[str] = []
+
+    def fake_post(self, url, json=None, headers=None):
+        model = (json or {}).get("model", "")
+        calls.append(model)
+        request = httpx.Request("POST", f"https://integrate.api.nvidia.com{url}")
+        if model.startswith("bigcode/"):
+            return httpx.Response(404, request=request, text="404 page not found")
+        return httpx.Response(
+            200,
+            request=request,
+            json={"choices": [{"message": {"role": "assistant", "content": "hi there"}}]},
+        )
+
+    def fake_get(self, url, headers=None):
+        request = httpx.Request("GET", f"https://integrate.api.nvidia.com{url}")
+        return httpx.Response(
+            200,
+            request=request,
+            json={"data": [{"id": "bigcode/starcoder2-15b"}, {"id": "nvidia/nemotron-3.5-lightning-30b-a3b"}]},
+        )
+
+    monkeypatch.setattr(httpx.Client, "post", fake_post, raising=True)
+    monkeypatch.setattr(httpx.Client, "get", fake_get, raising=True)
+
+    from ultron.core.types import Message, Role
+
+    data = NIMEngine(host="https://integrate.api.nvidia.com").generate(
+        [Message(role=Role.USER, content="hi")], model="bigcode/starcoder2-15b", max_tokens=5
+    )
+    assert calls == ["bigcode/starcoder2-15b", "nvidia/nemotron-3.5-lightning-30b-a3b"], "one switch, one retry"
+    assert data["_nova_switched_to"] == "nvidia/nemotron-3.5-lightning-30b-a3b"
+    assert "Switched to" in data["choices"][0]["message"]["content"]
