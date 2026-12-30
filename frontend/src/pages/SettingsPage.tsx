@@ -1000,7 +1000,7 @@ export function SettingsPage() {
           <Section title="Autonomy">
             <SettingRow
               label="Let NOVA work while I am away"
-              description="Off means nothing runs in the background, ever. On, it may only do the allow-listed work below, and only when you are not using the PC."
+              description="Off means NOVA starts nothing on its own: no scheduled reads, no tidy-ups, nothing in the background. What you ask for yourself still happens. On, it may only do the work below, and only while you are not using the PC."
             >
               <button
                 role="switch"
@@ -1034,7 +1034,7 @@ export function SettingsPage() {
               label="When it wants to do something"
               description={
                 settings.autonomyEnabled
-                  ? 'Ask first shows you a card with the exact file, address or app before anything happens. Allowed work only skips the card for reads inside the folders below and still never writes without asking.'
+                  ? 'Ask first shows you a card with the exact file, address or app before NOVA does anything on its own. Allowed work only skips the card for reads inside the folders below and still never writes without asking. Either way, a screen action NOVA decides to take for itself is always a card, and one you ask for yourself is not.'
                   : `The switch above is off, so nothing reads this yet. It is remembered as "${settings.autonomyMode === 'ask' ? 'Ask first' : 'Allowed work only'}", which is what it will use the moment you turn it on.`
               }
             >

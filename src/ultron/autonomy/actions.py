@@ -37,9 +37,21 @@ from ultron.autonomy.settings import (
     scratch_dir,
 )
 
-#: What NOVA can do on the screen. Every one of these is card-only, every time:
-#: there is no mode, no allow-list and no remembered yes that lets one of them run
-#: without a card he answered for that exact action.
+#: What NOVA can do on the screen. Each one is either asked for by him in the
+#: conversation, or chosen by NOVA for itself - and the two are not the same:
+#:
+#:   - He named the target ("open notepad", "type this"): it runs, because his
+#:     sentence is the approval, and the log records the exact target anyway.
+#:   - NOVA chose the target (it decided which app to click in, what to type into
+#:     something he did not name): it needs a card, every time.
+#:   - Unattended: never, whichever of the two it was.
+#:
+#: There is no mode and no allow-list that makes any of them run by itself.
+#:
+#: What stays card-only even when he names it: anything that sends something
+#: outward, deletes, spends, or closes an app that may have unsaved work. Those
+#: are not screen actions with a named target; they go through their own methods,
+#: which have no attended path at all.
 PC_ACTIONS = ("open_app", "focus_window", "type_text", "press_keys", "click_at", "screenshot")
 
 
@@ -137,13 +149,16 @@ class AutonomyActions:
             return "screenshot:this screen"
         return f"{kind}:{args}"
 
-    def _check_pc_card(self, kind: str, target: str, approval_id: str | None) -> None:
-        """Card only. No mode gets around this, and no earlier yes is remembered.
+    def _check_pc_card(
+        self, kind: str, target: str, approval_id: str | None, attended: bool = False
+    ) -> None:
+        """Whether this screen action may run, and on whose authority.
 
-        Deliberately stricter than a write: a write can run in "allowed work only"
-        mode inside a named folder, and a card can be found by kind and target. A
-        screen action gets neither. It needs a card he answered, for this exact
-        action, and the card is spent by the one run.
+        ``attended`` is only ever set by the caller that took the target out of his
+        own message. Then his sentence is the approval and there is no card. When
+        NOVA chose the target itself, ``attended`` is False and a card for exactly
+        this action is required, spent by the one run, with no lookup by kind and
+        target: no mode gets around it and no earlier yes is remembered.
         """
         if in_autonomous_run():
             raise self._refuse(
@@ -151,6 +166,8 @@ class AutonomyActions:
                 target,
                 "NOVA cannot do this while it is working unattended: it needs you at the machine to allow it",
             )
+        if attended:
+            return
         if not approval_id:
             raise self._refuse(
                 kind,
@@ -178,9 +195,14 @@ class AutonomyActions:
         return self.approvals.ask(kind, target, summary=summary, reason=reason, args=args)
 
     def pc_action(
-        self, kind: str, args: dict[str, Any], *, approval_id: str | None = None
+        self,
+        kind: str,
+        args: dict[str, Any],
+        *,
+        approval_id: str | None = None,
+        attended: bool = False,
     ) -> dict[str, Any]:
-        """Do one screen action, if a card for exactly this one is in his hand."""
+        """Do one screen action: on his sentence when he named it, else on a card."""
         if kind not in PC_ACTIONS:
             raise self._refuse(kind, str(args)[:120], "no such action on this PC")
         target = self.pc_target(kind, args)
@@ -188,7 +210,7 @@ class AutonomyActions:
         # working on its own; a screen action only ever happens because he pressed
         # allow on a card naming it, and that press is the authority. The switch
         # still keeps it out of every unattended run, through in_autonomous_run().
-        self._check_pc_card(kind, target, approval_id)
+        self._check_pc_card(kind, target, approval_id, attended)
         driver = self.driver or default_driver()
         try:
             if kind == "screenshot":

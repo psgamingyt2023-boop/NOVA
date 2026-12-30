@@ -241,3 +241,33 @@ def test_it_works_with_the_master_switch_off_because_the_card_is_the_approval(ri
 
     assert result["done"] is True
     assert driver.calls == [("open_app", "Notepad")]
+
+
+def test_what_he_asked_for_runs_without_a_card_and_is_still_logged(rig) -> None:
+    """His sentence is the approval: no card, and the exact target still lands in the log."""
+    actions, approvals, driver = rig
+
+    result = actions.pc_action("open_app", {"name": "Notepad"}, attended=True)
+
+    assert result["done"] is True
+    assert driver.calls == [("open_app", "Notepad")]
+    assert approvals.pending() == []  # no card was made
+    logged = actions.log.entries(limit=5)
+    assert any(row.get("target") == "app:Notepad" and row.get("kind") == "screen" for row in logged)
+
+
+def test_attended_is_still_never_unattended(rig) -> None:
+    actions, _approvals, driver = rig
+
+    with autonomous_run(), pytest.raises(ActionLogError):
+        actions.pc_action("open_app", {"name": "Notepad"}, attended=True)
+
+    assert driver.calls == []
+
+
+def test_undoing_and_outward_actions_have_no_attended_path() -> None:
+    """Deleting, writing, sending and spending keep their card even when he names them."""
+    import inspect
+
+    for name in ("write_text", "delete_file", "ask_for_write"):
+        assert "attended" not in inspect.signature(getattr(AutonomyActions, name)).parameters, name
