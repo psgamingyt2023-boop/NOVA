@@ -216,6 +216,7 @@ interface AppState {
     audio?: { url: string },
     researchTraces?: ResearchSearchTrace[],
     researchSources?: ResearchSource[],
+    reasoning?: string,
   ) => void;
   setStreamState: (state: Partial<StreamState>) => void;
   resetStream: () => void;
@@ -466,6 +467,7 @@ export const useAppStore = create<AppState>((set, get) => {
       audio?: { url: string },
       researchTraces?: ResearchSearchTrace[],
       researchSources?: ResearchSource[],
+      reasoning?: string,
     ) => {
       const store = loadConversations();
       const conv = store.conversations[conversationId];
@@ -479,6 +481,7 @@ export const useAppStore = create<AppState>((set, get) => {
         if (audio) lastMsg.audio = audio;
         if (researchTraces) lastMsg.researchTraces = researchTraces;
         if (researchSources) lastMsg.researchSources = researchSources;
+        if (reasoning) lastMsg.reasoning = reasoning;
         conv.updatedAt = Date.now();
         saveConversations(store);
         if (get().activeId === conversationId) {

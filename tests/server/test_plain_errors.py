@@ -111,3 +111,35 @@ def test_the_engine_switches_once_and_says_so(monkeypatch) -> None:
     assert calls == ["bigcode/starcoder2-15b", "nvidia/nemotron-3.5-lightning-30b-a3b"], "one switch, one retry"
     assert data["_nova_switched_to"] == "nvidia/nemotron-3.5-lightning-30b-a3b"
     assert "Switched to" in data["choices"][0]["message"]["content"]
+
+
+def test_the_answer_is_pulled_out_and_the_reasoning_is_not() -> None:
+    pytest.importorskip("fastapi")
+    from ultron.engine.nim import final_answer_from
+
+    labelled = "Thinking...\n\n1. Consider.\n\nFinal answer: Hi there, friend!"
+    assert final_answer_from(labelled) == "Hi there, friend!"
+
+    unlabelled = "Here's a thinking process:\n\n1. Analyze.\n\nDrafting - Attempt 4:\n\nA for loop repeats a block of code."
+    assert final_answer_from(unlabelled) == "A for loop repeats a block of code."
+
+
+def test_a_reasoning_model_does_not_put_its_scratch_work_in_the_reply() -> None:
+    pytest.importorskip("fastapi")
+    from ultron.engine.nim import NIMEngine
+
+    data = {
+        "choices": [
+            {
+                "message": {
+                    "role": "assistant",
+                    "content": None,
+                    "reasoning_content": "Here's a thinking process:\n\n1. Analyze.\n\nFinal answer: Hello!",
+                }
+            }
+        ]
+    }
+    result = NIMEngine._normalise(data, [], "nvidia/nemotron-3.5-lightning-30b-a3b")
+    assert result["content"] == "Hello!"
+    assert "thinking process" not in result["content"].lower()
+    assert "reasoning" in result, "the reasoning is kept, just not in the reply"

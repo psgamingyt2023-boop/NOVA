@@ -235,6 +235,8 @@ export function InputArea() {
 
     let accumulatedContent = '';
     let usage: TokenUsage | undefined;
+    // NOVA: the model's reasoning arrives separately from the answer text.
+    let reasoning = '';
     let complexity: { score: number; tier: string; suggested_max_tokens: number } | undefined;
     let routedEngine: string | undefined;
     const toolCalls: ToolCallInfo[] = [];
@@ -445,6 +447,9 @@ export function InputArea() {
             const delta = data.choices?.[0]?.delta;
             if (data.usage) usage = data.usage;
             if (data.complexity) complexity = data.complexity;
+            if (typeof data.reasoning === 'string' && data.reasoning.trim()) {
+              reasoning = data.reasoning;
+            }
             routedEngine = engineFromCompletionChunk(data) ?? routedEngine;
             if (delta?.content) {
               if (!ttftMs) ttftMs = Date.now() - startTime;
@@ -530,6 +535,7 @@ export function InputArea() {
         audioMeta,
         researchTraces.length > 0 ? researchTraces : undefined,
         researchSourcesByRef.size > 0 ? flushSources() : undefined,
+        reasoning || undefined,
       );
       if (timerRef.current) {
         clearInterval(timerRef.current);

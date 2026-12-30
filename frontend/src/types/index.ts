@@ -126,6 +126,9 @@ export interface ChatMessage {
   isResearch?: boolean;
   usage?: TokenUsage;
   telemetry?: MessageTelemetry;
+  /** NOVA: the model's own reasoning, kept out of the reply text. Shown only
+   *  behind a control that names itself, never mixed into the answer. */
+  reasoning?: string;
   audio?: { url: string };
 }
 

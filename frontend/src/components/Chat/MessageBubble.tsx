@@ -219,6 +219,7 @@ export function MessageBubble({ message, isLive = false }: Props) {
         )}
       </div>
       <XRayFooter
+        reasoning={message.reasoning}
         usage={message.usage}
         telemetry={message.telemetry}
         isResearch={message.isResearch}

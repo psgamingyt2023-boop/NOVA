@@ -858,6 +858,11 @@ async def _handle_agent_stream(
         )
         finish_data = _json.loads(finish_chunk.model_dump_json())
         finish_data["usage"] = response.usage.model_dump()
+        # NOVA: the model's reasoning travels separately from the answer, so the
+        # interface can put it behind its own control instead of in the bubble.
+        reasoning_text = getattr(response, "reasoning", "") or ""
+        if reasoning_text:
+            finish_data["reasoning"] = reasoning_text
         if complexity_info is not None:
             finish_data["complexity"] = complexity_info.model_dump()
         yield f"data: {_json.dumps(finish_data)}\n\n"

@@ -56,6 +56,37 @@ _PREFERRED = (
 )
 
 
+#: Phrases a reasoning model uses to introduce what it is finally telling you.
+_ANSWER_MARKERS = ("final answer:", "final response:", "answer:", "response:")
+
+
+def final_answer_from(reasoning: str) -> str:
+    """The answer inside a reasoning block, or the last real paragraph of it.
+
+    No guessing at meaning: it takes what the model itself labelled as its answer,
+    and when it labelled nothing, the last paragraph it wrote.
+    """
+    text = reasoning.strip()
+    lowered = text.lower()
+    for marker in _ANSWER_MARKERS:
+        at = lowered.rfind(marker)
+        if at != -1:
+            candidate = text[at + len(marker):].strip()
+            if candidate:
+                return candidate.strip('*').strip()
+    paragraphs = [p.strip() for p in text.split("\n\n") if p.strip()]
+    if not paragraphs:
+        return ""
+    # A label ("Drafting - Attempt 4:") is not an answer; neither is a bare heading.
+    usable = [
+        p
+        for p in paragraphs
+        if not p.rstrip().endswith(":") and not (p.startswith("#") or (p.startswith("**") and len(p) < 80))
+    ]
+    last = (usable or paragraphs)[-1].strip()
+    return last.lstrip("*-•0123456789. ").strip() or last
+
+
 @EngineRegistry.register("nim")
 class NIMEngine(InferenceEngine):
     """NVIDIA NIM inference engine.
@@ -119,28 +150,29 @@ class NIMEngine(InferenceEngine):
 
     @staticmethod
     def _with_text(data: Dict[str, Any]) -> Dict[str, Any]:
-        """Two things he should never have to discover for himself.
+        """The reply he reads is the answer, not the model's scratch work.
 
-        A reasoning model can answer with content null and its words in
-        reasoning_content, which reads as an empty reply. And when the engine
-        switched models, he is told in one line at the top of the answer, rather
-        than silently getting a different model than the one Settings names.
+        A reasoning model can send content null and put everything, thinking and
+        all, in reasoning_content. Copying that into the bubble is how "Here's a
+        thinking process: 1. Analyze..." ends up on his screen. So the reasoning
+        stays in reasoning_content, where the interface can show it behind its own
+        control, and only the answer goes in content.
         """
         switched_from = data.get("_nova_switched_from")
         switched_to = data.get("_nova_switched_to")
         for choice in data.get("choices") or []:
             message = (choice or {}).get("message") or {}
-            if not (message.get("content") or "").strip():
-                reasoning = (message.get("reasoning_content") or "").strip()
-                if reasoning:
-                    message["content"] = reasoning
+            answer = (message.get("content") or "").strip()
+            reasoning = (message.get("reasoning_content") or "").strip()
+            if not answer and reasoning:
+                answer = final_answer_from(reasoning)
+                message["content"] = answer
             if switched_from and switched_to:
-                text = (message.get("content") or "").strip()
                 notice = (
                     f"Switched to {switched_to}: {switched_from} isn't available on this key. "
                     "Settings > AI provider will keep the new one."
                 )
-                message["content"] = f"{notice}\n\n{text}".strip()
+                message["content"] = f"{notice}\n\n{answer}".strip()
         return data
 
     def _get_headers(self) -> Dict[str, str]:
@@ -175,33 +207,42 @@ class NIMEngine(InferenceEngine):
         }
         if "tools" in payload and "tool_choice" not in payload:
             payload["tool_choice"] = "auto"
+        url = f"{self._api_prefix}/chat/completions"
+        data = self._post_with_switch(url, payload, model)
+        return self._normalise(data, messages, model)
+
+    # ------------------------------------------------------------------ helpers
+
+    def _post_with_switch(self, url: str, payload: Dict[str, Any], model: str) -> Dict[str, Any]:
+        """One request, and on a 403/404 exactly one switch and one retry."""
         try:
-            url = f"{self._api_prefix}/chat/completions"
             resp = self._client.post(url, json=payload, headers=self._get_headers())
             resp.raise_for_status()
+            return resp.json()
         except (httpx.ConnectError, httpx.TimeoutException) as exc:
-            raise EngineConnectionError(
-                f"NIM engine not reachable at {self._host}"
-            ) from exc
+            raise EngineConnectionError(f"NIM engine not reachable at {self._host}") from exc
         except httpx.HTTPStatusError as exc:
             if exc.response.status_code in (502, 503, 504):
                 raise EngineConnectionError(
                     f"NIM engine at {self._host} returned {exc.response.status_code}"
                 ) from exc
-            if exc.response.status_code in (403, 404):
-                # NOVA: never stop and print. One switch, one retry, and say so.
-                swapped = self._switch_model(model)
-                if swapped:
-                    payload["model"] = swapped
-                    resp = self._client.post(url, json=payload, headers=self._get_headers())
-                    resp.raise_for_status()
-                    data = resp.json()
-                    data["_nova_switched_from"] = model
-                    data["_nova_switched_to"] = swapped
-                    return self._with_text(data)
-            raise
-        data = resp.json()
-        choices = data.get("choices", [])
+            if exc.response.status_code not in (403, 404):
+                raise
+            swapped = self._switch_model(model)
+            if not swapped:
+                raise
+            payload = dict(payload, model=swapped)
+            retry = self._client.post(url, json=payload, headers=self._get_headers())
+            retry.raise_for_status()
+            data = retry.json()
+            data["_nova_switched_from"] = model
+            data["_nova_switched_to"] = swapped
+            return data
+
+    @staticmethod
+    def _normalise(data: Dict[str, Any], messages: Sequence[Message], model: str) -> Dict[str, Any]:
+        """One shape for every caller, whether or not a switch happened."""
+        choices = data.get("choices") or []
         if not choices:
             return {
                 "content": "",
@@ -210,13 +251,27 @@ class NIMEngine(InferenceEngine):
                 "finish_reason": "error",
             }
         choice = choices[0]
+        message = choice.get("message") or {}
+        answer = (message.get("content") or "").strip()
+        reasoning = (message.get("reasoning_content") or "").strip()
+        if not answer and reasoning:
+            answer = final_answer_from(reasoning)
+        switched_from = data.get("_nova_switched_from")
+        switched_to = data.get("_nova_switched_to")
+        if switched_from and switched_to:
+            notice = (
+                f"Switched to {switched_to}: {switched_from} isn't available on this key. "
+                "Settings > AI provider will keep the new one."
+            )
+            answer = f"{notice}\n\n{answer}".strip()
+
         usage = data.get("usage", {})
         reported_prompt = usage.get("prompt_tokens", 0)
         estimated_prompt = estimate_prompt_tokens(messages)
         prompt_tokens = max(reported_prompt, estimated_prompt)
         completion_tokens = usage.get("completion_tokens", 0)
         result: Dict[str, Any] = {
-            "content": choice["message"].get("content") or "",
+            "content": answer,
             "usage": {
                 "prompt_tokens": prompt_tokens,
                 "prompt_tokens_evaluated": reported_prompt or prompt_tokens,
@@ -226,7 +281,13 @@ class NIMEngine(InferenceEngine):
             "model": data.get("model", model),
             "finish_reason": choice.get("finish_reason", "stop"),
         }
-        raw_tool_calls = choice["message"].get("tool_calls", [])
+        if reasoning:
+            # Kept, but not in the reply: the interface can show it behind its own control.
+            result["reasoning"] = reasoning
+        if switched_to:
+            result["switched_to"] = switched_to
+            result["switched_from"] = switched_from
+        raw_tool_calls = message.get("tool_calls", [])
         if raw_tool_calls:
             result["tool_calls"] = [
                 {

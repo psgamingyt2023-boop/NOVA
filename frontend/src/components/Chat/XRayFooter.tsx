@@ -6,14 +6,17 @@ interface Props {
   usage?: TokenUsage;
   telemetry?: MessageTelemetry;
   isResearch?: boolean;
+  /** NOVA: the model's reasoning, never part of the reply text. */
+  reasoning?: string;
 }
 
 function formatMs(ms: number): string {
   return ms < 1000 ? `${Math.round(ms)}ms` : `${(ms / 1000).toFixed(1)}s`;
 }
 
-export function XRayFooter({ usage, telemetry, isResearch = false }: Props) {
+export function XRayFooter({ usage, telemetry, isResearch = false, reasoning = '' }: Props) {
   const [expanded, setExpanded] = useState(false);
+  const [showReasoning, setShowReasoning] = useState(false);
 
   // Build collapsed summary parts. For Deep Research responses we hide the
   // chat-side engine/model (which doesn't reflect the planner that actually
@@ -32,7 +35,8 @@ export function XRayFooter({ usage, telemetry, isResearch = false }: Props) {
     parts.push(`${usage.completion_tokens} output tokens`);
   }
 
-  if (parts.length === 0 && !usage?.total_tokens) return null;
+  const hasReasoning = Boolean(reasoning.trim());
+  if (parts.length === 0 && !usage?.total_tokens && !hasReasoning) return null;
 
   // Fallback: just show total tokens if no telemetry
   const summary = parts.length > 0 ? parts.join(' - ') : `${usage!.total_tokens} tokens`;
@@ -125,6 +129,30 @@ export function XRayFooter({ usage, telemetry, isResearch = false }: Props) {
               </div>
             ))}
           </div>
+        </div>
+      )}
+
+      {/* NOVA: the model's reasoning, collapsed, and it says what it is. */}
+      {hasReasoning && (
+        <div className="mt-1">
+          <button
+            type="button"
+            onClick={() => setShowReasoning(!showReasoning)}
+            aria-expanded={showReasoning}
+            className="flex items-center gap-1.5 text-[11px] cursor-pointer"
+            style={{ color: 'var(--color-text-tertiary)' }}
+          >
+            {showReasoning ? <ChevronUp size={10} /> : <ChevronDown size={10} />}
+            Reasoning (the model's own working, not the answer)
+          </button>
+          {showReasoning && (
+            <div
+              className="rounded-lg mt-1 px-3 py-2 text-[11px] whitespace-pre-wrap"
+              style={{ background: 'rgba(0, 0, 0, 0.15)', color: 'var(--color-text-tertiary)', fontFamily: 'monospace' }}
+            >
+              {reasoning.trim()}
+            </div>
+          )}
         </div>
       )}
     </div>
