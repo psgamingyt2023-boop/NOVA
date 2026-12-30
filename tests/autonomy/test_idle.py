@@ -80,11 +80,21 @@ def test_it_works_when_he_is_away(tmp_path: Path) -> None:
 
 def test_scheduled_work_may_read_but_not_act(tmp_path: Path) -> None:
     settings = _settings(tmp_path, enabled=True, mode="allowed")
-    window = RunWindow(settings, IdleState(tmp_path, source=lambda: 5))
-    assert window.may_run(scheduled=True, kind="read")[0] is True
-    allowed, why = window.may_run(scheduled=True, kind="write")
+    away = RunWindow(settings, IdleState(tmp_path, source=lambda: 900))
+    assert away.may_run(scheduled=True, kind="read")[0] is True
+
+    allowed, why = away.may_run(scheduled=True, kind="write")
     assert allowed is False
     assert "never act" in why
+
+
+def test_scheduled_work_waits_while_he_is_here(tmp_path: Path) -> None:
+    """A scheduled job is unattended work, and unattended work does not run at his desk."""
+    settings = _settings(tmp_path, enabled=True, mode="allowed")
+    here = RunWindow(settings, IdleState(tmp_path, source=lambda: 20))
+    allowed, why = here.may_run(scheduled=True, kind="read")
+    assert allowed is False
+    assert "not while you are using the PC" in why
 
 
 def test_scheduled_work_still_needs_the_switch(tmp_path: Path) -> None:

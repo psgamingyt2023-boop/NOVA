@@ -1,0 +1,123 @@
+"""A scheduled read job: read inside a named folder, and summarise what it read.
+
+His third answer: scheduled work counts as unattended, but it may only read and
+summarise, never act. So this job can list, read and write a summary into NOVA's
+own scratch folder, and nothing else. It asks RunWindow first, so the switch, the
+idle rule and the mode all apply before a single file is opened.
+
+The summary is a local, mechanical digest - names, sizes, dates, first lines. No
+model is called, because a model call is an outbound request and the egress rule
+in AUTONOMY_FLOOR.md §4 has not been built yet. Calling this an AI summary would
+be a lie, so it is called a digest everywhere it appears.
+"""
+
+from __future__ import annotations
+
+import os
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Callable
+
+from ultron.autonomy.actions import AutonomyActions, Refused
+from ultron.autonomy.idle import RunWindow
+from ultron.autonomy.log import ActionLogError
+
+#: A file bigger than this is named in the digest but not opened.
+MAX_FILE_BYTES = 512_000
+#: How many files one job will open.
+MAX_FILES = 40
+
+
+@dataclass
+class JobResult:
+    ran: bool
+    reason: str
+    summary: str = ""
+    read_files: list[str] = field(default_factory=list)
+    skipped: list[str] = field(default_factory=list)
+    summary_path: str = ""
+
+    def line(self) -> str:
+        if not self.ran:
+            return f"did not run: {self.reason}"
+        return f"ran: {len(self.read_files)} files read, summary at {self.summary_path}"
+
+
+def digest(texts: list[tuple[str, str]]) -> str:
+    """A plain summary of what was read: no model, no network, no guessing."""
+    lines = [f"{len(texts)} files read"]
+    for name, text in texts:
+        first = ""
+        for candidate in text.splitlines():
+            if candidate.strip():
+                first = candidate.strip()[:120]
+                break
+        words = len(text.split())
+        lines.append(f"- {name}: {words} words" + (f", starts \"{first}\"" if first else ""))
+    return "\n".join(lines)
+
+
+class ReadJob:
+    """One scheduled pass over one folder."""
+
+    def __init__(
+        self,
+        actions: AutonomyActions,
+        window: RunWindow,
+        summariser: Callable[[list[tuple[str, str]]], str] | None = None,
+    ) -> None:
+        self.actions = actions
+        self.window = window
+        self.summariser = summariser or digest
+
+    def run(self, folder: str | os.PathLike[str], *, scheduled: bool = True) -> JobResult:
+        allowed, why = self.window.may_run(scheduled=scheduled, kind="read")
+        if not allowed:
+            return JobResult(False, why)
+        if self.actions.settings.mode != "allowed":
+            # Ask-first would need a card per file, which is not a summary, it is a
+            # queue of interruptions. Scheduled reads wait for allowed-work-only.
+            return JobResult(False, "scheduled reads run in \"allowed work only\" mode, so nothing was opened")
+
+        try:
+            listing = self.actions.list_folder(folder)
+        except Refused as exc:
+            return JobResult(False, str(exc))
+
+        texts: list[tuple[str, str]] = []
+        skipped: list[str] = []
+        for entry in listing["entries"]:
+            if entry["is_dir"]:
+                continue
+            if len(texts) >= MAX_FILES:
+                skipped.append(f"{entry['name']} (over the {MAX_FILES} file limit)")
+                continue
+            if entry["size"] is not None and entry["size"] > MAX_FILE_BYTES:
+                skipped.append(f"{entry['name']} (too large to open)")
+                continue
+            path = Path(listing["path"]) / entry["name"]
+            try:
+                texts.append((entry["name"], self.actions.read_text(path)))
+            except Refused as exc:
+                skipped.append(f"{entry['name']} ({exc})")
+            except (OSError, UnicodeDecodeError) as exc:
+                skipped.append(f"{entry['name']} (could not be read: {exc})")
+
+        summary = self.summariser(texts)
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        target = self.actions.scratch / "summaries" / f"{stamp}-{Path(str(folder)).name or 'folder'}.md"
+        try:
+            # Scratch needs no card, and the write is logged like any other.
+            self.actions.write_text(target, summary + ("\n\nSkipped:\n" + "\n".join(f"- {s}" for s in skipped) if skipped else "") + "\n")
+        except ActionLogError as exc:
+            return JobResult(False, f"read {len(texts)} files but could not write the summary: {exc}", summary, [n for n, _ in texts], skipped)
+
+        return JobResult(
+            ran=True,
+            reason="read only, while you were away" if not scheduled else "a scheduled read, read only",
+            summary=summary,
+            read_files=[name for name, _ in texts],
+            skipped=skipped,
+            summary_path=str(target),
+        )

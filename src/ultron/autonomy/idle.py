@@ -116,14 +116,16 @@ class RunWindow:
         """(allowed, why). Every reason is written for him to read."""
         if not self.settings.enabled:
             return False, "the autonomy switch is off"
-        if scheduled:
-            # His answer to the third question: a scheduled job counts as
-            # unattended, but it may only read and summarise, never act.
-            if kind != "read":
-                return False, "scheduled work may read and summarise, never act"
-            return True, "a scheduled job he asked for, read only"
+        # A scheduled job counts as unattended: it does not need him to ask again,
+        # and it may only read and summarise, never act. It is still work while he
+        # is away - a summary that starts rewriting files while he is typing is the
+        # thing the quiet rule exists to prevent.
+        if scheduled and kind != "read":
+            return False, "scheduled work may read and summarise, never act"
         if self.settings.load().get("quiet_only", True):
             if not self.idle.is_away():
                 return False, f"not while you are using the PC ({self.idle.describe()})"
-            return True, "you are away"
+            return True, ("a scheduled job he asked for, read only" if scheduled else "you are away")
+        if scheduled:
+            return True, "a scheduled job he asked for, read only"
         return True, "the switch is on"
