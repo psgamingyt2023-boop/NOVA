@@ -44,6 +44,7 @@ def create_autonomy_router(log: ActionLog | None = None) -> APIRouter:
             "enabled": current["enabled"],
             "mode": current["mode"],
             "folders": current["folders"],
+            "folder_paths": settings.folder_status(),
             "quiet_only": current["quiet_only"],
             "scheduled_counts_as_unattended": current["scheduled_counts_as_unattended"],
         }

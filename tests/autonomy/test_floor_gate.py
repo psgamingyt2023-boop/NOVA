@@ -212,3 +212,19 @@ def test_the_resolved_path_is_what_gets_logged(rig, tmp_path) -> None:
     actions.read_text(link)
     entry = actions.log.entries()[0]
     assert entry["target"] == str(real.resolve())
+
+
+def test_a_missing_folder_is_kept_and_marked_not_dropped(tmp_path: Path) -> None:
+    """Dropping it would narrow the scope silently and disagree with what he chose."""
+    desktop = tmp_path / "Desktop"
+    desktop.mkdir()
+    docs = tmp_path / "Documents"  # deliberately never created
+    settings = AutonomySettings(tmp_path / "autonomy")
+    settings.set_by_user(folders=[str(desktop), str(docs)])
+
+    status = settings.folder_status()
+    assert [row["name"] for row in status] == [str(desktop), str(docs)]
+    assert status[0]["exists"] is True
+    assert status[1]["exists"] is False
+    assert status[1]["path"] == str(docs.resolve())
+    assert settings.load()["folders"] == [str(desktop), str(docs)]

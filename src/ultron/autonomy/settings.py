@@ -85,6 +85,18 @@ class AutonomySettings:
     def mode(self) -> str:
         return str(self.load()["mode"])
 
+    def folder_status(self) -> list[dict[str, Any]]:
+        """Every folder he named, with its real path and whether it is on this PC.
+
+        A missing folder is never dropped: dropping it would quietly narrow the
+        scope and make the list disagree with what he chose. It stays, marked, so
+        he can see that it is not in scope on this machine.
+        """
+        out: list[dict[str, Any]] = []
+        for name, path in zip(self.load()["folders"], self.folders()):
+            out.append({"name": str(name), "path": str(path), "exists": path.is_dir()})
+        return out
+
     def folders(self) -> list[Path]:
         """The named folders, resolved. Bare names are under the home folder."""
         out: list[Path] = []

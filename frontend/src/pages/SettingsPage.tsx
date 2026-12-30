@@ -393,6 +393,9 @@ export function SettingsPage() {
     text: '',
   });
   const [autonomyError, setAutonomyError] = useState('');
+  // NOVA: the real paths, and whether each one is on this PC. A missing folder
+  // stays on the list, marked, rather than silently leaving the scope.
+  const [autonomyFolderPaths, setAutonomyFolderPaths] = useState<{ name: string; path: string; exists: boolean }[]>([]);
   const loadAutonomyLog = useCallback(() => {
     fetchAutonomyActions(20)
       .then((actions) => setAutonomyLog({ state: 'ready', actions }))
@@ -421,11 +424,14 @@ export function SettingsPage() {
   const loadAutonomySettings = useCallback(() => {
     fetchAutonomySettings()
       .then((remote) =>
-        updateSettings({
-          autonomyEnabled: remote.enabled,
-          autonomyMode: remote.mode === 'allowed' ? 'allowed' : 'ask',
-          autonomyFolders: remote.folders,
-        }),
+        {
+          updateSettings({
+            autonomyEnabled: remote.enabled,
+            autonomyMode: remote.mode === 'allowed' ? 'allowed' : 'ask',
+            autonomyFolders: remote.folders,
+          });
+          setAutonomyFolderPaths(remote.folder_paths ?? []);
+        },
       )
       .catch(() => {
         /* an older server without the endpoint keeps the stored defaults */
@@ -995,9 +1001,12 @@ export function SettingsPage() {
                 className="rounded-lg overflow-hidden"
                 style={{ background: 'var(--color-bg-secondary)', border: '1px solid var(--color-border)', minWidth: 250 }}
               >
-                {settings.autonomyFolders.map((folder, i) => (
+                {(autonomyFolderPaths.length
+                  ? autonomyFolderPaths
+                  : settings.autonomyFolders.map((name) => ({ name, path: name, exists: true }))
+                ).map((folder, i) => (
                   <div
-                    key={folder}
+                    key={folder.path}
                     className="flex items-center gap-2 px-2.5 py-1.5 text-xs"
                     style={{
                       borderTop: i ? '1px solid var(--color-border)' : 'none',
@@ -1005,8 +1014,13 @@ export function SettingsPage() {
                     }}
                   >
                     <Folder size={12} style={{ color: 'var(--color-text-tertiary)', flex: 'none' }} />
-                    <span className="truncate" title={folder}>{folder}</span>
-                    <span className="ml-auto whitespace-nowrap text-[10px]" style={{ color: 'var(--color-text-tertiary)' }}>read only</span>
+                    <span className="truncate" title={folder.path}>{folder.path}</span>
+                    <span
+                      className="ml-auto whitespace-nowrap text-[10px]"
+                      style={{ color: folder.exists ? 'var(--color-text-tertiary)' : 'var(--color-error)' }}
+                    >
+                      {folder.exists ? 'read only' : 'not on this PC'}
+                    </span>
                   </div>
                 ))}
               </div>

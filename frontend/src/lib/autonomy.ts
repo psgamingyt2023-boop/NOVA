@@ -80,10 +80,17 @@ export async function undoAutonomyAction(id: string): Promise<string> {
 
 // --------------------------------------------------------------- the settings
 
+export interface FolderPath {
+  name: string;
+  path: string;
+  exists: boolean;
+}
+
 export interface AutonomySettingsState {
   enabled: boolean;
   mode: 'ask' | 'allowed';
   folders: string[];
+  folder_paths?: FolderPath[];
   quiet_only?: boolean;
   scheduled_counts_as_unattended?: boolean;
 }
