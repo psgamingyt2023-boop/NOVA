@@ -799,6 +799,91 @@ export function SettingsPage() {
             </SettingRow>
           </Section>
 
+          {/* NOVA: the autonomy switch. It ships off, and nothing runs in the background
+              until he turns it on here. Mode starts at "ask first" so the first thing it
+              does is show him a card rather than act. */}
+          <Section title="Autonomy">
+            <SettingRow
+              label="Let NOVA work while I am away"
+              description="Off means nothing runs in the background, ever. On, it may only do the allow-listed work below, and only when you are not using the PC."
+            >
+              <button
+                role="switch"
+                aria-checked={settings.autonomyEnabled}
+                aria-label="Let NOVA work while I am away"
+                onClick={() => { updateSettings({ autonomyEnabled: !settings.autonomyEnabled }); showSaved(); }}
+                className="cursor-pointer rounded-full transition-colors"
+                style={{
+                  width: 44,
+                  height: 24,
+                  background: settings.autonomyEnabled ? 'var(--color-accent)' : 'var(--color-bg-secondary)',
+                  border: '1px solid var(--color-border)',
+                  position: 'relative',
+                }}
+              >
+                <span
+                  style={{
+                    position: 'absolute',
+                    top: 2,
+                    left: settings.autonomyEnabled ? 22 : 2,
+                    width: 18,
+                    height: 18,
+                    borderRadius: 9,
+                    background: settings.autonomyEnabled ? 'var(--color-on-accent)' : 'var(--color-text-tertiary)',
+                    transition: 'left 140ms ease-out',
+                  }}
+                />
+              </button>
+            </SettingRow>
+            <SettingRow
+              label="When it wants to do something"
+              description={
+                settings.autonomyEnabled
+                  ? 'Ask first shows you a card with the exact file, address or app before anything happens.'
+                  : 'The switch above is off, so this does nothing yet.'
+              }
+            >
+              <div className="flex gap-1 p-0.5 rounded-lg" style={{ background: 'var(--color-bg-secondary)' }}>
+                {([['ask', 'Ask first'], ['allowed', 'Allowed work only']] as const).map(([value, label]) => (
+                  <button
+                    key={value}
+                    onClick={() => { updateSettings({ autonomyMode: value }); showSaved(); }}
+                    disabled={!settings.autonomyEnabled}
+                    className="px-3 py-1.5 rounded-md text-xs font-medium transition-colors"
+                    style={{
+                      background: settings.autonomyMode === value ? 'var(--color-surface)' : 'transparent',
+                      color: settings.autonomyMode === value ? 'var(--color-text)' : 'var(--color-text-tertiary)',
+                      cursor: settings.autonomyEnabled ? 'pointer' : 'not-allowed',
+                      opacity: settings.autonomyEnabled ? 1 : 0.55,
+                    }}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </SettingRow>
+            <SettingRow
+              label="Folders it may read while you are away"
+              description="Reading only. It cannot write here without asking. Saved passwords, browser profiles, .ssh keys, .env files and wallet files are never read, whichever folders are listed."
+            >
+              <div className="flex flex-wrap gap-1.5">
+                {settings.autonomyFolders.map((folder) => (
+                  <span
+                    key={folder}
+                    className="px-2 py-1 rounded-md text-xs"
+                    style={{
+                      background: 'var(--color-bg-secondary)',
+                      border: '1px solid var(--color-border)',
+                      color: 'var(--color-text-secondary)',
+                    }}
+                  >
+                    {folder}
+                  </span>
+                ))}
+              </div>
+            </SettingRow>
+          </Section>
+
           {/* Connection */}
           <Section title="Connection">
             <SettingRow label="Server status" description={serverInfo ? `${serverInfo.engine} / ${serverInfo.model}` : 'Not connected'}>

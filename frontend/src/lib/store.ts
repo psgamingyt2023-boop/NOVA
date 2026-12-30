@@ -105,6 +105,12 @@ interface Settings {
   defaultModel: string;
   /** What NOVA calls him: "sir", "ma'am", or whatever he typed. Empty means sir. */
   honorific: string;
+  /** NOVA: the autonomy switch. It ships OFF and only he turns it on. */
+  autonomyEnabled: boolean;
+  /** ask = every action shows a card first; allowed = allow-listed work runs alone. */
+  autonomyMode: 'ask' | 'allowed';
+  /** Folders it may read while he is away. Desktop and Documents by default. */
+  autonomyFolders: string[];
   defaultAgent: string;
   temperature: number;
   maxTokens: number;
@@ -123,6 +129,9 @@ function loadSettings(): Settings {
     fontSize: 'default',
     defaultModel: '',
     honorific: '',
+    autonomyEnabled: false,
+    autonomyMode: 'ask',
+    autonomyFolders: ['Desktop', 'Documents'],
     defaultAgent: '',
     temperature: 0.7,
     maxTokens: 4096,
