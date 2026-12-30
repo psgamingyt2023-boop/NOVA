@@ -213,7 +213,12 @@ class AgentStreamBridge:
                 elif "400" in error_str:
                     error_content = f"The model returned an error: {error_str}"
                 else:
-                    error_content = f"Sorry, an error occurred: {error_str}"
+                    try:
+                        from ultron.server.plain_errors import plain_failure
+
+                        error_content = plain_failure(exc, self._model)
+                    except Exception:  # noqa: BLE001 - a reply must still be produced
+                        error_content = "The model didn't answer. Check Settings > AI provider, then ask again."
                 error_chunk = ChatCompletionChunk(
                     id=self._chunk_id,
                     model=self._model,

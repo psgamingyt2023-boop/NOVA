@@ -33,6 +33,20 @@ from ultron.server.models import (
 router = APIRouter()
 
 
+def _plain_failure_for(exc: BaseException, model: str = "") -> str:
+    """NOVA: one plain sentence for a failed reply, never a raw exception.
+
+    Every provider goes through this, so a 404 from any of them reads as "pick
+    another model" instead of the provider's URL in a Python error.
+    """
+    try:
+        from ultron.server.plain_errors import plain_failure
+
+        return plain_failure(exc, model)
+    except Exception:  # noqa: BLE001 - a reply must still be produced
+        return "The model didn't answer. Check Settings > AI provider, then ask again."
+
+
 def _to_messages(chat_messages) -> list[Message]:
     """Convert Pydantic ChatMessage objects to core Message objects."""
     messages = []
@@ -787,7 +801,7 @@ async def _handle_agent_stream(
                 choices=[
                     StreamChoice(
                         delta=DeltaMessage(
-                            content=f"Sorry, an error occurred: {exc}",
+                            content=_plain_failure_for(exc, model),
                         ),
                         finish_reason="stop",
                     )

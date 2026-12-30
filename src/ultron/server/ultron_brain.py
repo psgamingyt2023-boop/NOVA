@@ -155,6 +155,12 @@ _NOT_CHAT = (
     "moderation",
     "calibration",
     "pii",
+    # NOVA: code-completion families. They answer on /completions, not on
+    # /chat/completions, so the gateway 404s them even with a good key - measured:
+    # bigcode/starcoder2-15b returns "404 page not found" with no key at all, while
+    # a chat model returns 401. Offering one in Settings is how he ended up with it.
+    "starcoder",
+    "codegemma",
 )
 
 
@@ -442,6 +448,13 @@ def _fallback_note(exc: BaseException, model: str = "") -> str:
         f"{label} didn't answer: {reason}{which}. "
         f"Answering with the small local model instead - {hint}"
     )
+def plain_failure(exc: BaseException, model: str = "") -> str:
+    """Delegates to ultron.server.plain_errors, where every path shares the wording."""
+    from ultron.server.plain_errors import plain_failure as shared
+
+    return shared(exc, model)
+
+
 LOCAL_MODEL = os.environ.get("OMNIROUTE_LOCAL_FALLBACK", "qwen3.5:2b")
 
 # The yes and no words come from the language packs (src/ultron/languages).
