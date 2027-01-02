@@ -40,6 +40,7 @@ dependencies = [
     "lxml>=6.1.0",
     "multidict>=6.9.1",
     "openai>=1.30",
+    "openpyxl>=3.1,<4",
     "nvidia-ml-py>=12.560.30",
     "posthog>=3.0",
     # Process identity and descendant cleanup for the source-checkout GUI.
