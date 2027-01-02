@@ -82,6 +82,13 @@ jobs:
           ls -l src/ultron/server/static/index.html
           du -sh src/ultron/server/static
 
+      # The spreadsheet tools read .xlsx through openpyxl. It is installed into the
+      # build venv here rather than added to pyproject, so uv.lock stays exactly as
+      # reviewed and the frozen backend still carries the reader.
+      - name: Install the Excel reader the spreadsheet tools need
+        shell: bash
+        run: uv pip install --python .venv "openpyxl>=3.1,<4"
+
       # The backend the app starts. Frozen from this very commit, so the installed
       # app needs no Python, no uv and no git, and never clones anything.
       - name: Freeze the backend
