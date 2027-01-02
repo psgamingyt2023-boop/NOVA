@@ -30,7 +30,7 @@ if static.is_dir():
 _LAZY_CANDIDATES = """
 PIL PyPDF2 av ctranslate2 anthropic click comtypes croniter cryptography ddgs docx edge_tts fastapi
 faster_whisper google_auth_oauthlib googleapiclient httpx huggingface_hub icalendar
-kokoro litellm mss numpy onnxruntime openai openjarvis_rust packaging pdfplumber
+kokoro litellm mss numpy onnxruntime openai openpyxl openjarvis_rust packaging pdfplumber
 playwright psutil pystray recurring_ical_events requests rich scipy sounddevice
 soundfile starlette tiktoken tokenizers tomli tomlkit uiautomation uvicorn yaml
 """.split()
