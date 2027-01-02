@@ -51,6 +51,7 @@ hidden = (
         "openwakeword.utils",
         "httpx",
         "numpy",
+        "openpyxl",
         "scipy.signal",
     ]
 )
