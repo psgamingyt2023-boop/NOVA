@@ -69,6 +69,7 @@ from app.core.updater import (REPO, UpdateError, apply_update, data_survives_not
                              download_installer, expected_digest, is_newer,
                              latest_release, update_prompt, verify_download)
 from app.core.file_tools import register_file_tools
+from app.core.sheet_tools import register_sheet_tools
 from app.core.mail_tools import register_calendar_tool, register_mail_tools
 from app.core.task_runner import PlanError, Planner, PlanStore, Runner
 from app.core.memory_extract import capture_in_background
@@ -5232,6 +5233,7 @@ class MainWindow(QWidget):
         if getattr(self, "_task_registry_cache", None) is None:
             registry = build_desktop_registry(include_actions=True)
             register_file_tools(registry)
+            register_sheet_tools(registry)
             # Only offered when there is something real to read: a mail folder he
             # exported, and the .ics feed already set for the morning brief.
             register_mail_tools(registry, self.settings.value("mail/folder", "", str) or "")
